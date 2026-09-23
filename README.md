@@ -58,9 +58,12 @@ To undo: delete the shortcut in Settings > Keyboard, and remove
 
 Settings, logs and memory live in `~/.config/jev-launcher/` instead of `%APPDATA%\jev-launcher\`.
 
-**Not yet tested on a real GNOME desktop:** whether GNOME gives the bar keyboard focus when the
-shortcut shows it. If the bar appears but typing goes elsewhere, or you see "Jev Launcher is ready"
-instead, report it; that's the first thing to fix.
+**Tested in Ubuntu 24.04 under WSL, not yet on a real GNOME desktop.** In WSL the setup script ran,
+the launcher found the installed apps, `electron <repo> --toggle` showed the bar with keyboard focus,
+and Enter opened an app through `gio launch`. Two things only the laptop can confirm: that GNOME's
+custom shortcut runs the command, and that GNOME gives the bar keyboard focus. If the bar appears but
+typing goes elsewhere, or you see "Jev Launcher is ready" instead, report it; that's the first thing
+to fix.
 
 ## Using it
 
