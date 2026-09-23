@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { modelBytes } from "../src/core/voiceModel";
 import { appendSpoken, escape, idleVoice, message, micErrorMessage, press, progress, recognised, voiceHint, type Voice } from "../src/renderer/voiceState";
 
 const NOW = 1_000_000;
+const BYTES_PER_MB = 1_000_000;
 
 describe("press", () => {
   it("starts listening when the model is ready", () => {
@@ -74,7 +76,9 @@ describe("voiceHint", () => {
   });
 
   it("shows the download size and progress", () => {
-    expect(voiceHint({ kind: "needsModel", attempt: 0 }, NOW)).toMatch(/one-time \d+ MB download/);
+    // The bar cannot import the Node-side model list, so this keeps its size in step.
+    const mb = Math.round(modelBytes() / BYTES_PER_MB);
+    expect(voiceHint({ kind: "needsModel", attempt: 0 }, NOW)).toContain(`one-time ${mb} MB download`);
     expect(voiceHint({ kind: "downloading", fraction: 0.456, attempt: 0 }, NOW)).toBe("Downloading voice model… 46%");
   });
 
