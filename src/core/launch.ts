@@ -23,7 +23,8 @@ export function commandFor(target: Target, chromeExe: string | null): Command {
     case "appsFolder":
       return { file: "explorer.exe", args: [`shell:AppsFolder\\${spec.appId}`] };
     case "uri":
-      return { file: "explorer.exe", args: [spec.uri] };
+      // explorer.exe silently ignores custom-protocol URIs with a query string (Epic's launch links).
+      return { file: "rundll32.exe", args: ["url.dll,FileProtocolHandler", spec.uri] };
     case "folder":
       return { file: "explorer.exe", args: [expandEnv(spec.path)] };
     case "chrome":

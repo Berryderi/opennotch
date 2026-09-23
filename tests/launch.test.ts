@@ -11,8 +11,13 @@ describe("commandFor", () => {
     expect(commandFor({ entry: E.claude }, CHROME)).toEqual({ file: "explorer.exe", args: ["shell:AppsFolder\\Claude_pzs8sxrjxfjjc!Claude"] });
   });
 
-  it("hands game URIs to explorer", () => {
-    expect(commandFor({ entry: E.rocket }, CHROME)).toEqual({ file: "explorer.exe", args: ["com.epicgames.launcher://apps/Sugar?action=launch&silent=true"] });
+  // explorer.exe silently drops custom-protocol URIs like com.epicgames.launcher://…?action=launch
+  // (reproduced 2026-09-23); the URL protocol handler opens them.
+  it("hands game URIs to the URL protocol handler, not explorer", () => {
+    expect(commandFor({ entry: E.rocket }, CHROME)).toEqual({
+      file: "rundll32.exe",
+      args: ["url.dll,FileProtocolHandler", "com.epicgames.launcher://apps/Sugar?action=launch&silent=true"],
+    });
   });
 
   it("opens Chrome profiles and websites with --profile-directory", () => {
