@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyResult, cycle, initialState, markSent, moveFocus, submit, type PopupState } from "../src/renderer/state";
+import { applyResult, cycle, initialState, markSent, moveFocus, reopened, submit, type PopupState } from "../src/renderer/state";
 import type { Resolution } from "../src/core/types";
 import { E, makeIndex } from "./fixtures";
 
@@ -22,6 +22,15 @@ describe("applyResult", () => {
     const s = markSent(markSent(initialState(), "a"), "ab");
     expect(applyResult(s, 1, [res("a", "green", E.claude)], false)).toBe(s);
     expect(applyResult(s, 2, [res("ab", "green", E.claude)], false).chips).toHaveLength(1);
+  });
+
+  it("ignores a reply that was in flight when the popup was closed and reopened", () => {
+    let s = markSent(initialState(), "discord"); // request 1 still in flight
+    s = reopened(s);
+    s = markSent(s, "spotify");
+    expect(applyResult(s, 1, [res("discord", "green", E.discord)], false)).toBe(s);
+    expect(s.text).toBe("spotify");
+    expect(s.chips).toEqual([]);
   });
 
   it("keeps a chip the user changed when the same item is re-resolved", () => {
@@ -63,6 +72,13 @@ describe("submit", () => {
     const { state, action } = submit(s);
     expect(action).toEqual({ kind: "wait" });
     expect(state.submitPending).toBe(true);
+  });
+
+  it("cancels a waiting Enter when the user keeps typing", () => {
+    let s = submit(markSent(initialState(), "claude")).state;
+    expect(s.submitPending).toBe(true);
+    s = markSent(s, "claude, discord");
+    expect(s.submitPending).toBe(false);
   });
 
   it("skips unmatched chips and does nothing when nothing matched", () => {

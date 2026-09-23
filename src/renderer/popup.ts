@@ -1,5 +1,5 @@
 import type { JevBridge, Resolution } from "../core/types";
-import { applyResult, cycle, initialState, markSent, moveFocus, submit, type Chip, type PopupState } from "./state";
+import { applyResult, cycle, initialState, markSent, moveFocus, reopened, submit, type Chip, type PopupState } from "./state";
 
 declare global {
   interface Window {
@@ -148,7 +148,7 @@ input.addEventListener("keydown", (e) => {
 window.jev.onShown(() => {
   window.clearTimeout(timer);
   input.value = "";
-  state = initialState();
+  state = reopened(state);
   render();
   input.focus();
 });

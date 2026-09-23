@@ -33,8 +33,14 @@ export const initialState = (): PopupState => ({
   text: "", sent: 0, shown: 0, chips: [], focus: -1, armed: false, submitPending: false, offline: false,
 });
 
+/** New text supersedes any Enter that was waiting for the previous text's reply. */
 export function markSent(s: PopupState, text: string): PopupState {
-  return { ...s, text, sent: s.sent + 1, armed: false };
+  return { ...s, text, sent: s.sent + 1, armed: false, submitPending: false };
+}
+
+/** Fresh popup, but request ids keep counting so a reply from before it closed cannot match. */
+export function reopened(s: PopupState): PopupState {
+  return { ...initialState(), sent: s.sent, shown: s.sent };
 }
 
 export function applyResult(s: PopupState, id: number, resolutions: Resolution[], offline: boolean): PopupState {
