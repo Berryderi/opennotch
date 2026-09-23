@@ -1,5 +1,8 @@
-import type { JevBridge, Resolution, ResolveReply } from "../core/types";
+import type { JevBridge, Resolution, ResolveReply, VoiceStatus } from "../core/types";
+import { MAX_LISTEN_MS, SAMPLE_RATE } from "../core/voice";
+import { Recorder } from "./recorder";
 import { applyResult, cycle, initialState, markSent, moveFocus, reopened, submit, type Chip, type PopupState } from "./state";
+import { appendSpoken, escape, idleVoice, message, micErrorMessage, press, progress, recognised, voiceHint, type Voice } from "./voiceState";
 
 declare global {
   interface Window {
@@ -11,14 +14,24 @@ declare global {
 const DEBOUNCE_MS = 250;
 const STATUS_WORDS: Record<Resolution["status"], string> = { green: "sure", amber: "unsure", none: "no match" };
 const LOG_HINT = "Details are in the log (tray icon → Open logs folder).";
+/** Shorter than this is a slip of the key, not speech. */
+const MIN_SPEECH_SECONDS = 0.3;
+const TICK_MS = 1000;
+const NOTHING_HEARD = "Didn't catch anything. Try again.";
+const WINDOWS = navigator.userAgent.includes("Windows");
 
 const input = document.querySelector<HTMLInputElement>("#q")!;
+const micEl = document.querySelector<HTMLButtonElement>("#mic")!;
 const chipsEl = document.querySelector<HTMLUListElement>("#chips")!;
 const hintEl = document.querySelector<HTMLParagraphElement>("#hint")!;
 
 let state: PopupState = initialState();
 let timer: number | undefined;
 let budgetReached: ResolveReply["budgetReached"] = null;
+let voice: Voice = idleVoice();
+let recorder: Recorder | null = null;
+let tick: number | undefined;
+let listenCap: number | undefined;
 
 function span(className: string, text = ""): HTMLSpanElement {
   const el = document.createElement("span");
@@ -53,7 +66,10 @@ function hintText(): string {
 
 function render(): void {
   chipsEl.replaceChildren(...state.chips.map((c, i) => chipElement(c, i === state.focus)));
-  hintEl.textContent = hintText();
+  hintEl.textContent = voiceHint(voice, Date.now()) ?? hintText();
+  const listening = voice.kind === "listening";
+  micEl.classList.toggle("listening", listening);
+  micEl.setAttribute("aria-pressed", String(listening));
 }
 
 function send(): void {
@@ -102,7 +118,118 @@ function onEnter(): void {
     });
 }
 
+function stopVoiceTimers(): void {
+  window.clearInterval(tick);
+  window.clearTimeout(listenCap);
+}
+
+/** Mic button or Ctrl+M. The model's status only matters when starting. */
+function onMic(): void {
+  const starting = voice.kind === "idle" || voice.kind === "message";
+  (starting ? window.jev.voiceStatus() : Promise.resolve<VoiceStatus>("ready"))
+    .then((status) => {
+      const { voice: next, effect } = press(voice, status, Date.now());
+      voice = next;
+      render();
+      if (effect === "start") startListening(next.attempt);
+      else if (effect === "stop") stopListening(next.attempt);
+      else if (effect === "download") downloadModel();
+    })
+    .catch(() => {
+      voice = message(voice, `Voice isn't available. ${LOG_HINT}`);
+      render();
+    });
+}
+
+function startListening(attempt: number): void {
+  window.jev.voiceWarm();
+  const rec = new Recorder();
+  recorder = rec;
+  const stillListening = () => voice.kind === "listening" && voice.attempt === attempt;
+  rec.start().then(
+    () => {
+      if (!stillListening()) return;
+      tick = window.setInterval(render, TICK_MS);
+      listenCap = window.setTimeout(() => {
+        if (stillListening()) onMic();
+      }, MAX_LISTEN_MS);
+    },
+    (err: unknown) => {
+      rec.cancel();
+      if (!stillListening()) return;
+      recorder = null;
+      voice = message(voice, micErrorMessage(err instanceof DOMException ? err.name : "", WINDOWS));
+      render();
+    },
+  );
+}
+
+function stopListening(attempt: number): void {
+  stopVoiceTimers();
+  const samples = recorder?.stop() ?? new Float32Array();
+  recorder = null;
+  if (samples.length < SAMPLE_RATE * MIN_SPEECH_SECONDS) {
+    voice = message(voice, NOTHING_HEARD);
+    render();
+    return;
+  }
+  window.jev.transcribe(samples).then(
+    (text) => {
+      const next = recognised(voice, attempt);
+      if (!next) return; // Cancelled while recognising.
+      voice = text ? next : message(next, NOTHING_HEARD);
+      if (text) {
+        input.value = appendSpoken(input.value, text);
+        input.focus();
+        window.clearTimeout(timer);
+        send();
+      }
+      render();
+    },
+    () => {
+      if (!recognised(voice, attempt)) return;
+      voice = message(voice, `Couldn't turn that into text. ${LOG_HINT}`);
+      render();
+    },
+  );
+}
+
+function cancelVoice(): boolean {
+  const { voice: next, cancelled } = escape(voice);
+  if (!cancelled) return false;
+  stopVoiceTimers();
+  recorder?.cancel();
+  recorder = null;
+  voice = next;
+  render();
+  return true;
+}
+
+function downloadModel(): void {
+  window.jev.voiceDownload().then(
+    () => {
+      voice = message(voice, "Voice is ready. Ctrl+M to talk.");
+      render();
+    },
+    () => {
+      voice = message(voice, `Voice model download failed. Check the internet connection, then Ctrl+M to try again. ${LOG_HINT}`);
+      render();
+    },
+  );
+}
+
+window.jev.onVoiceProgress((fraction) => {
+  // The bar may have been reopened mid-download, so the end is also taken from progress.
+  voice = fraction >= 1 && voice.kind === "downloading" ? message(voice, "Voice is ready. Ctrl+M to talk.") : progress(voice, fraction);
+  render();
+});
+
+// Keep the cursor in the text box when the mic is clicked.
+micEl.addEventListener("mousedown", (e) => e.preventDefault());
+micEl.addEventListener("click", onMic);
+
 input.addEventListener("input", () => {
+  if (voice.kind === "message" || voice.kind === "needsModel") voice = idleVoice();
   window.clearTimeout(timer);
   timer = window.setTimeout(send, DEBOUNCE_MS);
 });
@@ -115,7 +242,14 @@ input.addEventListener("keydown", (e) => {
       break;
     case "Escape":
       e.preventDefault();
-      window.jev.hide();
+      // Esc stops voice first; with nothing to stop it closes the bar.
+      if (!cancelVoice()) window.jev.hide();
+      break;
+    case "m":
+    case "M":
+      if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) break;
+      e.preventDefault();
+      onMic();
       break;
     case "Tab":
       e.preventDefault();
@@ -155,8 +289,13 @@ window.jev.onShown(() => {
   window.clearTimeout(timer);
   input.value = "";
   state = reopened(state);
+  // A download carries on while the bar is closed; any other voice state starts fresh.
+  if (voice.kind !== "downloading") voice = { kind: "idle", attempt: voice.attempt };
   render();
   input.focus();
 });
+
+// Hidden by blur or Esc: a recording in progress is thrown away.
+window.jev.onHidden(() => void cancelVoice());
 
 render();

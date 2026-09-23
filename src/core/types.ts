@@ -79,12 +79,24 @@ export interface ResolveReply {
   budgetReached: "day" | "month" | null;
 }
 
+/** Whether the offline speech model is on this device. */
+export type VoiceStatus = "missing" | "downloading" | "ready";
+
 export interface JevBridge {
   resolve(id: number, text: string): Promise<ResolveReply>;
   launch(request: LaunchRequest): Promise<LaunchOutcome[]>;
   forget(item: string): Promise<void>;
   hide(): void;
   onShown(callback: () => void): void;
+  onHidden(callback: () => void): void;
+  voiceStatus(): Promise<VoiceStatus>;
+  /** Resolves when the model is downloaded and verified. */
+  voiceDownload(): Promise<void>;
+  onVoiceProgress(callback: (fraction: number) => void): void;
+  /** Listening started: load the model while the user speaks. */
+  voiceWarm(): void;
+  /** 16 kHz mono samples → cleaned-up text. */
+  transcribe(samples: Float32Array): Promise<string>;
 }
 
 /** Jev's reject options; no catalog entry may use these labels. */
