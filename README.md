@@ -1,0 +1,151 @@
+# jev-launcher
+
+Press **Ctrl+Alt+Space**, type what you want open in plain words, press **Enter**.
+
+```
+chrome on my school account, rocket league, and claude
+```
+
+opens Chrome in the school profile, Rocket League (through Epic) and the Claude desktop app.
+
+It works on **Windows 11** and **Ubuntu 24.04** (GNOME), and it opens whatever is installed on the
+device it runs on: nothing about particular apps is built in. It finds them by scanning the device:
+
+| | Windows | Ubuntu |
+|---|---|---|
+| Apps | Start menu | Every app with a desktop entry (apt, snap, flatpak, your own) |
+| Games | Epic, Steam | Steam, Heroic (Epic on Linux), anything with a desktop shortcut |
+| Browser profiles | Chrome | Chrome or Chromium |
+| Plus | Your websites, folders and presets from the settings file | same |
+
+## Who does what
+
+- **Jev** (TypeSafe's `jev-1.13.0`) decides, for each thing you typed, which installed app, game,
+  Chrome profile, website or folder you meant, and how sure it is. Jev only makes typed decisions;
+  it cannot write code, so it did not write this program.
+- **Claude Code** wrote the program (spec and plan in [`docs/superpowers/`](docs/superpowers/)).
+- **Code** does everything else: finds what is installed, splits your sentence, opens things.
+
+## Setup (Windows 11)
+
+1. Node.js 20 or newer, Google Chrome.
+2. A TypeSafe API key from `console.typesafe.ai` in the user environment variable `TYPESAFE_API_KEY`.
+   The account holder must be 18 or older (TypeSafe privacy policy). Without a key the launcher still
+   works, using local name matching only.
+3. `npm install`, then `npm start`.
+
+The first start writes `%APPDATA%\jev-launcher\config.json` and turns on **Start with Windows**
+(toggle it from the tray icon).
+
+## Setup (Ubuntu 24.04)
+
+1. Node.js 20 or newer. Ubuntu's own `nodejs` package is too old; install the LTS with
+   [nvm](https://github.com/nvm-sh/nvm#installing-and-updating), then `nvm install --lts`.
+2. `git clone` this repo (for example to `~/jev-launcher`), then run `scripts/setup-linux.sh`. It:
+   - installs dependencies and builds;
+   - makes Electron's `chrome-sandbox` helper root-owned and setuid, which Ubuntu 24.04 requires
+     (asks for your password once; `--no-sudo` skips it);
+   - adds **Ctrl+Alt+Space** under Settings > Keyboard > Custom Shortcuts. GNOME on Wayland doesn't
+     let apps grab keys themselves, so the shortcut runs `electron <repo> --toggle`;
+   - adds the launcher to start at login (`~/.config/autostart/jev-launcher.desktop`);
+   - offers to save your TypeSafe key to `~/.config/environment.d/typesafe.conf` (hidden input,
+     readable only by you), which desktop apps see after you log out and back in.
+3. Log out and back in, then press Ctrl+Alt+Space.
+
+To undo: delete the shortcut in Settings > Keyboard, and remove
+`~/.config/autostart/jev-launcher.desktop`, `~/.config/environment.d/typesafe.conf` and
+`~/.config/jev-launcher/`.
+
+Settings, logs and memory live in `~/.config/jev-launcher/` instead of `%APPDATA%\jev-launcher\`.
+
+**Tested in Ubuntu 24.04 under WSL, not yet on a real GNOME desktop.** In WSL the setup script ran,
+the launcher found the installed apps, `electron <repo> --toggle` showed the bar with keyboard focus,
+and Enter opened an app through `gio launch`. Two things only the laptop can confirm: that GNOME's
+custom shortcut runs the command, and that GNOME gives the bar keyboard focus. If the bar appears but
+typing goes elsewhere, or you see "Jev Launcher is ready" instead, report it; that's the first thing
+to fix.
+
+## Using it
+
+| Key | Does |
+|---|---|
+| Ctrl+Alt+Space | Show or hide the bar |
+| Enter | Open everything. If any chip is unsure (hollow dot), the first Enter highlights it; Enter again opens anyway |
+| Tab / Shift+Tab | Move between chips |
+| ↑ / ↓ | Change the highlighted chip to Jev's next guess (or the next Chrome profile) |
+| Delete | Forget a remembered chip |
+| Ctrl+Backspace | Clear the text |
+| Esc | Close |
+
+Chips preview what will open while you type: **filled dot** = Jev is sure (≥ 0.90), **hollow dot** =
+unsure, **dash** = no match (skipped). When you confirm an unsure chip or pick a different one, the
+launcher remembers it, and that phrase opens instantly next time without asking Jev.
+
+Websites open in the profile you name ("gmail on school"), else the site's default profile, else you
+pick one of your personal profiles each time.
+
+## Settings — `config.json`
+
+In `%APPDATA%\jev-launcher\` on Windows, `~/.config/jev-launcher/` on Ubuntu. A new device starts
+with nothing personal in it; add what you want.
+
+| Field | What it is |
+|---|---|
+| `hotkey` | Windows only: Electron accelerator, default `Control+Alt+Space` (restart after changing). On Ubuntu change it in Settings > Keyboard |
+| `chromeProfiles` | Profile folder or display name → nicknames, e.g. `"mvsb.ca": ["school"]` or `"Profile 5": ["school"]` |
+| `personalProfiles` | Profiles (folder, display name or nickname) offered when a website names none; empty = all profiles |
+| `websites` | `{ name, url, defaultProfile? }`; URLs must start with `http(s)://`; `defaultProfile` may be a nickname |
+| `folders` | `{ name, path }`; `shell:` names, `%VARS%`, `$VARS` and `~` work |
+| `aliases` | Presets: `"gaming": ["Rocket League", "Discord", "Spotify"]` |
+| `jevDailyCapUsd` | Jev spending cap per local day, default `0.10` (restart after changing) |
+| `jevMonthlyCapUsd` | Jev spending cap per calendar month, default `2` (restart after changing) |
+
+Tray → **Refresh app list and settings** re-reads this file and rescans installed apps.
+
+## Spending cap
+
+The launcher adds up what every Jev call costs, from the token count Jev reports and the list price
+(US$0.042 per million input tokens), in `%APPDATA%\jev-launcher\usage.json`. Once today's or this
+month's cap is spent it stops calling Jev until midnight or the 1st, and the popup says so; matching
+falls back to local names and remembered phrases, which cost nothing. Hover the tray icon to see
+today's and this month's spend.
+
+This is a local estimate, not TypeSafe's bill: the console at `console.typesafe.ai` is the real
+record. A call that times out is not counted, and calls already in flight when the cap is crossed can
+overshoot it by a fraction of a cent. `npm run eval` is not capped (it costs about half a cent).
+
+## What leaves your PC
+
+Only the text you type and the **names** of your catalog entries (app names, site names, profile
+nicknames) are sent to TypeSafe. File paths, URLs, app IDs and email addresses are not. TypeSafe's
+privacy policy says input is not used for training; retention is not time-limited, and servers are in
+the U.S.
+
+## Measured
+
+`npm run eval` runs the labelled phrasings in `eval/cases.json` against live Jev with this device's
+real catalog (no memory). Cases that name apps not installed on the device are skipped and counted.
+The current cases come from the Windows PC:
+
+| Date | Model | Accuracy | Sure-and-right | Latency p50 / p95 | Cost |
+|---|---|---|---|---|---|
+| 2026-09-23 | jev-1.13.0 | 31/33 (93.9%) | 24/24 (100%) | 226 / 423 ms | US$0.0044 |
+
+Misses: `cod` → Visual Studio Code at 0.70 (shown unsure, so it asks first) and `the video editor` →
+no match. About 9,300 input tokens per 3-item request, roughly US$0.0004.
+
+## Development
+
+```
+npm test          # unit tests (Vitest)
+npm run typecheck
+npm run eval      # live Jev eval
+```
+
+Logs: `%APPDATA%\jev-launcher\logs\YYYY-MM-DD.jsonl` (one JSON object per line; no API key, no URLs).
+
+## Limits
+
+- The sentence is split on commas, "and", "&", "+" and "then", so "command and conquer" becomes two items.
+- Websites open in Chrome only.
+- Accuracy thresholds are tuned for `jev-1.13.0`; re-run the eval before moving to a newer model.

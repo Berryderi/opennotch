@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'" />
+    <title>Jev Launcher</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="panel">
+      <label for="q" class="visually-hidden">What do you want open?</label>
+      <input id="q" type="text" autocomplete="off" spellcheck="false" placeholder="What do you want open?" />
+      <ul id="chips" class="chips" aria-live="polite"></ul>
+      <p id="hint" class="hint" role="status" aria-live="polite"></p>
+    </main>
+    <script src="popup.js"></script>
+  </body>
+</html>
