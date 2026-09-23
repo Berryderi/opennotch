@@ -1,0 +1,88 @@
+export type EntryKind = "app" | "game" | "chrome" | "website" | "folder";
+
+export type LaunchSpec =
+  | { type: "appsFolder"; appId: string }
+  | { type: "uri"; uri: string }
+  | { type: "chrome"; profileDir: string }
+  | { type: "website"; url: string; defaultProfile?: string }
+  | { type: "folder"; path: string };
+
+/** One thing the launcher can open. `label` is what Jev sees and the chip shows. */
+export interface Entry {
+  id: string;
+  kind: EntryKind;
+  label: string;
+  launch: LaunchSpec;
+}
+
+export interface ChromeProfile {
+  dir: string;
+  label: string;
+}
+
+export interface Catalog {
+  entries: Entry[];
+  profiles: ChromeProfile[];
+  personalProfiles: string[];
+  aliases: Record<string, string[]>;
+}
+
+/** An entry plus the Chrome profile to open it in (websites only). */
+export interface Target {
+  entry: Entry;
+  profileDir?: string;
+}
+
+/** One selectable reading of an item: usually one target, several for a preset. */
+export interface Option {
+  label: string;
+  targets: Target[];
+}
+
+export type Status = "green" | "amber" | "none";
+export type Source = "memory" | "jev" | "fuzzy";
+
+export interface Resolution {
+  item: string;
+  /** options[0] is the pick; empty when status is "none". */
+  options: Option[];
+  source: Source;
+  confidence: number;
+  status: Status;
+}
+
+/** What crosses IPC: ids only, so main re-validates everything against its own catalog. */
+export interface WireTarget {
+  entryId: string;
+  profileDir?: string;
+}
+
+export interface LaunchRequest {
+  targets: WireTarget[];
+  corrections: { item: string; targets: WireTarget[] }[];
+}
+
+export interface LaunchOutcome {
+  label: string;
+  ok: boolean;
+  error?: string;
+}
+
+export interface ResolveReply {
+  id: number;
+  resolutions: Resolution[];
+  offline: boolean;
+}
+
+export interface JevBridge {
+  resolve(id: number, text: string): Promise<ResolveReply>;
+  launch(request: LaunchRequest): Promise<LaunchOutcome[]>;
+  forget(item: string): Promise<void>;
+  hide(): void;
+  onShown(callback: () => void): void;
+}
+
+/** Jev's reject options; no catalog entry may use these labels. */
+export const NONE = "none";
+export const NOT_SPECIFIED = "not specified";
+export const RESERVED_LABELS: readonly string[] = [NONE, NOT_SPECIFIED];
