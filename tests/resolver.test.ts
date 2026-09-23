@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { BudgetExceededError } from "../src/core/budget";
 import type { ItemJudgement, Judge, JudgeResult } from "../src/core/jev";
 import { nullLogger } from "../src/core/log";
 import { Resolver } from "../src/core/resolver";
@@ -86,6 +87,14 @@ describe("Resolver", () => {
     expect(r.offline).toBe(true);
     expect(r.resolutions[0]).toMatchObject({ source: "fuzzy", status: "green" });
     expect(r.resolutions[0]!.options[0]!.label).toBe("Discord");
+  });
+
+  it("says when it fell back because the Jev budget is spent", async () => {
+    const capped: Judge = { judge: async () => { throw new BudgetExceededError("day"); } };
+    const r = await make(capped).resolve("discord");
+    expect(r).toMatchObject({ offline: true, budgetReached: "day" });
+    expect(r.resolutions[0]!.options[0]!.label).toBe("Discord");
+    expect((await make(failing).resolve("discord")).budgetReached).toBeNull();
   });
 
   it("runs on fuzzy matching when there is no API key", async () => {

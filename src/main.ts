@@ -1,5 +1,6 @@
 import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, screen, shell, Tray, type NativeImage } from "electron";
 import path from "node:path";
+import { Budget, BudgetedJudge } from "./core/budget";
 import { buildCatalog } from "./core/catalog";
 import { findChromeExe } from "./core/catalog/chrome";
 import { CatalogIndex, toWire } from "./core/catalogIndex";
@@ -44,7 +45,13 @@ async function start(): Promise<void> {
   const loaded = loadConfig(dataDir, log);
   let config: Config = loaded.config;
   const memory = MemoryStore.load(path.join(dataDir, "memory.json"), log);
-  const judge = createJudge(process.env.TYPESAFE_API_KEY);
+  const budget = Budget.load(
+    path.join(dataDir, "usage.json"),
+    { dailyUsd: config.jevDailyCapUsd, monthlyUsd: config.jevMonthlyCapUsd },
+    log,
+  );
+  const rawJudge = createJudge(process.env.TYPESAFE_API_KEY);
+  const judge = rawJudge ? new BudgetedJudge(rawJudge, budget) : null;
   if (!judge) log.warn("jev_no_key", { hint: "set TYPESAFE_API_KEY; running on local matching" });
   const chromeExe = await findChromeExe();
   if (!chromeExe) log.warn("chrome_not_found", {});
@@ -108,10 +115,12 @@ async function start(): Promise<void> {
       log.info("resolved", {
         requestId: id,
         offline: result.offline,
+        budgetReached: result.budgetReached,
         jev: result.jev,
         items: result.resolutions.map((r) => ({ item: r.item, status: r.status, source: r.source, confidence: r.confidence, pick: r.options[0]?.label ?? null })),
       });
-      return { id, resolutions: result.resolutions, offline: result.offline };
+      updateTooltip();
+      return { id, resolutions: result.resolutions, offline: result.offline, budgetReached: result.budgetReached };
     } catch (err) {
       log.error("resolve_failed", { requestId: id, error: String(err) });
       throw err;
@@ -130,11 +139,16 @@ async function start(): Promise<void> {
   ipcMain.on("hide", () => win.hide());
 
   const tray = new Tray(trayIcon());
-  const status = [
-    judge ? "Jev connected" : "no TYPESAFE_API_KEY: local matching only",
-    hotkeyOk ? config.hotkey : `${config.hotkey} is taken by another app`,
-  ].join(" · ");
-  tray.setToolTip(`Jev Launcher — ${status}`);
+  function updateTooltip(): void {
+    const spend = budget.summary();
+    const status = [
+      judge ? "Jev connected" : "no TYPESAFE_API_KEY: local matching only",
+      `$${spend.dayUsd.toFixed(3)} of $${spend.caps.dailyUsd.toFixed(2)} today, $${spend.monthUsd.toFixed(2)} of $${spend.caps.monthlyUsd.toFixed(2)} this month`,
+      hotkeyOk ? config.hotkey : `${config.hotkey} is taken by another app`,
+    ].join(" · ");
+    tray.setToolTip(`Jev Launcher — ${status}`);
+  }
+  updateTooltip();
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: `Open launcher (${config.hotkey})`, click: toggle },

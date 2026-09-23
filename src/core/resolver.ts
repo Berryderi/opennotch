@@ -1,3 +1,4 @@
+import { BudgetExceededError, type BudgetBlock } from "./budget";
 import type { CatalogIndex } from "./catalogIndex";
 import { fuzzyRank } from "./fuzzy";
 import type { ItemJudgement, Judge, JudgeResult } from "./jev";
@@ -17,6 +18,8 @@ export const MAX_ITEMS_PER_REQUEST = 8;
 export interface ResolveResult {
   resolutions: Resolution[];
   offline: boolean;
+  /** Set when the fallback was caused by the spending cap rather than an error. */
+  budgetReached: BudgetBlock;
   jev: { model: string; inputTokens: number; latencyMs: number }[];
 }
 
@@ -39,11 +42,11 @@ export class Resolver {
   async resolve(input: string): Promise<ResolveResult> {
     const items = splitItems(input);
     const out: (Resolution | null)[] = items.map((item) => this.fromMemory(item));
-    const result: ResolveResult = { resolutions: [], offline: false, jev: [] };
+    const result: ResolveResult = { resolutions: [], offline: false, budgetReached: null, jev: [] };
     const pending = out.flatMap((r, i) => (r ? [] : [i]));
 
     const groups = groupsOf(pending, MAX_ITEMS_PER_REQUEST);
-    const judged = await Promise.all(groups.map((g) => this.tryJudge(input, g.map((i) => items[i]!))));
+    const judged = await Promise.all(groups.map((g) => this.tryJudge(input, g.map((i) => items[i]!), result)));
     groups.forEach((group, k) => {
       const answer = judged[k];
       if (answer) result.jev.push({ model: answer.model, inputTokens: answer.inputTokens, latencyMs: answer.latencyMs });
@@ -57,12 +60,17 @@ export class Resolver {
     return result;
   }
 
-  private async tryJudge(input: string, items: string[]): Promise<JudgeResult | null> {
+  private async tryJudge(input: string, items: string[], result: ResolveResult): Promise<JudgeResult | null> {
     if (!this.judge) return null;
     try {
       return await this.judge.judge(input, items, this.index.labels, this.index.profileLabels);
     } catch (err) {
-      this.log.warn("jev_failed", { error: String(err) });
+      if (err instanceof BudgetExceededError) {
+        result.budgetReached = err.block;
+        this.log.info("jev_budget_reached", { block: err.block });
+      } else {
+        this.log.warn("jev_failed", { error: String(err) });
+      }
       return null;
     }
   }

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { PRICE_PER_INPUT_TOKEN_USD } from "./core/budget";
 import { buildCatalog } from "./core/catalog";
 import { CatalogIndex } from "./core/catalogIndex";
 import { appDataDir, loadConfig } from "./core/config";
@@ -14,8 +15,6 @@ interface EvalCase {
   profiles?: (string | null)[];
 }
 
-/** US$ per input token for jev-1.13.0 (docs.typesafe.ai/models, retrieved 2026-09-23). Output is free. */
-const PRICE_PER_INPUT_TOKEN_USD = 0.042 / 1_000_000;
 /** Pass bar from spec §9: at least this share of green picks must be right. */
 const GREEN_PRECISION_TARGET = 0.9;
 

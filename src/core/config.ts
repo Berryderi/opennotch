@@ -25,6 +25,9 @@ export interface Config {
   folders: Folder[];
   /** Phrase → entry labels or ids; one phrase can open several things. */
   aliases: Record<string, string[]>;
+  /** Spending caps for Jev calls, in US$; past either one the launcher uses local matching. */
+  jevDailyCapUsd: number;
+  jevMonthlyCapUsd: number;
 }
 
 export const DEFAULT_CONFIG: Config = {
@@ -53,6 +56,9 @@ export const DEFAULT_CONFIG: Config = {
     { name: "projects", path: "D:\\dev\\projects" },
   ],
   aliases: {},
+  // ~4× heavy daily use (20 launches × a few previews × ~$0.0004); stops a runaway loop within a day.
+  jevDailyCapUsd: 0.1,
+  jevMonthlyCapUsd: 2,
 };
 
 export function appDataDir(): string {

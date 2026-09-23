@@ -72,6 +72,8 @@ export interface ResolveReply {
   id: number;
   resolutions: Resolution[];
   offline: boolean;
+  /** Which Jev spending cap caused the fallback, if any. */
+  budgetReached: "day" | "month" | null;
 }
 
 export interface JevBridge {

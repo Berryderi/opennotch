@@ -56,8 +56,22 @@ pick one of your personal profiles each time.
 | `websites` | `{ name, url, defaultProfile? }`; URLs must start with `http(s)://` |
 | `folders` | `{ name, path }`; `shell:` names and `%VARS%` work |
 | `aliases` | Presets: `"gaming": ["Rocket League", "Discord", "Spotify"]` |
+| `jevDailyCapUsd` | Jev spending cap per local day, default `0.10` (restart after changing) |
+| `jevMonthlyCapUsd` | Jev spending cap per calendar month, default `2` (restart after changing) |
 
 Tray → **Refresh app list and settings** re-reads this file and rescans installed apps.
+
+## Spending cap
+
+The launcher adds up what every Jev call costs, from the token count Jev reports and the list price
+(US$0.042 per million input tokens), in `%APPDATA%\jev-launcher\usage.json`. Once today's or this
+month's cap is spent it stops calling Jev until midnight or the 1st, and the popup says so; matching
+falls back to local names and remembered phrases, which cost nothing. Hover the tray icon to see
+today's and this month's spend.
+
+This is a local estimate, not TypeSafe's bill: the console at `console.typesafe.ai` is the real
+record. A call that times out is not counted, and calls already in flight when the cap is crossed can
+overshoot it by a fraction of a cent. `npm run eval` is not capped (it costs about half a cent).
 
 ## What leaves your PC
 

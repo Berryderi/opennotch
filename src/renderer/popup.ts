@@ -1,4 +1,4 @@
-import type { JevBridge, Resolution } from "../core/types";
+import type { JevBridge, Resolution, ResolveReply } from "../core/types";
 import { applyResult, cycle, initialState, markSent, moveFocus, reopened, submit, type Chip, type PopupState } from "./state";
 
 declare global {
@@ -18,6 +18,7 @@ const hintEl = document.querySelector<HTMLParagraphElement>("#hint")!;
 
 let state: PopupState = initialState();
 let timer: number | undefined;
+let budgetReached: ResolveReply["budgetReached"] = null;
 
 function span(className: string, text = ""): HTMLSpanElement {
   const el = document.createElement("span");
@@ -42,6 +43,10 @@ function hintText(): string {
   if (!state.text.trim()) return "Try: chrome on school, rocket league, claude";
   if (state.sent > state.shown) return "Matching…";
   if (state.armed) return "Hollow dots are unsure. Enter again to open anyway, or Tab and ↑↓ to change.";
+  if (state.offline && budgetReached) {
+    const period = budgetReached === "day" ? "Today's" : "This month's";
+    return `${period} Jev budget is used up, so this is local matching · Enter open · ↑↓ change · Esc close`;
+  }
   if (state.offline) return "Jev unreachable, using local matching · Enter open · Tab select · ↑↓ change · Esc close";
   return "Enter open · Tab select · ↑↓ change · Del forget · Esc close";
 }
@@ -63,6 +68,7 @@ function send(): void {
   window.jev
     .resolve(id, state.text)
     .then((reply) => {
+      if (reply.id === state.sent) budgetReached = reply.budgetReached;
       state = applyResult(state, reply.id, reply.resolutions, reply.offline);
       render();
       if (state.submitPending && state.shown === state.sent) onEnter();
