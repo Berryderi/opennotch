@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { expandEnv } from "./config";
 import type { Logger } from "./log";
+import { currentPlatform, type Platform } from "./platform";
 import type { LaunchOutcome, Target } from "./types";
 
 export interface Command {
@@ -17,16 +18,19 @@ function requireChrome(chromeExe: string | null): string {
   return chromeExe;
 }
 
-export function commandFor(target: Target, chromeExe: string | null): Command {
+export function commandFor(target: Target, chromeExe: string | null, platform: Platform = currentPlatform()): Command {
   const spec = target.entry.launch;
   switch (spec.type) {
     case "appsFolder":
       return { file: "explorer.exe", args: [`shell:AppsFolder\\${spec.appId}`] };
+    case "desktopFile":
+      return { file: "gio", args: ["launch", spec.path] };
     case "uri":
+      if (platform === "linux") return { file: "xdg-open", args: [spec.uri] };
       // explorer.exe silently ignores custom-protocol URIs with a query string (Epic's launch links).
       return { file: "rundll32.exe", args: ["url.dll,FileProtocolHandler", spec.uri] };
     case "folder":
-      return { file: "explorer.exe", args: [expandEnv(spec.path)] };
+      return { file: platform === "linux" ? "xdg-open" : "explorer.exe", args: [expandEnv(spec.path)] };
     case "chrome":
       return { file: requireChrome(chromeExe), args: [`--profile-directory=${spec.profileDir}`] };
     case "website": {

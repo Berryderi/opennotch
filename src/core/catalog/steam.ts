@@ -1,10 +1,21 @@
 import { readdir, readFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import type { Logger } from "../log";
+import type { Platform } from "../platform";
 import type { Entry } from "../types";
 import { cleanName } from "./epic";
 
-export const STEAM_ROOT = path.join(process.env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)", "Steam");
+/** Where Steam may be installed. On Linux ~/.steam/steam is usually a link to ~/.local/share/Steam. */
+export function steamRoots(platform: Platform, env: NodeJS.ProcessEnv = process.env, home: string = os.homedir()): string[] {
+  if (platform === "win32") return [path.win32.join(env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)", "Steam")];
+  return [
+    path.posix.join(home, ".steam", "steam"),
+    path.posix.join(home, ".local", "share", "Steam"),
+    path.posix.join(home, ".var", "app", "com.valvesoftware.Steam", ".local", "share", "Steam"),
+  ];
+}
+
 const STEAM_JUNK = /redistributable|steamworks|proton|runtime|dedicated server|\bsdk\b|soundtrack/i;
 
 export function parseLibraryFolders(vdf: string): string[] {
@@ -18,15 +29,18 @@ export function parseAppManifest(acf: string): Entry | null {
   return { id: `steam:${appid}`, kind: "game", label: cleanName(name), launch: { type: "uri", uri: `steam://rungameid/${appid}` } };
 }
 
-export async function readSteamGames(log: Logger, root = STEAM_ROOT): Promise<Entry[]> {
-  let vdf: string;
-  try {
-    vdf = await readFile(path.join(root, "steamapps", "libraryfolders.vdf"), "utf8");
-  } catch {
-    return []; // Steam is not installed.
+export async function readSteamGames(log: Logger, roots: string[]): Promise<Entry[]> {
+  const libraries = new Set<string>();
+  for (const root of roots) {
+    try {
+      const vdf = await readFile(path.join(root, "steamapps", "libraryfolders.vdf"), "utf8");
+      for (const library of parseLibraryFolders(vdf)) libraries.add(library);
+    } catch {
+      continue; // Steam is not installed here.
+    }
   }
-  const out: Entry[] = [];
-  for (const library of parseLibraryFolders(vdf)) {
+  const byId = new Map<string, Entry>();
+  for (const library of libraries) {
     const dir = path.join(library, "steamapps");
     let files: string[];
     try {
@@ -38,11 +52,11 @@ export async function readSteamGames(log: Logger, root = STEAM_ROOT): Promise<En
     for (const f of files) {
       try {
         const entry = parseAppManifest(await readFile(path.join(dir, f), "utf8"));
-        if (entry) out.push(entry);
+        if (entry && !byId.has(entry.id)) byId.set(entry.id, entry);
       } catch (err) {
         log.warn("steam_manifest_unreadable", { file: f, error: String(err) });
       }
     }
   }
-  return out;
+  return [...byId.values()];
 }

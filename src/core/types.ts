@@ -2,6 +2,7 @@ export type EntryKind = "app" | "game" | "chrome" | "website" | "folder";
 
 export type LaunchSpec =
   | { type: "appsFolder"; appId: string }
+  | { type: "desktopFile"; path: string }
   | { type: "uri"; uri: string }
   | { type: "chrome"; profileDir: string }
   | { type: "website"; url: string; defaultProfile?: string }
