@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_CONFIG, expandEnv, folderEntries, loadConfig, websiteEntries } from "../src/core/config";
+import { appDataDir, defaultConfig, expandEnv, folderEntries, loadConfig, parseUserDirs, websiteEntries } from "../src/core/config";
 import { nullLogger, type Logger } from "../src/core/log";
 
 const tmp = () => mkdtempSync(path.join(os.tmpdir(), "jl-cfg-"));
@@ -15,10 +15,10 @@ const recording = () => {
 describe("loadConfig", () => {
   it("creates the config from defaults on first run", () => {
     const dir = tmp();
-    const r = loadConfig(dir, nullLogger);
+    const r = loadConfig(dir, nullLogger, "win32");
     expect(r.created).toBe(true);
     expect(existsSync(r.file)).toBe(true);
-    expect(r.config).toEqual(DEFAULT_CONFIG);
+    expect(r.config).toEqual(defaultConfig("win32"));
   });
 
   it("keeps the user's broken file and runs on defaults", () => {
@@ -26,14 +26,14 @@ describe("loadConfig", () => {
     const file = path.join(dir, "config.json");
     writeFileSync(file, "{ nope");
     const { log, events } = recording();
-    const r = loadConfig(dir, log);
-    expect(r.config).toEqual(DEFAULT_CONFIG);
+    const r = loadConfig(dir, log, "win32");
+    expect(r.config).toEqual(defaultConfig("win32"));
     expect(readFileSync(file, "utf8")).toBe("{ nope");
     expect(events).toEqual(["config_invalid"]);
   });
 
   it("caps Jev spending at US$0.10 a day and US$2 a month by default", () => {
-    const r = loadConfig(tmp(), nullLogger);
+    const r = loadConfig(tmp(), nullLogger, "win32");
     expect(r.config.jevDailyCapUsd).toBe(0.1);
     expect(r.config.jevMonthlyCapUsd).toBe(2);
   });
@@ -41,9 +41,37 @@ describe("loadConfig", () => {
   it("fills keys missing from an older config with defaults", () => {
     const dir = tmp();
     writeFileSync(path.join(dir, "config.json"), JSON.stringify({ hotkey: "Control+Alt+O" }));
-    const r = loadConfig(dir, nullLogger);
+    const r = loadConfig(dir, nullLogger, "win32");
     expect(r.config.hotkey).toBe("Control+Alt+O");
-    expect(r.config.websites).toEqual(DEFAULT_CONFIG.websites);
+    expect(r.config.websites).toEqual(defaultConfig("win32").websites);
+  });
+});
+
+describe("defaultConfig", () => {
+  it("contains nothing personal: no profiles, no fixed project folder", () => {
+    const c = defaultConfig("win32");
+    expect(c.chromeProfiles).toEqual({});
+    expect(c.personalProfiles).toEqual([]);
+    expect(c.websites.every((w) => w.defaultProfile === undefined)).toBe(true);
+    expect(c.folders.map((f) => f.path)).toEqual(["shell:Downloads", "shell:Personal", "shell:Desktop"]);
+  });
+
+  it("uses the XDG user folders on Linux", () => {
+    const dirs = parseUserDirs('XDG_DOWNLOAD_DIR="$HOME/Téléchargements"\nXDG_DESKTOP_DIR="$HOME/Desktop"\n', "/home/u");
+    const c = defaultConfig("linux", "/home/u", dirs);
+    expect(c.folders).toEqual([
+      { name: "Downloads", path: "/home/u/Téléchargements" },
+      { name: "Documents", path: "/home/u/Documents" },
+      { name: "Desktop", path: "/home/u/Desktop" },
+    ]);
+  });
+});
+
+describe("appDataDir", () => {
+  it("follows each platform's convention", () => {
+    expect(appDataDir("win32", { APPDATA: "C:\\Users\\u\\AppData\\Roaming" }, "C:\\Users\\u")).toBe("C:\\Users\\u\\AppData\\Roaming\\jev-launcher");
+    expect(appDataDir("linux", {}, "/home/u")).toBe("/home/u/.config/jev-launcher");
+    expect(appDataDir("linux", { XDG_CONFIG_HOME: "/cfg" }, "/home/u")).toBe("/cfg/jev-launcher");
   });
 });
 
@@ -80,5 +108,10 @@ describe("folders", () => {
     process.env.JL_TEST_DIR = "C:\\x";
     expect(expandEnv("%JL_TEST_DIR%\\y")).toBe("C:\\x\\y");
     expect(expandEnv("%JL_NOPE%\\y")).toBe("%JL_NOPE%\\y");
+  });
+
+  it("expands $VAR, ${VAR} and a leading ~", () => {
+    expect(expandEnv("~/Downloads", {}, "/home/u")).toBe("/home/u/Downloads");
+    expect(expandEnv("$HOME/x/${USER}", { HOME: "/home/u", USER: "u" }, "/home/u")).toBe("/home/u/x/u");
   });
 });
