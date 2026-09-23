@@ -38,9 +38,11 @@ async function main(): Promise<number> {
   const { config } = loadConfig(dataDir, log);
   const index = new CatalogIndex(await buildCatalog(config, log, await findBrowser(currentPlatform())));
   const cases = JSON.parse(readFileSync(path.join(__dirname, "..", "eval", "cases.json"), "utf8")) as EvalCase[];
-  const missing = [...new Set(cases.flatMap((c) => c.expect))].filter((l) => l !== NONE && !index.find(l));
-  if (missing.length > 0) {
-    out(`These expected labels are not in your catalog: ${missing.join(", ")}`);
+  // The cases name apps on one particular device; run only the ones whose apps are installed here.
+  const runnable = cases.filter((c) => c.expect.every((l) => l === NONE || index.find(l)));
+  if (runnable.length < cases.length) out(`SKIP  ${cases.length - runnable.length} of ${cases.length} cases name apps not installed on this device`);
+  if (runnable.length === 0) {
+    out("No case applies to this device. Add phrasings for apps installed here to eval/cases.json.");
     return 2;
   }
 
@@ -54,7 +56,7 @@ async function main(): Promise<number> {
   let offline = 0;
   const latencies: number[] = [];
 
-  for (const c of cases) {
+  for (const c of runnable) {
     const r = await resolver.resolve(c.input);
     if (r.offline) offline++;
     for (const j of r.jev) {

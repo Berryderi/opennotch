@@ -8,6 +8,16 @@ chrome on my school account, rocket league, and claude
 
 opens Chrome in the school profile, Rocket League (through Epic) and the Claude desktop app.
 
+It works on **Windows 11** and **Ubuntu 24.04** (GNOME), and it opens whatever is installed on the
+device it runs on: nothing about particular apps is built in. It finds them by scanning the device:
+
+| | Windows | Ubuntu |
+|---|---|---|
+| Apps | Start menu | Every app with a desktop entry (apt, snap, flatpak, your own) |
+| Games | Epic, Steam | Steam, Heroic (Epic on Linux), anything with a desktop shortcut |
+| Browser profiles | Chrome | Chrome or Chromium |
+| Plus | Your websites, folders and presets from the settings file | same |
+
 ## Who does what
 
 - **Jev** (TypeSafe's `jev-1.13.0`) decides, for each thing you typed, which installed app, game,
@@ -26,6 +36,31 @@ opens Chrome in the school profile, Rocket League (through Epic) and the Claude 
 
 The first start writes `%APPDATA%\jev-launcher\config.json` and turns on **Start with Windows**
 (toggle it from the tray icon).
+
+## Setup (Ubuntu 24.04)
+
+1. Node.js 20 or newer. Ubuntu's own `nodejs` package is too old; install the LTS with
+   [nvm](https://github.com/nvm-sh/nvm#installing-and-updating), then `nvm install --lts`.
+2. `git clone` this repo (for example to `~/jev-launcher`), then run `scripts/setup-linux.sh`. It:
+   - installs dependencies and builds;
+   - makes Electron's `chrome-sandbox` helper root-owned and setuid, which Ubuntu 24.04 requires
+     (asks for your password once; `--no-sudo` skips it);
+   - adds **Ctrl+Alt+Space** under Settings > Keyboard > Custom Shortcuts. GNOME on Wayland doesn't
+     let apps grab keys themselves, so the shortcut runs `electron <repo> --toggle`;
+   - adds the launcher to start at login (`~/.config/autostart/jev-launcher.desktop`);
+   - offers to save your TypeSafe key to `~/.config/environment.d/typesafe.conf` (hidden input,
+     readable only by you), which desktop apps see after you log out and back in.
+3. Log out and back in, then press Ctrl+Alt+Space.
+
+To undo: delete the shortcut in Settings > Keyboard, and remove
+`~/.config/autostart/jev-launcher.desktop`, `~/.config/environment.d/typesafe.conf` and
+`~/.config/jev-launcher/`.
+
+Settings, logs and memory live in `~/.config/jev-launcher/` instead of `%APPDATA%\jev-launcher\`.
+
+**Not yet tested on a real GNOME desktop:** whether GNOME gives the bar keyboard focus when the
+shortcut shows it. If the bar appears but typing goes elsewhere, or you see "Jev Launcher is ready"
+instead, report it; that's the first thing to fix.
 
 ## Using it
 
@@ -46,15 +81,18 @@ launcher remembers it, and that phrase opens instantly next time without asking 
 Websites open in the profile you name ("gmail on school"), else the site's default profile, else you
 pick one of your personal profiles each time.
 
-## Settings — `%APPDATA%\jev-launcher\config.json`
+## Settings — `config.json`
+
+In `%APPDATA%\jev-launcher\` on Windows, `~/.config/jev-launcher/` on Ubuntu. A new device starts
+with nothing personal in it; add what you want.
 
 | Field | What it is |
 |---|---|
-| `hotkey` | Electron accelerator, default `Control+Alt+Space` (restart after changing) |
-| `chromeProfiles` | Profile folder → nicknames, e.g. `"Profile 5": ["school"]` |
-| `personalProfiles` | Profiles offered when a website names none |
-| `websites` | `{ name, url, defaultProfile? }`; URLs must start with `http(s)://` |
-| `folders` | `{ name, path }`; `shell:` names and `%VARS%` work |
+| `hotkey` | Windows only: Electron accelerator, default `Control+Alt+Space` (restart after changing). On Ubuntu change it in Settings > Keyboard |
+| `chromeProfiles` | Profile folder or display name → nicknames, e.g. `"mvsb.ca": ["school"]` or `"Profile 5": ["school"]` |
+| `personalProfiles` | Profiles (folder, display name or nickname) offered when a website names none; empty = all profiles |
+| `websites` | `{ name, url, defaultProfile? }`; URLs must start with `http(s)://`; `defaultProfile` may be a nickname |
+| `folders` | `{ name, path }`; `shell:` names, `%VARS%`, `$VARS` and `~` work |
 | `aliases` | Presets: `"gaming": ["Rocket League", "Discord", "Spotify"]` |
 | `jevDailyCapUsd` | Jev spending cap per local day, default `0.10` (restart after changing) |
 | `jevMonthlyCapUsd` | Jev spending cap per calendar month, default `2` (restart after changing) |
@@ -82,7 +120,9 @@ the U.S.
 
 ## Measured
 
-`npm run eval` runs 33 labelled phrasings against live Jev with your real catalog (no memory):
+`npm run eval` runs the labelled phrasings in `eval/cases.json` against live Jev with this device's
+real catalog (no memory). Cases that name apps not installed on the device are skipped and counted.
+The current cases come from the Windows PC:
 
 | Date | Model | Accuracy | Sure-and-right | Latency p50 / p95 | Cost |
 |---|---|---|---|---|---|
