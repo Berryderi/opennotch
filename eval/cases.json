@@ -1,0 +1,17 @@
+[
+  { "input": "chrome on my school account, rocket league, and claude", "expect": ["Chrome – school (mvsb.ca)", "Rocket League", "Claude"] },
+  { "input": "school chrome, the car soccer game and discord", "expect": ["Chrome – school (mvsb.ca)", "Rocket League", "Discord"] },
+  { "input": "spotify, vs code and android studio", "expect": ["Spotify", "Visual Studio Code", "Android Studio"] },
+  { "input": "youtube, gmail on school, my downloads", "expect": ["Website: YouTube", "Website: Gmail", "Folder: Downloads"], "profiles": [null, "Profile 5", null] },
+  { "input": "google classroom and the calculator", "expect": ["Website: Google Classroom", "Calculator"], "profiles": ["Profile 5", null] },
+  { "input": "chatgpt, steam, epic games", "expect": ["ChatGPT", "Steam", "Epic Games Launcher"] },
+  { "input": "geometry dash and bakkesmod", "expect": ["Geometry Dash", "BakkesMod"] },
+  { "input": "aim lab, discord, spotify", "expect": ["Aim Lab", "Discord", "Spotify"] },
+  { "input": "my projects folder, claude", "expect": ["Folder: projects", "Claude"] },
+  { "input": "asdfqwerty", "expect": ["none"] },
+  { "input": "call of duty and capcut", "expect": ["Call of Duty", "CapCut"] },
+  { "input": "cod", "expect": ["Call of Duty"] },
+  { "input": "chrome lee", "expect": ["Chrome – lee"] },
+  { "input": "the video editor, rocket league", "expect": ["CapCut", "Rocket League"] },
+  { "input": "open discord then spotify", "expect": ["Discord", "Spotify"] }
+]

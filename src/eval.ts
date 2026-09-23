@@ -1,1 +1,100 @@
-process.stdout.write("eval not implemented yet\n");
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { buildCatalog } from "./core/catalog";
+import { CatalogIndex } from "./core/catalogIndex";
+import { appDataDir, loadConfig } from "./core/config";
+import { createJudge, JEV_MODEL } from "./core/jev";
+import { createLogger } from "./core/log";
+import { GREEN_THRESHOLD, Resolver } from "./core/resolver";
+import { NONE } from "./core/types";
+
+interface EvalCase {
+  input: string;
+  expect: string[];
+  profiles?: (string | null)[];
+}
+
+/** US$ per input token for jev-1.13.0 (docs.typesafe.ai/models, retrieved 2026-09-23). Output is free. */
+const PRICE_PER_INPUT_TOKEN_USD = 0.042 / 1_000_000;
+/** Pass bar from spec §9: at least this share of green picks must be right. */
+const GREEN_PRECISION_TARGET = 0.9;
+
+const out = (line = ""): void => void process.stdout.write(line + "\n");
+const pct = (x: number): string => `${(x * 100).toFixed(1)}%`;
+function percentile(xs: number[], q: number): number {
+  const sorted = [...xs].sort((a, b) => a - b);
+  return sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))]! : 0;
+}
+
+async function main(): Promise<number> {
+  const dataDir = appDataDir();
+  const log = createLogger(path.join(dataDir, "logs"));
+  const judge = createJudge(process.env.TYPESAFE_API_KEY);
+  if (!judge) {
+    out("TYPESAFE_API_KEY is not set; the eval needs live Jev.");
+    return 2;
+  }
+  const { config } = loadConfig(dataDir, log);
+  const index = new CatalogIndex(await buildCatalog(config, log));
+  const cases = JSON.parse(readFileSync(path.join(__dirname, "..", "eval", "cases.json"), "utf8")) as EvalCase[];
+  const missing = [...new Set(cases.flatMap((c) => c.expect))].filter((l) => l !== NONE && !index.find(l));
+  if (missing.length > 0) {
+    out(`These expected labels are not in your catalog: ${missing.join(", ")}`);
+    return 2;
+  }
+
+  // No memory: this measures Jev alone.
+  const resolver = new Resolver(index, judge, () => ({}), log);
+  let total = 0;
+  let correct = 0;
+  let green = 0;
+  let greenCorrect = 0;
+  let tokens = 0;
+  let offline = 0;
+  const latencies: number[] = [];
+
+  for (const c of cases) {
+    const r = await resolver.resolve(c.input);
+    if (r.offline) offline++;
+    for (const j of r.jev) {
+      latencies.push(j.latencyMs);
+      tokens += j.inputTokens;
+    }
+    if (r.resolutions.length !== c.expect.length) out(`WARN  "${c.input}" split into ${r.resolutions.length} items, expected ${c.expect.length}`);
+    r.resolutions.forEach((res, i) => {
+      const want = c.expect[i] ?? NONE;
+      const wantProfile = c.profiles?.[i] ?? null;
+      const pick = res.options[0]?.targets[0];
+      const got = pick?.entry.label ?? NONE;
+      const ok = got.toLowerCase() === want.toLowerCase() && (wantProfile === null || pick?.profileDir === wantProfile);
+      total++;
+      if (ok) correct++;
+      if (res.status === "green") {
+        green++;
+        if (ok) greenCorrect++;
+      }
+      const shownProfile = pick?.profileDir ? ` [${pick.profileDir}]` : "";
+      const expected = ok ? "" : `   (expected ${want}${wantProfile ? ` [${wantProfile}]` : ""})`;
+      out(`${ok ? "PASS" : "FAIL"}  ${res.status.padEnd(5)} ${res.confidence.toFixed(2)}  "${res.item}" → ${got}${shownProfile}${expected}`);
+    });
+  }
+
+  const greenPrecision = green > 0 ? greenCorrect / green : 1;
+  out();
+  out(`model ${JEV_MODEL} · green threshold ${GREEN_THRESHOLD}`);
+  out(`accuracy ${correct}/${total} (${pct(correct / total)}) · green precision ${greenCorrect}/${green} (${pct(greenPrecision)}) · asked-first ${total - green}`);
+  out(`latency p50 ${percentile(latencies, 0.5)} ms · p95 ${percentile(latencies, 0.95)} ms · ${tokens} input tokens ≈ US$${(tokens * PRICE_PER_INPUT_TOKEN_USD).toFixed(4)}`);
+  const pass = offline === 0 && greenPrecision >= GREEN_PRECISION_TARGET;
+  out(pass ? "EVAL PASS" : `EVAL FAIL${offline ? ` (${offline} requests fell back offline)` : ""}`);
+  return pass ? 0 : 1;
+}
+
+main().then(
+  (code) => {
+    process.exitCode = code;
+  },
+  (err: unknown) => {
+    process.stderr.write(`eval crashed: ${String(err)}\n`);
+    process.exitCode = 1;
+  },
+);
