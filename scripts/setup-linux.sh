@@ -39,6 +39,12 @@ step "Installing dependencies and building"
 cd "$REPO"
 npm ci
 npm run build
+# Electron 44 downloads its binary on first use, not at install; fetch it now so the paths below exist.
+node node_modules/electron/install.js
+if [ ! -x "$ELECTRON" ] || [ ! -f "$SANDBOX" ]; then
+  echo "Electron's binary is missing from node_modules/electron/dist. Delete node_modules and run this script again."
+  exit 1
+fi
 
 step "Electron sandbox"
 # Ubuntu 24.04's AppArmor blocks the unprivileged namespaces Electron normally sandboxes with, so
