@@ -32,6 +32,9 @@ let voice: Voice = idleVoice();
 let recorder: Recorder | null = null;
 let tick: number | undefined;
 let listenCap: number | undefined;
+let pressPending = false;
+/** Counts hides, so a reply that arrives after the bar closed can tell. */
+let hiddenCount = 0;
 
 function span(className: string, text = ""): HTMLSpanElement {
   const el = document.createElement("span");
@@ -125,19 +128,28 @@ function stopVoiceTimers(): void {
 
 /** Mic button or Ctrl+M. The model's status only matters when starting. */
 function onMic(): void {
+  // A second press while the first is still being answered would toggle straight back off.
+  if (pressPending) return;
+  pressPending = true;
+  // Capture before the await: if the bar hides meanwhile, this press must not open the microphone.
+  const hiddenBefore = hiddenCount;
   const starting = voice.kind === "idle" || voice.kind === "message";
   (starting ? window.jev.voiceStatus() : Promise.resolve<VoiceStatus>("ready"))
     .then((status) => {
+      if (hiddenCount !== hiddenBefore) return;
       const { voice: next, effect } = press(voice, status, Date.now());
       voice = next;
       render();
       if (effect === "start") startListening(next.attempt);
-      else if (effect === "stop") stopListening(next.attempt);
+      else if (effect === "stop") void stopListening(next.attempt);
       else if (effect === "download") downloadModel();
     })
     .catch(() => {
       voice = message(voice, `Voice isn't available. ${LOG_HINT}`);
       render();
+    })
+    .finally(() => {
+      pressPending = false;
     });
 }
 
@@ -164,34 +176,37 @@ function startListening(attempt: number): void {
   );
 }
 
-function stopListening(attempt: number): void {
+async function stopListening(attempt: number): Promise<void> {
   stopVoiceTimers();
-  const samples = recorder?.stop() ?? new Float32Array();
+  const rec = recorder;
   recorder = null;
+  const samples = rec ? await rec.stop() : new Float32Array();
+  // Every await below may outlive this attempt (Esc, bar hidden, a new press): check before using its result.
+  if (!recognised(voice, attempt)) return;
   if (samples.length < SAMPLE_RATE * MIN_SPEECH_SECONDS) {
     voice = message(voice, NOTHING_HEARD);
     render();
     return;
   }
-  window.jev.transcribe(samples).then(
-    (text) => {
-      const next = recognised(voice, attempt);
-      if (!next) return; // Cancelled while recognising.
-      voice = text ? next : message(next, NOTHING_HEARD);
-      if (text) {
-        input.value = appendSpoken(input.value, text);
-        input.focus();
-        window.clearTimeout(timer);
-        send();
-      }
-      render();
-    },
-    () => {
-      if (!recognised(voice, attempt)) return;
-      voice = message(voice, `Couldn't turn that into text. ${LOG_HINT}`);
-      render();
-    },
-  );
+  let text: string;
+  try {
+    text = await window.jev.transcribe(samples);
+  } catch {
+    if (!recognised(voice, attempt)) return;
+    voice = message(voice, `Couldn't turn that into text. ${LOG_HINT}`);
+    render();
+    return;
+  }
+  const next = recognised(voice, attempt);
+  if (!next) return;
+  voice = text ? next : message(next, NOTHING_HEARD);
+  if (text) {
+    input.value = appendSpoken(input.value, text);
+    input.focus();
+    window.clearTimeout(timer);
+    send();
+  }
+  render();
 }
 
 function cancelVoice(): boolean {
@@ -235,6 +250,12 @@ input.addEventListener("input", () => {
 });
 
 input.addEventListener("keydown", (e) => {
+  // The physical M key, so Ctrl+M works on any keyboard layout; held keys repeat, and must not toggle.
+  if (e.code === "KeyM" && e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
+    e.preventDefault();
+    if (!e.repeat) onMic();
+    return;
+  }
   switch (e.key) {
     case "Enter":
       e.preventDefault();
@@ -244,12 +265,6 @@ input.addEventListener("keydown", (e) => {
       e.preventDefault();
       // Esc stops voice first; with nothing to stop it closes the bar.
       if (!cancelVoice()) window.jev.hide();
-      break;
-    case "m":
-    case "M":
-      if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) break;
-      e.preventDefault();
-      onMic();
       break;
     case "Tab":
       e.preventDefault();
@@ -296,6 +311,9 @@ window.jev.onShown(() => {
 });
 
 // Hidden by blur or Esc: a recording in progress is thrown away.
-window.jev.onHidden(() => void cancelVoice());
+window.jev.onHidden(() => {
+  hiddenCount++;
+  cancelVoice();
+});
 
 render();

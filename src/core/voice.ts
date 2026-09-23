@@ -4,6 +4,8 @@ import type { Logger } from "./log";
 export const SAMPLE_RATE = 16_000;
 /** Listening stops by itself after this long, so a forgotten toggle cannot record for ever. */
 export const MAX_LISTEN_MS = 30_000;
+/** Prefix of the worker's error when the model files would not load. */
+export const MODEL_LOAD_FAILED = "voice model failed to load";
 
 /** Sentence punctuation followed by a space or the end; dots inside names ("claude.ai") are kept. */
 const SENTENCE_BREAK = /\s*[.!?;:]+(?=\s|$)/g;

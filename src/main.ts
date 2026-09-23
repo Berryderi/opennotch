@@ -13,8 +13,8 @@ import { MemoryStore } from "./core/memory";
 import { currentPlatform } from "./core/platform";
 import { Resolver } from "./core/resolver";
 import type { LaunchOutcome, LaunchRequest, ResolveReply, VoiceStatus } from "./core/types";
-import { MAX_LISTEN_MS, SAMPLE_RATE, VoiceEngine, type WorkerHandle } from "./core/voice";
-import { downloadModel, modelReady, voiceModelDir } from "./core/voiceModel";
+import { MAX_LISTEN_MS, MODEL_LOAD_FAILED, SAMPLE_RATE, VoiceEngine, type WorkerHandle } from "./core/voice";
+import { downloadModel, modelReady, removeCorruptFiles, voiceModelDir } from "./core/voiceModel";
 
 const WINDOW_WIDTH = 720;
 const WINDOW_HEIGHT = 340;
@@ -238,6 +238,13 @@ async function start(): Promise<void> {
       return text;
     } catch (err) {
       log.error("voice_failed", { stage: "recognise", error: String(err) });
+      // Sizes looked right but the model would not load: drop damaged files so the next press offers a fresh download.
+      if (String(err).includes(MODEL_LOAD_FAILED)) {
+        await removeCorruptFiles(voiceDir).then(
+          (removed) => log.warn("voice_model_checked", { removed }),
+          (checkErr: unknown) => log.error("voice_model_check_failed", { error: String(checkErr) }),
+        );
+      }
       throw err;
     }
   });

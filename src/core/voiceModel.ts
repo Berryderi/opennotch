@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
-import { createWriteStream, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { createReadStream, createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import type { ReadableStream as WebReadableStream } from "node:stream/web";
 
 export interface ModelFile {
   name: string;
@@ -53,12 +56,18 @@ export function modelReady(dir: string, model: VoiceModel = VOICE_MODEL): boolea
   return model.files.every((f) => fileReady(dir, f));
 }
 
+/** A connection that sends nothing for this long (Wi-Fi drop, sleep) is abandoned so a retry can start. */
+const STALL_MS = 30_000;
+/** Progress stays below 1 until the last file is verified, so "done" is only ever said once it is. */
+const STREAMING_MAX_FRACTION = 0.99;
+
 /** Downloads missing files one by one; each is hashed while streaming and kept only if it matches. */
 export async function downloadModel(
   dir: string,
   fetchFn: typeof fetch,
   onProgress: (fraction: number) => void,
   model: VoiceModel = VOICE_MODEL,
+  stallMs: number = STALL_MS,
 ): Promise<void> {
   mkdirSync(dir, { recursive: true });
   const total = modelBytes(model);
@@ -68,33 +77,55 @@ export async function downloadModel(
       done += f.bytes;
       continue;
     }
-    const url = `https://huggingface.co/${model.repo}/resolve/${model.revision}/${f.name}`;
-    const res = await fetchFn(url);
-    if (!res.ok || !res.body) throw new Error(`Downloading ${f.name} failed: HTTP ${res.status}`);
     const part = path.join(dir, `${f.name}.part`);
-    const out = createWriteStream(part);
+    const controller = new AbortController();
+    let stall: ReturnType<typeof setTimeout> | undefined;
+    const armStall = (): void => {
+      clearTimeout(stall);
+      stall = setTimeout(() => controller.abort(new Error(`Download of ${f.name} stalled`)), stallMs);
+    };
     const hash = createHash("sha256");
     let bytes = 0;
     try {
-      const reader = res.body.getReader();
-      for (;;) {
-        const { done: end, value } = await reader.read();
-        if (end) break;
-        hash.update(value);
-        bytes += value.length;
-        if (!out.write(value)) await new Promise((r) => out.once("drain", r));
-        onProgress((done + Math.min(bytes, f.bytes)) / total);
-      }
-      await new Promise<void>((resolve, reject) => out.end((err?: Error | null) => (err ? reject(err) : resolve())));
-      const sha = hash.digest("hex");
-      if (bytes !== f.bytes || sha !== f.sha256) throw new Error(`${f.name} did not match its published checksum`);
+      armStall();
+      const url = `https://huggingface.co/${model.repo}/resolve/${model.revision}/${f.name}`;
+      const res = await fetchFn(url, { signal: controller.signal });
+      if (!res.ok || !res.body) throw new Error(`Downloading ${f.name} failed: HTTP ${res.status}`);
+      const meter = new Transform({
+        transform(chunk: Buffer, _encoding, callback) {
+          armStall();
+          hash.update(chunk);
+          bytes += chunk.length;
+          onProgress(Math.min((done + Math.min(bytes, f.bytes)) / total, STREAMING_MAX_FRACTION));
+          callback(null, chunk);
+        },
+      });
+      // pipeline handles back-pressure and turns a write error (disk full, file locked) into a rejection.
+      await pipeline(Readable.fromWeb(res.body as WebReadableStream<Uint8Array>), meter, createWriteStream(part), { signal: controller.signal });
+      if (bytes !== f.bytes || hash.digest("hex") !== f.sha256) throw new Error(`${f.name} did not match its published checksum`);
       renameSync(part, path.join(dir, f.name));
     } catch (err) {
-      out.destroy();
-      rmSync(part, { force: true });
-      throw err;
+      rmSync(part, { recursive: true, force: true });
+      throw controller.signal.aborted ? controller.signal.reason : err;
+    } finally {
+      clearTimeout(stall);
     }
     done += f.bytes;
   }
   onProgress(1);
+}
+
+/** Deletes files that are the right size but the wrong bytes; returns their names. Used when the model will not load. */
+export async function removeCorruptFiles(dir: string, model: VoiceModel = VOICE_MODEL): Promise<string[]> {
+  const removed: string[] = [];
+  for (const f of model.files) {
+    const file = path.join(dir, f.name);
+    if (!existsSync(file)) continue;
+    const hash = createHash("sha256");
+    for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer);
+    if (hash.digest("hex") === f.sha256) continue;
+    rmSync(file, { force: true });
+    removed.push(f.name);
+  }
+  return removed;
 }

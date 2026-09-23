@@ -1,4 +1,8 @@
 import { SAMPLE_RATE } from "../core/voice";
+import { FLUSHED } from "./recorder-protocol";
+
+/** How long to wait for the last queued audio before closing anyway (the audio thread normally answers in a few ms). */
+const FLUSH_TIMEOUT_MS = 200;
 
 /**
  * Records the default microphone at the model's rate, in memory only. `stop` or `cancel` may come
@@ -7,8 +11,10 @@ import { SAMPLE_RATE } from "../core/voice";
 export class Recorder {
   private stream: MediaStream | null = null;
   private context: AudioContext | null = null;
+  private capture: AudioWorkletNode | null = null;
   private chunks: Float32Array[] = [];
   private closed = false;
+  private onFlushed: (() => void) | null = null;
 
   async start(): Promise<void> {
     const stream = await navigator.mediaDevices.getUserMedia({
@@ -23,12 +29,27 @@ export class Recorder {
     if (this.closed) return this.close();
     // No outputs: nothing is played back, and a sink node still runs.
     const capture = new AudioWorkletNode(context, "capture", { numberOfInputs: 1, numberOfOutputs: 0 });
-    capture.port.onmessage = (e: MessageEvent<Float32Array>) => this.chunks.push(e.data);
+    this.capture = capture;
+    capture.port.onmessage = (e: MessageEvent<Float32Array | typeof FLUSHED>) => {
+      if (e.data === FLUSHED) this.onFlushed?.();
+      else this.chunks.push(e.data);
+    };
     context.createMediaStreamSource(stream).connect(capture);
   }
 
-  /** Everything heard so far, as one buffer; the microphone is released. */
-  stop(): Float32Array {
+  /** Everything heard, including audio still queued on the audio thread; the microphone is released. */
+  async stop(): Promise<Float32Array> {
+    const capture = this.capture;
+    if (capture && !this.closed) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, FLUSH_TIMEOUT_MS);
+        this.onFlushed = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        capture.port.postMessage("flush");
+      });
+    }
     this.close();
     const samples = new Float32Array(this.chunks.reduce((n, c) => n + c.length, 0));
     let offset = 0;
@@ -47,8 +68,10 @@ export class Recorder {
 
   private close(): void {
     this.closed = true;
+    this.onFlushed = null;
     for (const track of this.stream?.getTracks() ?? []) track.stop();
     this.stream = null;
+    this.capture = null;
     void this.context?.close().catch(() => {});
     this.context = null;
   }
