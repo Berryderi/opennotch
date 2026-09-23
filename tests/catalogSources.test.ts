@@ -83,7 +83,8 @@ describe("chrome", () => {
   });
 
   it("labels profiles with nicknames and disambiguates duplicates", () => {
-    expect(parseChromeProfiles(localState, { "Profile 5": ["school"], "Profile 14": ["lee"] })).toEqual([
+    const profiles = parseChromeProfiles(localState, { "Profile 5": ["school"], "Profile 14": ["lee"] });
+    expect(profiles.map(({ dir, label }) => ({ dir, label }))).toEqual([
       { dir: "Profile 5", label: "school (mvsb.ca)" },
       { dir: "Profile 14", label: "lee" },
       { dir: "Profile 15", label: "examplestartup.com [Profile 15]" },

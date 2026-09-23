@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { PRICE_PER_INPUT_TOKEN_USD } from "./core/budget";
 import { buildCatalog } from "./core/catalog";
+import { findBrowser } from "./core/catalog/chrome";
+import { currentPlatform } from "./core/platform";
 import { CatalogIndex } from "./core/catalogIndex";
 import { appDataDir, loadConfig } from "./core/config";
 import { createJudge, JEV_MODEL } from "./core/jev";
@@ -34,7 +36,7 @@ async function main(): Promise<number> {
     return 2;
   }
   const { config } = loadConfig(dataDir, log);
-  const index = new CatalogIndex(await buildCatalog(config, log));
+  const index = new CatalogIndex(await buildCatalog(config, log, await findBrowser(currentPlatform())));
   const cases = JSON.parse(readFileSync(path.join(__dirname, "..", "eval", "cases.json"), "utf8")) as EvalCase[];
   const missing = [...new Set(cases.flatMap((c) => c.expect))].filter((l) => l !== NONE && !index.find(l));
   if (missing.length > 0) {

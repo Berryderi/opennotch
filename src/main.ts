@@ -2,13 +2,14 @@ import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, screen,
 import path from "node:path";
 import { Budget, BudgetedJudge } from "./core/budget";
 import { buildCatalog } from "./core/catalog";
-import { findChromeExe } from "./core/catalog/chrome";
+import { findBrowser } from "./core/catalog/chrome";
 import { CatalogIndex, toWire } from "./core/catalogIndex";
 import { appDataDir, loadConfig, type Config } from "./core/config";
 import { createJudge } from "./core/jev";
 import { launchAll } from "./core/launch";
 import { createLogger } from "./core/log";
 import { MemoryStore } from "./core/memory";
+import { currentPlatform } from "./core/platform";
 import { Resolver } from "./core/resolver";
 import type { LaunchOutcome, LaunchRequest, ResolveReply } from "./core/types";
 
@@ -53,11 +54,12 @@ async function start(): Promise<void> {
   const rawJudge = createJudge(process.env.TYPESAFE_API_KEY);
   const judge = rawJudge ? new BudgetedJudge(rawJudge, budget) : null;
   if (!judge) log.warn("jev_no_key", { hint: "set TYPESAFE_API_KEY; running on local matching" });
-  const chromeExe = await findChromeExe();
-  if (!chromeExe) log.warn("chrome_not_found", {});
+  const browser = await findBrowser(currentPlatform());
+  const chromeExe = browser?.exe ?? null;
+  if (!browser) log.warn("browser_not_found", {});
 
   const loadIndex = (): Promise<CatalogIndex> =>
-    buildCatalog(config, log).then(
+    buildCatalog(config, log, browser).then(
       (catalog) => new CatalogIndex(catalog),
       (err: unknown) => {
         log.error("catalog_failed", { error: String(err) });

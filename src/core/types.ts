@@ -18,6 +18,8 @@ export interface Entry {
 export interface ChromeProfile {
   dir: string;
   label: string;
+  /** Lower-case folder name, display name and nicknames, for matching references in config. */
+  aliases?: string[];
 }
 
 export interface Catalog {
