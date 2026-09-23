@@ -1,5 +1,6 @@
 import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, screen, shell, Tray, type NativeImage } from "electron";
 import path from "node:path";
+import { autostartEntry, autostartFile, isAutostartEnabled, setAutostart } from "./core/autostart";
 import { Budget, BudgetedJudge } from "./core/budget";
 import { buildCatalog } from "./core/catalog";
 import { findBrowser } from "./core/catalog/chrome";
@@ -17,6 +18,8 @@ const WINDOW_WIDTH = 720;
 const WINDOW_HEIGHT = 340;
 /** Where the bar sits, as a fraction of the screen height (upper third, like other launchers). */
 const WINDOW_TOP_FRACTION = 0.22;
+/** Passed by the Linux desktop shortcut: show or hide the bar. */
+const TOGGLE_FLAG = "--toggle";
 const TRAY_ICON_SIZE = 32;
 const TRAY_DISC_RADIUS = 13;
 
@@ -54,7 +57,8 @@ async function start(): Promise<void> {
   const rawJudge = createJudge(process.env.TYPESAFE_API_KEY);
   const judge = rawJudge ? new BudgetedJudge(rawJudge, budget) : null;
   if (!judge) log.warn("jev_no_key", { hint: "set TYPESAFE_API_KEY; running on local matching" });
-  const browser = await findBrowser(currentPlatform());
+  const platform = currentPlatform();
+  const browser = await findBrowser(platform);
   const chromeExe = browser?.exe ?? null;
   if (!browser) log.warn("browser_not_found", {});
 
@@ -68,9 +72,17 @@ async function start(): Promise<void> {
     );
   let index = loadIndex();
 
+  // Windows: the Run registry key via Electron. Linux: an XDG autostart entry (Electron's API is Windows/macOS only).
   const loginSettings = { path: process.execPath, args: [app.getAppPath()] };
-  const setStartWithWindows = (openAtLogin: boolean): void => app.setLoginItemSettings({ ...loginSettings, openAtLogin });
-  if (loaded.created) setStartWithWindows(true);
+  const autostart = autostartFile();
+  const startAtLogin = {
+    enabled: (): boolean => (platform === "win32" ? app.getLoginItemSettings(loginSettings).openAtLogin : isAutostartEnabled(autostart)),
+    set: (on: boolean): void => {
+      if (platform === "win32") app.setLoginItemSettings({ ...loginSettings, openAtLogin: on });
+      else setAutostart(on, autostart, autostartEntry(process.execPath, app.getAppPath()));
+    },
+  };
+  if (loaded.created) startAtLogin.set(true);
 
   const win = new BrowserWindow({
     width: WINDOW_WIDTH,
@@ -85,7 +97,13 @@ async function start(): Promise<void> {
     fullscreenable: false,
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
-  win.loadFile(path.join(__dirname, "renderer", "popup.html")).catch((err: unknown) => log.error("popup_load_failed", { error: String(err) }));
+  win
+    .loadFile(path.join(__dirname, "renderer", "popup.html"))
+    // Started by the desktop's shortcut (`--toggle`) while not yet running: show the bar right away.
+    .then(() => {
+      if (process.argv.includes(TOGGLE_FLAG)) toggle();
+    })
+    .catch((err: unknown) => log.error("popup_load_failed", { error: String(err) }));
   win.on("blur", () => win.hide());
 
   const toggle = (): void => {
@@ -105,8 +123,10 @@ async function start(): Promise<void> {
     win.webContents.send("shown");
   };
 
-  const hotkeyOk = globalShortcut.register(config.hotkey, toggle);
-  if (!hotkeyOk) log.error("hotkey_unavailable", { hotkey: config.hotkey });
+  // GNOME on Wayland refuses global key grabs, so on Linux the desktop's own shortcut runs
+  // `electron <repo> --toggle` (set up by scripts/setup-linux.sh) and lands in second-instance below.
+  const hotkeyOk = platform === "win32" ? globalShortcut.register(config.hotkey, toggle) : null;
+  if (hotkeyOk === false) log.error("hotkey_unavailable", { hotkey: config.hotkey });
   app.on("second-instance", toggle);
   app.on("will-quit", () => globalShortcut.unregisterAll());
 
@@ -146,7 +166,7 @@ async function start(): Promise<void> {
     const status = [
       judge ? "Jev connected" : "no TYPESAFE_API_KEY: local matching only",
       `$${spend.dayUsd.toFixed(3)} of $${spend.caps.dailyUsd.toFixed(2)} today, $${spend.monthUsd.toFixed(2)} of $${spend.caps.monthlyUsd.toFixed(2)} this month`,
-      hotkeyOk ? config.hotkey : `${config.hotkey} is taken by another app`,
+      hotkeyOk === null ? "shortcut set in desktop settings" : hotkeyOk ? config.hotkey : `${config.hotkey} is taken by another app`,
     ].join(" · ");
     tray.setToolTip(`Jev Launcher — ${status}`);
   }
@@ -166,10 +186,10 @@ async function start(): Promise<void> {
       { label: "Open logs folder", click: () => void shell.openPath(path.join(dataDir, "logs")) },
       { label: "Forget all corrections", click: () => memory.clear() },
       {
-        label: "Start with Windows",
+        label: platform === "win32" ? "Start with Windows" : "Start at login",
         type: "checkbox",
-        checked: app.getLoginItemSettings(loginSettings).openAtLogin,
-        click: (item) => setStartWithWindows(item.checked),
+        checked: startAtLogin.enabled(),
+        click: (item) => startAtLogin.set(item.checked),
       },
       { type: "separator" },
       { label: "Quit", click: () => app.quit() },
@@ -177,7 +197,7 @@ async function start(): Promise<void> {
   );
   tray.on("click", toggle);
 
-  log.info("started", { hotkey: config.hotkey, hotkeyOk, jev: judge !== null, chrome: chromeExe !== null });
+  log.info("started", { platform, hotkey: config.hotkey, hotkeyOk, jev: judge !== null, browser: browser?.name ?? null });
 }
 
 if (!app.requestSingleInstanceLock()) {
