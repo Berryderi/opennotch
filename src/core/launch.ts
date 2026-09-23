@@ -1,0 +1,61 @@
+import { spawn } from "node:child_process";
+import { expandEnv } from "./config";
+import type { Logger } from "./log";
+import type { LaunchOutcome, Target } from "./types";
+
+export interface Command {
+  file: string;
+  args: string[];
+}
+
+export class LaunchError extends Error {
+  override name = "LaunchError";
+}
+
+function requireChrome(chromeExe: string | null): string {
+  if (!chromeExe) throw new LaunchError("Chrome was not found");
+  return chromeExe;
+}
+
+export function commandFor(target: Target, chromeExe: string | null): Command {
+  const spec = target.entry.launch;
+  switch (spec.type) {
+    case "appsFolder":
+      return { file: "explorer.exe", args: [`shell:AppsFolder\\${spec.appId}`] };
+    case "uri":
+      return { file: "explorer.exe", args: [spec.uri] };
+    case "folder":
+      return { file: "explorer.exe", args: [expandEnv(spec.path)] };
+    case "chrome":
+      return { file: requireChrome(chromeExe), args: [`--profile-directory=${spec.profileDir}`] };
+    case "website": {
+      const dir = target.profileDir ?? spec.defaultProfile;
+      return { file: requireChrome(chromeExe), args: [...(dir ? [`--profile-directory=${dir}`] : []), spec.url] };
+    }
+  }
+}
+
+/** Starts the process and lets it outlive the launcher; argument array, no shell. */
+export function spawnDetached(cmd: Command, onError: (err: Error) => void): void {
+  const child = spawn(cmd.file, cmd.args, { detached: true, stdio: "ignore" });
+  child.on("error", onError);
+  child.unref();
+}
+
+export function launchAll(
+  targets: Target[],
+  chromeExe: string | null,
+  log: Logger,
+  run: (cmd: Command) => void = (cmd) => spawnDetached(cmd, (err) => log.error("spawn_failed", { file: cmd.file, error: String(err) })),
+): LaunchOutcome[] {
+  return targets.map((t): LaunchOutcome => {
+    try {
+      run(commandFor(t, chromeExe));
+      log.info("launched", { entryId: t.entry.id, profileDir: t.profileDir });
+      return { label: t.entry.label, ok: true };
+    } catch (err) {
+      log.error("launch_failed", { entryId: t.entry.id, error: String(err) });
+      return { label: t.entry.label, ok: false, error: String(err) };
+    }
+  });
+}
