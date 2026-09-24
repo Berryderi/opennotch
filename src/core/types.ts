@@ -1,4 +1,10 @@
-export type EntryKind = "app" | "game" | "chrome" | "website" | "folder";
+export type EntryKind = "app" | "game" | "chrome" | "website" | "folder" | "page";
+
+/** A profile a page was found in, and the page's URL there. */
+export interface PageSource {
+  profileDir: string;
+  url: string;
+}
 
 export type LaunchSpec =
   | { type: "appsFolder"; appId: string }
@@ -6,7 +12,9 @@ export type LaunchSpec =
   | { type: "uri"; uri: string }
   | { type: "chrome"; profileDir: string }
   | { type: "website"; url: string; defaultProfile?: string }
-  | { type: "folder"; path: string };
+  | { type: "folder"; path: string }
+  /** Sources are ordered best-used first. */
+  | { type: "page"; sources: PageSource[] };
 
 /** One thing the launcher can open. `label` is what Jev sees and the chip shows. */
 export interface Entry {
