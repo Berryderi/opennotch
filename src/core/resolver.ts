@@ -30,6 +30,7 @@ function groupsOf<T>(xs: T[], size: number): T[][] {
 }
 
 const isEntry = (e: Entry | undefined): e is Entry => e !== undefined;
+const foundIn = (e: Entry, profileDir: string): boolean => e.launch.type === "page" && e.launch.sources.some((s) => s.profileDir === profileDir);
 
 export class Resolver {
   constructor(
@@ -96,6 +97,12 @@ export class Resolver {
   private build(item: string, entries: Entry[], namedProfile: string | undefined, source: Source, confidence: number, confident: boolean): Resolution {
     const top = entries[0];
     if (!top) return { item, options: [], source, confidence, status: "none" };
+    if (top.launch.type === "page" && namedProfile && !foundIn(top, namedProfile)) {
+      // The named profile never visited this page: more likely a misheard account than a wish (spec §Design).
+      const found = top.launch.sources[0]?.profileDir;
+      const dirs = found ? [found, namedProfile] : [namedProfile];
+      return { item, options: dirs.map((dir) => this.index.option([{ entry: top, profileDir: dir }])), source, confidence, status: "amber" };
+    }
     if (top.launch.type === "website" && !(namedProfile ?? top.launch.defaultProfile)) {
       // No profile named and no site default: the user picks one each time (spec §2).
       const dirs = this.index.catalog.personalProfiles;
@@ -111,6 +118,7 @@ export class Resolver {
   }
 
   private profileFor(e: Entry, named: string | undefined): string | undefined {
+    if (e.launch.type === "page") return named && foundIn(e, named) ? named : e.launch.sources[0]?.profileDir;
     if (e.launch.type !== "website") return undefined;
     return named ?? e.launch.defaultProfile ?? this.index.catalog.personalProfiles[0];
   }
