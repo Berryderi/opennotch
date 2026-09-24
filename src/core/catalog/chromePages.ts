@@ -22,6 +22,8 @@ const DAY_MS = 86_400_000;
 /** Seconds between 1601-01-01 (Chrome's epoch) and 1970-01-01. */
 const CHROME_EPOCH_OFFSET_S = 11_644_473_600;
 const WEB_URL = /^https?:\/\//i;
+/** A first folder short and plain enough to name a part of a site ("d2l", "document"), not a person or record. */
+const PLAIN_FOLDER = /^[a-z0-9-]{2,12}$/;
 const GOOGLE_SEARCH_URL = /^https?:\/\/(www\.)?google\.[a-z.]+\/search/i;
 /** Pages that are a step on the way somewhere, not somewhere to go. */
 const JUNK_TITLE = /^((sign in|log in|signing in|logging in|redirecting|untitled)\b|error( \d{3}\b|$)|new tab$)/i;
@@ -154,6 +156,16 @@ export function selectPages(history: HistoryRow[], bookmarks: Bookmark[], now: D
     .slice(0, PAGES_PER_PROFILE);
 }
 
+/**
+ * What Jev is told about where a page lives: the host, plus the first folder when it is a plain word.
+ * "brightspace" means nothing next to "Homepage - …", but Jev can link it to `…/d2l` (D2L makes Brightspace).
+ */
+export function siteOf(url: string): string {
+  const { host, pathname } = new URL(url);
+  const folder = pathname.split("/").find((s) => s !== "");
+  return folder && PLAIN_FOLDER.test(folder) && !/^\d+$/.test(folder) ? `${host}/${folder}` : host;
+}
+
 /** One entry per title; a title found in several profiles lists each, best-used first. */
 export function pageEntries(perProfile: { profileDir: string; pages: Page[] }[]): Entry[] {
   const byTitle = new Map<string, { title: string; sources: (PageSource & { score: number })[] }>();
@@ -165,15 +177,16 @@ export function pageEntries(perProfile: { profileDir: string; pages: Page[] }[])
       byTitle.set(key, found);
     }
   }
-  return [...byTitle].map(([key, { title, sources }]): Entry => ({
-    id: `page:${key}`,
-    kind: "page",
-    label: `${PAGE_PREFIX}${title}`,
-    launch: {
-      type: "page",
-      sources: [...sources].sort((a, b) => b.score - a.score).map(({ profileDir, url }) => ({ profileDir, url })),
-    },
-  }));
+  return [...byTitle].map(([key, { title, sources }]): Entry => {
+    const ordered = [...sources].sort((a, b) => b.score - a.score).map(({ profileDir, url }) => ({ profileDir, url }));
+    return {
+      id: `page:${key}`,
+      kind: "page",
+      label: `${PAGE_PREFIX}${title}`,
+      description: `A web page on ${siteOf(ordered[0]!.url)}`,
+      launch: { type: "page", sources: ordered },
+    };
+  });
 }
 
 /** Pages from every profile; a profile whose history or bookmarks cannot be read contributes what it can. */

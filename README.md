@@ -106,10 +106,18 @@ pick one of your personal profiles each time.
 bookmarks and history: pages from the last 90 days that you opened at least twice or typed into the
 address bar, newest and most used first, up to 50 per profile. Sign-in, error and search-result pages
 are left out. A page opens in a new tab of the profile it was found in, or the one you name; if you
-name a profile that never opened the page, it asks first. Jev only sees page titles, so name what the
-title says: "my business course" finds "Homepage - COURSE-BRAVO-…-Global Business…", while a site
-name the title leaves out ("brightspace") can make it miss. Pick the right chip once and the phrase is
-remembered. New pages appear within 15 minutes of opening the bar, or at once with Tray → Refresh.
+name a profile that never opened the page, it asks first. New pages appear within 15 minutes of
+opening the bar, or at once with Tray → Refresh.
+
+**Related words.** Page titles often leave out the site's name: Brightspace calls a course page
+"Homepage - COURSE-BRAVO-…-Global Business…". Jev is told each page's site (for example
+`mvsb.learn-example.ca/d2l`), which is usually enough for a first guess. When you confirm or pick a
+page, the launcher also learns the words of your phrase that the title does not explain: pick the
+business course once for "my business brightspace" and it learns **brightspace** → that site. From
+then on, any phrase with "brightspace" only looks at that site's pages, so "english brightspace" or
+"placement brightspace" go straight to the right course. Chips narrowed this way show **learned**; focus
+one to see the word and its site, and press **Delete** to forget it. Learned words live in
+`words.json` next to `config.json`; Tray → Forget all corrections clears them too.
 
 ## Settings — `config.json`
 
@@ -150,7 +158,9 @@ Only the text you type and the **names** of your catalog entries (app names, sit
 nicknames, and the **titles** of the pages it found in your Chrome history and bookmarks) are sent to
 TypeSafe. File paths, URLs, app IDs and email addresses are not. Page titles can still be personal
 (course codes, teacher and document names); titles that contain an email address or are just a URL
-are left out. Chrome's history is read on your PC from a temporary copy that is deleted right after. TypeSafe's
+are left out. Jev is also told each page's **site**: the host plus the first folder when it is a
+plain word (`mvsb.learn-example.ca/d2l`), never the rest of the address. Chrome's history is read on
+your PC from a temporary copy that is deleted right after; learned words stay on your PC. TypeSafe's
 privacy policy says input is not used for training; retention is not time-limited, and servers are in
 the U.S.
 
@@ -164,15 +174,17 @@ The current cases come from the Windows PC:
 |---|---|---|---|---|---|
 | 2026-09-23 | jev-1.13.0 | 31/33 (93.9%) | 24/24 (100%) | 226 / 423 ms | US$0.0044 |
 | 2026-09-23, with pages | jev-1.13.0 | 36/40 (90.0%) | 26/26 (100%) | 316 / 811 ms | US$0.0100 |
+| 2026-09-23, page sites + learned words | jev-1.13.0 | 42/45 (93.3%) | 27/27 (100%) | 440 / 757 ms | US$0.0146 |
 
 Misses: `cod` → Visual Studio Code at 0.70 (shown unsure, so it asks first) and `the video editor` →
 no match. About 9,300 input tokens per 3-item request, roughly US$0.0004.
 
-With about 150 pages in the catalog (about 430 entries), each item costs about 5,900 input tokens
-(≈ US$0.00025). Page misses: "applied geometry brightspace on my school account" → the course's
-"Welcome to Applied Geometry" page instead of its homepage (unsure, so it asks); "my business
-brightspace" → no match (the title does not say Brightspace; "my business course" works). Results
-vary a little between runs.
+With about 150 pages in the catalog (about 430 entries) and their sites described, each item costs
+about 7,700 input tokens (≈ US$0.0003), so one Jev request carries at most 7 items. First time,
+without learned words: the Applied Geometry, English and Placement Brightspace phrases find their course
+(unsure, so they ask); "my business brightspace" finds the Brightspace main page instead. With
+"brightspace" learned, all four find their course ("english class brightspace" sure enough to open on
+Enter). Results vary a little between runs.
 
 ## Development
 

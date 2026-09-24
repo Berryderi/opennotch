@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { expandEnv } from "./config";
 import type { Logger } from "./log";
 import { currentPlatform, type Platform } from "./platform";
+import { openingSource } from "./relatedWords";
 import type { LaunchOutcome, Target } from "./types";
 
 export interface Command {
@@ -41,9 +42,7 @@ export function commandFor(target: Target, chromeExe: string | null, platform: P
       const best = spec.sources[0];
       if (!best) throw new LaunchError(`${target.entry.label} has no profile to open in`);
       const dir = target.profileDir ?? best.profileDir;
-      // A profile the page was never visited in (the user chose it anyway) gets the best-used URL.
-      const url = spec.sources.find((s) => s.profileDir === dir)?.url ?? best.url;
-      return { file: requireChrome(chromeExe), args: [`--profile-directory=${dir}`, url] };
+      return { file: requireChrome(chromeExe), args: [`--profile-directory=${dir}`, openingSource(spec.sources, dir)!.url] };
     }
   }
 }

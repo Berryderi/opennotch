@@ -64,7 +64,7 @@ describe("BudgetedJudge", () => {
   it("records what each Jev call cost", async () => {
     const budget = Budget.load(tmpFile(), CAPS, nullLogger, () => new Date("2026-09-23T10:00:00"));
     const inner: Judge = { judge: async () => result };
-    await new BudgetedJudge(inner, budget).judge("x", ["x"], ["A"], []);
+    await new BudgetedJudge(inner, budget).judge("x", [{ item: "x", choices: [{ label: "A", description: null }] }], []);
     expect(budget.summary().dayUsd).toBeCloseTo(0.06, 6);
   });
 
@@ -73,7 +73,7 @@ describe("BudgetedJudge", () => {
     budget.record(tokensFor(0.1));
     let called = false;
     const inner: Judge = { judge: async () => { called = true; return result; } };
-    await expect(new BudgetedJudge(inner, budget).judge("x", ["x"], ["A"], [])).rejects.toBeInstanceOf(BudgetExceededError);
+    await expect(new BudgetedJudge(inner, budget).judge("x", [{ item: "x", choices: [{ label: "A", description: null }] }], [])).rejects.toBeInstanceOf(BudgetExceededError);
     expect(called).toBe(false);
   });
 });

@@ -12,6 +12,8 @@ import { createLogger } from "./core/log";
 import { MemoryStore } from "./core/memory";
 import { currentPlatform } from "./core/platform";
 import { Refresher } from "./core/refresher";
+import { learnFromPick, profileWords } from "./core/relatedWords";
+import { WordStore } from "./core/wordStore";
 import { Resolver } from "./core/resolver";
 import type { LaunchOutcome, LaunchRequest, ResolveReply, VoiceStatus } from "./core/types";
 import { MAX_LISTEN_MS, MODEL_LOAD_FAILED, SAMPLE_RATE, VoiceEngine, type WorkerHandle } from "./core/voice";
@@ -74,6 +76,7 @@ async function start(): Promise<void> {
   const loaded = loadConfig(dataDir, log);
   let config: Config = loaded.config;
   const memory = MemoryStore.load(path.join(dataDir, "memory.json"), log);
+  const words = WordStore.load(path.join(dataDir, "words.json"), log);
   const budget = Budget.load(
     path.join(dataDir, "usage.json"),
     { dailyUsd: config.jevDailyCapUsd, monthlyUsd: config.jevMonthlyCapUsd },
@@ -170,7 +173,7 @@ async function start(): Promise<void> {
 
   ipcMain.handle("resolve", async (_event, id: number, text: string): Promise<ResolveReply> => {
     try {
-      const resolver = new Resolver(await index.current(), judge, () => memory.remembered, log);
+      const resolver = new Resolver(await index.current(), judge, () => memory.remembered, log, () => words.words);
       const result = await resolver.resolve(text);
       log.info("resolved", {
         requestId: id,
@@ -190,12 +193,23 @@ async function start(): Promise<void> {
   ipcMain.handle("launch", async (_event, request: LaunchRequest): Promise<LaunchOutcome[]> => {
     const idx = await index.current();
     const outcomes = launchAll(idx.fromWire(request.targets), chromeExe, log);
-    for (const c of request.corrections) memory.remember(c.item, idx.fromWire(c.targets).map(toWire));
+    const skip = profileWords(idx.catalog.profiles);
+    for (const c of request.corrections) {
+      const targets = idx.fromWire(c.targets);
+      memory.remember(c.item, targets.map(toWire));
+      // A picked page teaches the words its title leaves out ("brightspace" → the school's site).
+      const lesson = learnFromPick(c.item, targets, skip);
+      if (lesson) words.learn(lesson.words, lesson.host);
+    }
     log.info("picked", { corrections: request.corrections.length, failed: outcomes.filter((o) => !o.ok).length });
     return outcomes;
   });
 
-  ipcMain.handle("forget", (_event, item: string) => memory.forget(item));
+  ipcMain.handle("forget", (_event, item: string, learned: unknown) => {
+    memory.forget(item);
+    // From the renderer: accept only a list of strings.
+    if (Array.isArray(learned)) words.forget(learned.filter((w): w is string => typeof w === "string"));
+  });
   ipcMain.on("hide", () => win.hide());
 
   const voiceDir = voiceModelDir(dataDir);
@@ -277,7 +291,13 @@ async function start(): Promise<void> {
       },
       { label: "Edit settings…", click: () => void shell.openPath(loaded.file) },
       { label: "Open logs folder", click: () => void shell.openPath(path.join(dataDir, "logs")) },
-      { label: "Forget all corrections", click: () => memory.clear() },
+      {
+        label: "Forget all corrections",
+        click: () => {
+          memory.clear();
+          words.clear();
+        },
+      },
       {
         label: platform === "win32" ? "Start with Windows" : "Start at login",
         type: "checkbox",

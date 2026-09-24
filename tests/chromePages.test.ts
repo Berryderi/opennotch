@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   pageEntries,
   parseBookmarks,
+  siteOf,
   readChromePages,
   readHistory,
   selectPages,
@@ -216,6 +217,18 @@ describe("selectPages", () => {
   });
 });
 
+describe("siteOf", () => {
+  it("keeps the host and a short, plain first folder, and nothing that could identify the page", () => {
+    expect(siteOf("https://mvsb.learn-example.ca/d2l/home/298")).toBe("mvsb.learn-example.ca/d2l");
+    expect(siteOf("https://classroom.google.com/")).toBe("classroom.google.com");
+    expect(siteOf("https://docs.google.com/document/d/1AbC/edit")).toBe("docs.google.com/document");
+    expect(siteOf("https://github.com/Berryderi/jev-launcher")).toBe("github.com");
+    expect(siteOf("https://drive.google.com/u/0/my-drive")).toBe("drive.google.com");
+    expect(siteOf("https://example.com/averyveryverylongfolder/x")).toBe("example.com");
+    expect(siteOf("https://example.com/?q=secret")).toBe("example.com");
+  });
+});
+
 describe("pageEntries", () => {
   const page = (title: string, url: string, score: number): Page => ({ title, url, score });
 
@@ -235,6 +248,7 @@ describe("pageEntries", () => {
         id: "page:homepage - mapleton dsb",
         kind: "page",
         label: "Page: Homepage - Mapleton DSB",
+        description: "A web page on mvsb.learn-example.ca/d2l",
         launch: {
           type: "page",
           sources: [
@@ -247,6 +261,7 @@ describe("pageEntries", () => {
         id: "page:homepage - course-alpha-applied geometry-carver",
         kind: "page",
         label: "Page: Homepage - COURSE-ALPHA-Applied Geometry-Carver",
+        description: "A web page on mvsb.learn-example.ca/d2l",
         launch: { type: "page", sources: [{ profileDir: "Profile 5", url: "https://mvsb.learn-example.ca/d2l/home/298" }] },
       },
     ]);

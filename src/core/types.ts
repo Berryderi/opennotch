@@ -21,6 +21,8 @@ export interface Entry {
   id: string;
   kind: EntryKind;
   label: string;
+  /** What Jev is told the entry is, when its label alone does not say (pages: their site). */
+  description?: string;
   launch: LaunchSpec;
 }
 
@@ -60,6 +62,14 @@ export interface Resolution {
   source: Source;
   confidence: number;
   status: Status;
+  /** Learned words that narrowed this item to their sites. */
+  learned?: LearnedUse[];
+}
+
+/** A learned word used in a request, and the sites it stands for. */
+export interface LearnedUse {
+  word: string;
+  sites: string[];
 }
 
 /** What crosses IPC: ids only, so main re-validates everything against its own catalog. */
@@ -93,7 +103,8 @@ export type VoiceStatus = "missing" | "downloading" | "ready";
 export interface JevBridge {
   resolve(id: number, text: string): Promise<ResolveReply>;
   launch(request: LaunchRequest): Promise<LaunchOutcome[]>;
-  forget(item: string): Promise<void>;
+  /** Forgets the remembered phrase and the given learned words. */
+  forget(item: string, learnedWords?: string[]): Promise<void>;
   hide(): void;
   onShown(callback: () => void): void;
   onHidden(callback: () => void): void;

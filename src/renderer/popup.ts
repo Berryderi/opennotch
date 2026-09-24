@@ -52,6 +52,7 @@ function chipElement(chip: Chip, focused: boolean): HTMLLIElement {
   li.append(span("dot"), span("label", text));
   if (resolution.options.length > 1) li.append(span("count", `${chip.selected + 1}/${resolution.options.length}`));
   if (resolution.source === "memory") li.append(span("tag", "remembered"));
+  if (resolution.learned?.length) li.append(span("tag", "learned"));
   return li;
 }
 
@@ -64,6 +65,8 @@ function hintText(): string {
     return `${period} Jev budget is used up, so this is local matching · Enter open · ↑↓ change · Esc close`;
   }
   if (state.offline) return "Jev unreachable, using local matching · Enter open · Tab select · ↑↓ change · Esc close";
+  const learned = state.chips[state.focus]?.resolution.learned;
+  if (learned?.length) return `${learned.map((l) => `${l.word} → ${l.sites.join(", ")}`).join(" · ")} (learned) · Del forgets · ↑↓ change`;
   return "Enter open · Tab select · ↑↓ change · Del forget · Esc close";
 }
 
@@ -287,10 +290,11 @@ input.addEventListener("keydown", (e) => {
       break;
     case "Delete": {
       const chip = state.chips[state.focus];
-      if (chip?.resolution.source !== "memory") break;
+      const learned = chip?.resolution.learned?.map((l) => l.word) ?? [];
+      if (!chip || (chip.resolution.source !== "memory" && learned.length === 0)) break;
       e.preventDefault();
       window.jev
-        .forget(chip.resolution.item)
+        .forget(chip.resolution.item, learned)
         .then(send)
         .catch(() => {
           hintEl.textContent = `Couldn't forget that. ${LOG_HINT}`;
