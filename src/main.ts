@@ -11,6 +11,7 @@ import { launchAll } from "./core/launch";
 import { createLogger } from "./core/log";
 import { MemoryStore } from "./core/memory";
 import { currentPlatform } from "./core/platform";
+import { Refresher } from "./core/refresher";
 import { Resolver } from "./core/resolver";
 import type { LaunchOutcome, LaunchRequest, ResolveReply } from "./core/types";
 
@@ -22,6 +23,8 @@ const WINDOW_TOP_FRACTION = 0.22;
 const TOGGLE_FLAG = "--toggle";
 const TRAY_ICON_SIZE = 32;
 const TRAY_DISC_RADIUS = 13;
+/** Rebuild the catalog in the background when the bar opens and it is older than this, so pages visited today appear. */
+const CATALOG_MAX_AGE_MS = 15 * 60_000;
 
 /** An amber disc drawn in code, so the repo carries no binary assets. */
 function trayIcon(): NativeImage {
@@ -70,7 +73,7 @@ async function start(): Promise<void> {
         return new CatalogIndex({ entries: [], profiles: [], personalProfiles: [], aliases: {} });
       },
     );
-  let index = loadIndex();
+  const index = new Refresher(loadIndex, CATALOG_MAX_AGE_MS, Date.now, (err) => log.error("catalog_refresh_failed", { error: String(err) }));
 
   // Windows: the Run registry key via Electron. Linux: an XDG autostart entry (Electron's API is Windows/macOS only).
   const loginSettings = { path: process.execPath, args: [app.getAppPath()] };
@@ -121,6 +124,7 @@ async function start(): Promise<void> {
     win.show();
     win.focus();
     win.webContents.send("shown");
+    index.refreshIfStale();
   };
 
   // GNOME on Wayland refuses global key grabs, so on Linux the desktop's own shortcut runs
@@ -132,7 +136,7 @@ async function start(): Promise<void> {
 
   ipcMain.handle("resolve", async (_event, id: number, text: string): Promise<ResolveReply> => {
     try {
-      const resolver = new Resolver(await index, judge, () => memory.remembered, log);
+      const resolver = new Resolver(await index.current(), judge, () => memory.remembered, log);
       const result = await resolver.resolve(text);
       log.info("resolved", {
         requestId: id,
@@ -150,7 +154,7 @@ async function start(): Promise<void> {
   });
 
   ipcMain.handle("launch", async (_event, request: LaunchRequest): Promise<LaunchOutcome[]> => {
-    const idx = await index;
+    const idx = await index.current();
     const outcomes = launchAll(idx.fromWire(request.targets), chromeExe, log);
     for (const c of request.corrections) memory.remember(c.item, idx.fromWire(c.targets).map(toWire));
     log.info("picked", { corrections: request.corrections.length, failed: outcomes.filter((o) => !o.ok).length });
@@ -179,7 +183,7 @@ async function start(): Promise<void> {
         label: "Refresh app list and settings",
         click: () => {
           config = loadConfig(dataDir, log).config;
-          index = loadIndex();
+          index.refreshNow();
         },
       },
       { label: "Edit settings…", click: () => void shell.openPath(loaded.file) },

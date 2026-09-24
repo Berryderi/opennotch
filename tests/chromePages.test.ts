@@ -136,6 +136,8 @@ describe("selectPages", () => {
         row("Sign in - Google Accounts"),
         row("Error 403 (SAML Error)!!1"),
         row("Redirecting"),
+        row("Logging in... - Mapleton DSB"),
+        row("Error"),
         row(""),
         row("world map - Google Search", { url: "https://www.google.com/search?q=world+map" }),
         row("Homepage - Mapleton DSB"),
@@ -144,6 +146,32 @@ describe("selectPages", () => {
       NOW,
     );
     expect(pages.map((p) => p.title)).toEqual(["Homepage - Mapleton DSB"]);
+  });
+
+  // README promise: email addresses never go to TypeSafe. Mail titles carry the account's address.
+  it("drops pages whose title contains an email address", () => {
+    const pages = selectPages(
+      [row("Inbox (4,269) - student@mvsb.ca - Mapleton District School Board Mail"), row("Homepage - Mapleton DSB")],
+      [{ title: "Mail me at someone@example.com", url: "https://example.com/" }],
+      NOW,
+    );
+    expect(pages.map((p) => p.title)).toEqual(["Homepage - Mapleton DSB"]);
+  });
+
+  it("finds an email address even past the point where a long title is cut", () => {
+    const title = `Invitation: Project Team Meetings @ Weekly from 2pm to 2:30pm on Monday from Mon Jan 12 to Fri Aug 21 (EDT) (student.name@mvsb.ca)`;
+    expect(title.length).toBeGreaterThan(120);
+    expect(selectPages([row(title)], [], NOW)).toEqual([]);
+  });
+
+  // Chrome stores the URL as the title when a page has none; URLs never go to TypeSafe.
+  it("drops titles that are a URL or a bare domain", () => {
+    const pages = selectPages(
+      [row("accounts.google.com/o/saml2/idp?idpid=C04&SAMLRequest=hFLB"), row("https://example.com/a"), row("mvsb.ca"), row("Error Handling in Node.js")],
+      [],
+      NOW,
+    );
+    expect(pages.map((p) => p.title)).toEqual(["Error Handling in Node.js"]);
   });
 
   it("keeps pages visited twice or typed once, and drops one-off visits", () => {

@@ -24,7 +24,11 @@ const CHROME_EPOCH_OFFSET_S = 11_644_473_600;
 const WEB_URL = /^https?:\/\//i;
 const GOOGLE_SEARCH_URL = /^https?:\/\/(www\.)?google\.[a-z.]+\/search/i;
 /** Pages that are a step on the way somewhere, not somewhere to go. */
-const JUNK_TITLE = /^(sign in|log in|signing in|error \d{3}|redirecting|untitled|new tab)\b/i;
+const JUNK_TITLE = /^((sign in|log in|signing in|logging in|redirecting|untitled)\b|error( \d{3}\b|$)|new tab$)/i;
+/** Chrome uses the URL as the title of a page that has none; URLs never reach TypeSafe. */
+const URL_LIKE = /^(https?:\/\/)?[\w-]+(\.[\w-]+)+(\/\S*)?$/i;
+/** README promise: email addresses never reach TypeSafe. Mail pages put the account's address in the title. */
+const EMAIL = /[^\s@]+@[^\s@]+\.[a-z]{2,}/i;
 
 export interface HistoryRow {
   title: string;
@@ -118,28 +122,32 @@ export async function readBookmarks(bookmarksPath: string): Promise<Bookmark[]> 
   return parseBookmarks(raw);
 }
 
-function cleanTitle(title: string): string {
-  const t = title.replace(/\s+/g, " ").trim();
-  return t.length > MAX_TITLE_CHARS ? `${t.slice(0, MAX_TITLE_CHARS - 1).trimEnd()}…` : t;
-}
+const normalize = (title: string): string => title.replace(/\s+/g, " ").trim();
 
-const worthOpening = (title: string, url: string): boolean => title !== "" && !JUNK_TITLE.test(title) && !GOOGLE_SEARCH_URL.test(url);
+const shorten = (title: string): string =>
+  title.length > MAX_TITLE_CHARS ? `${title.slice(0, MAX_TITLE_CHARS - 1).trimEnd()}…` : title;
+
+/** Judged on the whole title, before it is shortened, so a cut cannot hide an email address. */
+const worthOpening = (p: Page): boolean =>
+  p.title !== "" && !JUNK_TITLE.test(p.title) && !EMAIL.test(p.title) && !URL_LIKE.test(p.title) && !GOOGLE_SEARCH_URL.test(p.url);
 
 /** One profile's pages: bookmarks first, then history by recency and frequency, one per title. */
 export function selectPages(history: HistoryRow[], bookmarks: Bookmark[], now: Date): Page[] {
-  const saved = bookmarks.map((b): Page => ({ title: cleanTitle(b.title), url: b.url, score: Infinity }));
+  const saved = bookmarks.map((b): Page => ({ title: normalize(b.title), url: b.url, score: Infinity }));
   const visited = history
     .filter((r) => r.visits >= MIN_VISITS || r.typed > 0)
     .map((r): Page => {
       const ageDays = Math.max(0, (now.getTime() - r.lastVisit.getTime()) / DAY_MS);
-      return { title: cleanTitle(r.title), url: r.url, score: (r.visits + TYPED_WEIGHT * r.typed) / (1 + ageDays / RECENCY_DAYS) };
+      return { title: normalize(r.title), url: r.url, score: (r.visits + TYPED_WEIGHT * r.typed) / (1 + ageDays / RECENCY_DAYS) };
     })
     .sort((a, b) => b.score - a.score);
   const seen = new Set<string>();
   return [...saved, ...visited]
+    .filter(worthOpening)
+    .map((p) => ({ ...p, title: shorten(p.title) }))
     .filter((p) => {
       const key = p.title.toLowerCase();
-      if (!worthOpening(p.title, p.url) || seen.has(key)) return false;
+      if (seen.has(key)) return false;
       seen.add(key);
       return true;
     })
