@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { BudgetExceededError } from "../src/core/budget";
 import type { ItemJudgement, Judge, JudgeItem, JudgeResult } from "../src/core/jev";
 import { nullLogger } from "../src/core/log";
+import type { LearnedWords } from "../src/core/relatedWords";
 import { Resolver } from "../src/core/resolver";
 import { E, makeIndex } from "./fixtures";
 
@@ -26,7 +27,7 @@ class FakeJudge implements Judge {
 }
 
 const failing: Judge = { judge: async () => { throw new Error("529 overloaded"); } };
-const make = (judge: Judge | null, remembered = {}) => new Resolver(makeIndex(), judge, () => remembered, nullLogger);
+const make = (judge: Judge | null, remembered = {}, learned: LearnedWords = {}) => new Resolver(makeIndex(), judge, () => remembered, nullLogger, () => learned);
 
 describe("Resolver", () => {
   it("resolves the goal sentence in one Jev call and marks unsure picks amber", async () => {
@@ -73,6 +74,56 @@ describe("Resolver", () => {
     const [res] = (await make(judge).resolve("gmail")).resolutions;
     expect(res!.status).toBe("amber");
     expect(res!.options.map((o) => o.targets[0]!.profileDir)).toEqual(["Profile 14", "Profile 2"]);
+  });
+
+  describe("learned words", () => {
+    const SCHOOL = "mvsb.learn-example.ca";
+    const learned = { brightspace: [SCHOOL] };
+    const pick = (res: { options: { targets: { entry: { id: string }; profileDir?: string }[] }[] }) =>
+      res.options.map((o) => o.targets.map((t) => [t.entry.id, t.profileDir]));
+
+    it("asks Jev only about the learned site's pages, and says which word did it", async () => {
+      const judge = new FakeJudge({ "english brightspace": j("Page: Homepage - COURSE-ALPHA-Applied Geometry-Carver", 0.95) });
+      const [res] = (await make(judge, {}, learned).resolve("english brightspace")).resolutions;
+      expect(judge.options["english brightspace"]).toEqual([E.qrs.label, E.mapleton.label]);
+      expect(res!.learned).toEqual([{ word: "brightspace", sites: [SCHOOL] }]);
+      expect(res!.status).toBe("green");
+      expect(res!.options[0]!.targets).toEqual([{ entry: E.qrs, profileDir: "Profile 5" }]);
+    });
+
+    it("offers the site's pages, unsure, when Jev finds none of them fits", async () => {
+      const none: ItemJudgement = {
+        ranked: [{ label: E.mapleton.label, p: 0.1 }, { label: E.qrs.label, p: 0.05 }],
+        matched: false,
+        confidence: 0,
+        profile: { label: null, confidence: 0 },
+      };
+      const [res] = (await make(new FakeJudge({ "business brightspace": none }), {}, learned).resolve("business brightspace")).resolutions;
+      expect(res!.status).toBe("amber");
+      expect(pick(res!)).toEqual([[[E.mapleton.id, "Profile 5"]], [[E.qrs.id, "Profile 5"]]]);
+    });
+
+    it("ignores a learned word whose site has no pages any more", async () => {
+      const judge = new FakeJudge({ "english brightspace": j("Discord", 0.95) });
+      const [res] = (await make(judge, {}, { brightspace: ["gone.example.com"] }).resolve("english brightspace")).resolutions;
+      expect(judge.options["english brightspace"]).toHaveLength(Object.keys(E).length);
+      expect(res!.learned).toBeUndefined();
+    });
+
+    it("filters local matching too when Jev is unavailable", async () => {
+      // Unfiltered, "discord" alone would win; the learned word keeps it to the school's pages.
+      const [res] = (await make(null, {}, learned).resolve("discord brightspace")).resolutions;
+      expect(res!.status).toBe("amber");
+      expect(res!.learned).toEqual([{ word: "brightspace", sites: [SCHOOL] }]);
+      expect(res!.options.map((o) => o.targets[0]!.entry.id).sort()).toEqual([E.mapleton.id, E.qrs.id].sort());
+    });
+
+    it("still asks first when the named profile never visited the page", async () => {
+      const judge = new FakeJudge({ "brightspace on lee": j(E.qrs.label, 0.99, "lee") });
+      const [res] = (await make(judge, {}, learned).resolve("brightspace on lee")).resolutions;
+      expect(res!.status).toBe("amber");
+      expect(pick(res!)).toEqual([[[E.qrs.id, "Profile 5"]], [[E.qrs.id, "Profile 14"]]]);
+    });
   });
 
   describe("pages", () => {

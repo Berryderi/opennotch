@@ -62,6 +62,14 @@ export interface Resolution {
   source: Source;
   confidence: number;
   status: Status;
+  /** Learned words that narrowed this item to their sites. */
+  learned?: LearnedUse[];
+}
+
+/** A learned word used in a request, and the sites it stands for. */
+export interface LearnedUse {
+  word: string;
+  sites: string[];
 }
 
 /** What crosses IPC: ids only, so main re-validates everything against its own catalog. */
