@@ -203,11 +203,11 @@ describe("Resolver", () => {
     expect(judge.calls).toEqual([]);
   });
 
-  it("splits many items into Jev requests of at most 8", async () => {
+  it("splits many items into Jev requests of at most 7", async () => {
     const judge = new FakeJudge({});
     const input = Array.from({ length: 10 }, (_, i) => `thing ${i}`).join(", ");
     const r = await make(judge).resolve(input);
-    expect(judge.calls.map((c) => c.length)).toEqual([8, 2]);
+    expect(judge.calls.map((c) => c.length)).toEqual([7, 3]);
     expect(r.resolutions).toHaveLength(10);
   });
 });

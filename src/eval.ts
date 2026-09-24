@@ -8,6 +8,7 @@ import { CatalogIndex } from "./core/catalogIndex";
 import { appDataDir, loadConfig } from "./core/config";
 import { createJudge, JEV_MODEL } from "./core/jev";
 import { createLogger } from "./core/log";
+import type { LearnedWords } from "./core/relatedWords";
 import { GREEN_THRESHOLD, Resolver } from "./core/resolver";
 import { NONE } from "./core/types";
 
@@ -15,6 +16,8 @@ interface EvalCase {
   input: string;
   expect: string[];
   profiles?: (string | null)[];
+  /** Related words already learned for this case, as if picked once before. */
+  learned?: LearnedWords;
 }
 
 /** Pass bar from spec §9: at least this share of green picks must be right. */
@@ -46,23 +49,25 @@ async function main(): Promise<number> {
     return 2;
   }
 
-  // No memory: this measures Jev alone.
-  const resolver = new Resolver(index, judge, () => ({}), log);
+  // No memory: this measures Jev alone (plus a case's learned words, when it lists some).
+  const resolverFor = (c: EvalCase) => new Resolver(index, judge, () => ({}), log, () => c.learned ?? {});
   let total = 0;
   let correct = 0;
   let green = 0;
   let greenCorrect = 0;
   let tokens = 0;
+  let judgedItems = 0;
   let offline = 0;
   const latencies: number[] = [];
 
   for (const c of runnable) {
-    const r = await resolver.resolve(c.input);
+    const r = await resolverFor(c).resolve(c.input);
     if (r.offline) offline++;
     for (const j of r.jev) {
       latencies.push(j.latencyMs);
       tokens += j.inputTokens;
     }
+    if (r.jev.length > 0) judgedItems += r.resolutions.filter((x) => x.source === "jev").length;
     if (r.resolutions.length !== c.expect.length) out(`WARN  "${c.input}" split into ${r.resolutions.length} items, expected ${c.expect.length}`);
     r.resolutions.forEach((res, i) => {
       const want = c.expect[i] ?? NONE;
@@ -78,7 +83,8 @@ async function main(): Promise<number> {
       }
       const shownProfile = pick?.profileDir ? ` [${pick.profileDir}]` : "";
       const expected = ok ? "" : `   (expected ${want}${wantProfile ? ` [${wantProfile}]` : ""})`;
-      out(`${ok ? "PASS" : "FAIL"}  ${res.status.padEnd(5)} ${res.confidence.toFixed(2)}  "${res.item}" → ${got}${shownProfile}${expected}`);
+      const tag = c.learned ? " [learned]" : "";
+      out(`${ok ? "PASS" : "FAIL"}  ${res.status.padEnd(5)} ${res.confidence.toFixed(2)}  "${res.item}"${tag} → ${got}${shownProfile}${expected}`);
     });
   }
 
@@ -86,7 +92,7 @@ async function main(): Promise<number> {
   out();
   out(`model ${JEV_MODEL} · green threshold ${GREEN_THRESHOLD}`);
   out(`accuracy ${correct}/${total} (${pct(correct / total)}) · green precision ${greenCorrect}/${green} (${pct(greenPrecision)}) · asked-first ${total - green}`);
-  out(`latency p50 ${percentile(latencies, 0.5)} ms · p95 ${percentile(latencies, 0.95)} ms · ${tokens} input tokens ≈ US$${(tokens * PRICE_PER_INPUT_TOKEN_USD).toFixed(4)}`);
+  out(`latency p50 ${percentile(latencies, 0.5)} ms · p95 ${percentile(latencies, 0.95)} ms · ${tokens} input tokens ≈ US$${(tokens * PRICE_PER_INPUT_TOKEN_USD).toFixed(4)} · ~${Math.round(tokens / Math.max(1, judgedItems))} per item`);
   const pass = offline === 0 && greenPrecision >= GREEN_PRECISION_TARGET;
   out(pass ? "EVAL PASS" : `EVAL FAIL${offline ? ` (${offline} requests fell back offline)` : ""}`);
   return pass ? 0 : 1;

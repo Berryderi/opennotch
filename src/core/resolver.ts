@@ -13,8 +13,8 @@ export const GREEN_THRESHOLD = 0.9;
 /** Below this fuzzy score an item counts as unmatched. */
 export const FUZZY_MIN = 0.35;
 export const MAX_ALTERNATIVES = 5;
-/** Keeps one request below Jev's 64k-token budget (~5.9k tokens per item with ~430 entries incl. ~150 pages, measured 2026-09-23). */
-export const MAX_ITEMS_PER_REQUEST = 8;
+/** Keeps one request below Jev's 64k-token budget: ~7.7k tokens per item with ~430 entries, page sites described (measured 2026-09-23). */
+export const MAX_ITEMS_PER_REQUEST = 7;
 
 export interface ResolveResult {
   resolutions: Resolution[];

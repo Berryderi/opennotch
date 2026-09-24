@@ -19,5 +19,10 @@
   { "input": "english class brightspace and discord", "expect": ["Page: Homepage - COURSE-CHARLIE-English-Harper", "Discord"], "profiles": ["Profile 5", null] },
   { "input": "the applied geometry textbook", "expect": ["Page: Textbook - McGraw Hill Applied Geometry (Shared w Students) - Google Drive"], "profiles": ["Profile 5"] },
   { "input": "my business course", "expect": ["Page: Homepage - COURSE-BRAVO-Global Business Basics-Dalton"], "profiles": ["Profile 5"] },
-  { "input": "placement brightspace", "expect": ["Page: Homepage - Work Placement - Lindqvist"], "profiles": ["Profile 5"] }
+  { "input": "placement brightspace", "expect": ["Page: Homepage - Work Placement - Lindqvist"], "profiles": ["Profile 5"] },
+  { "input": "my business brightspace", "expect": ["Page: Homepage - COURSE-BRAVO-Global Business Basics-Dalton"], "profiles": ["Profile 5"], "learned": { "brightspace": ["mvsb.learn-example.ca"] } },
+  { "input": "english class brightspace", "expect": ["Page: Homepage - COURSE-CHARLIE-English-Harper"], "profiles": ["Profile 5"], "learned": { "brightspace": ["mvsb.learn-example.ca"] } },
+  { "input": "placement brightspace", "expect": ["Page: Homepage - Work Placement - Lindqvist"], "profiles": ["Profile 5"], "learned": { "brightspace": ["mvsb.learn-example.ca"] } },
+  { "input": "applied geometry brightspace on my school account", "expect": ["Page: Homepage - COURSE-ALPHA-Applied Geometry-Carver"], "profiles": ["Profile 5"], "learned": { "brightspace": ["mvsb.learn-example.ca"] } },
+  { "input": "my math class", "expect": ["Page: Homepage - COURSE-ALPHA-Applied Geometry-Carver"], "profiles": ["Profile 5"] }
 ]
