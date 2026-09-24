@@ -2,7 +2,7 @@ import type { Logger } from "./log";
 
 /** What the speech model expects; the bar records at this rate. */
 export const SAMPLE_RATE = 16_000;
-/** Listening stops by itself after this long, so a forgotten toggle cannot record for ever. */
+/** A phrase is cut here even if the speaker has not paused, so noise that never stops cannot hold one open. */
 export const MAX_LISTEN_MS = 30_000;
 /** Prefix of the worker's error when the model files would not load. */
 export const MODEL_LOAD_FAILED = "voice model failed to load";
@@ -17,6 +17,20 @@ export function cleanTranscript(text: string): string {
     .replace(/\s*,[\s,]*/g, ", ")
     .replace(/^[\s,]+|[\s,]+$/g, "")
     .replace(/\s+/g, " ");
+}
+
+/**
+ * Runs jobs one after another in the order given. The speech worker decodes off its main thread,
+ * so without this a short phrase could finish before a long one said first, and two decodes would
+ * share one recogniser.
+ */
+export function serially(): <T>(job: () => Promise<T>) => Promise<T> {
+  let last: Promise<unknown> = Promise.resolve();
+  return <T>(job: () => Promise<T>): Promise<T> => {
+    const next = last.then(job, job);
+    last = next.catch(() => {});
+    return next;
+  };
 }
 
 export interface WorkerRequest {

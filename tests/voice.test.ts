@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanTranscript, VoiceEngine, type WorkerHandle, type WorkerReply, type WorkerRequest } from "../src/core/voice";
+import { cleanTranscript, serially, VoiceEngine, type WorkerHandle, type WorkerReply, type WorkerRequest } from "../src/core/voice";
 import { nullLogger } from "../src/core/log";
 
 describe("cleanTranscript", () => {
@@ -125,5 +125,24 @@ describe("VoiceEngine", () => {
     first.crash(1);
     workers[1]!.reply({ id: workers[1]!.sent[0]!.id, text: "steam" });
     await expect(text).resolves.toBe("steam");
+  });
+});
+
+describe("serially", () => {
+  it("runs each job after the one before, so answers come back in the order asked", async () => {
+    const run = serially();
+    const finished: string[] = [];
+    const job = (name: string, ms: number) => run(() => new Promise<string>((r) => setTimeout(() => r(name), ms)));
+    const long = job("long phrase", 30).then((n) => finished.push(n));
+    const short = job("short phrase", 1).then((n) => finished.push(n));
+    await Promise.all([long, short]);
+    expect(finished).toEqual(["long phrase", "short phrase"]);
+  });
+
+  it("keeps going after a job fails", async () => {
+    const run = serially();
+    const failed = run(() => Promise.reject(new Error("stuck")));
+    await expect(failed).rejects.toThrow("stuck");
+    await expect(run(() => Promise.resolve("next"))).resolves.toBe("next");
   });
 });

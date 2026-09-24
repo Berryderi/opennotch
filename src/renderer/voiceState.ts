@@ -1,53 +1,108 @@
 import type { VoiceStatus } from "../core/types";
 
-/** `attempt` counts listening sessions, so text from a cancelled one can be told apart. */
+/**
+ * `attempt` counts listening sessions, so text from one that ended (bar closed) can be told apart.
+ * `pending` counts phrases handed to the recogniser whose text has not come back yet.
+ */
 export type Voice =
   | { kind: "idle"; attempt: number }
   | { kind: "needsModel"; attempt: number }
   | { kind: "downloading"; fraction: number; attempt: number }
-  | { kind: "listening"; startedAt: number; attempt: number }
-  | { kind: "recognising"; attempt: number }
+  | { kind: "listening"; attempt: number; pending: number }
+  | { kind: "recognising"; attempt: number; pending: number; thenOpen: boolean }
   | { kind: "message"; text: string; attempt: number };
 
-/** What the bar must do after a press: open the mic, close it and send the audio, or fetch the model. */
-export type VoiceEffect = "none" | "start" | "stop" | "download";
+/**
+ * What the bar must do next: open the mic, close it keeping the phrase in progress ("stop") or
+ * dropping it ("cancel"), fetch the model, or open the chips.
+ */
+export type VoiceEffect = "none" | "start" | "stop" | "cancel" | "download" | "open";
+
+type Step = { voice: Voice; effect: VoiceEffect };
 
 /** Rounded from the model's 123,967,539 bytes (voiceModel.ts). */
 const DOWNLOAD_MB = 124;
 const PERCENT = 100;
-const MS_PER_SECOND = 1000;
-const SECONDS_PER_MINUTE = 60;
 
 export const idleVoice = (): Voice => ({ kind: "idle", attempt: 0 });
 
-export function press(v: Voice, status: VoiceStatus, now: number): { voice: Voice; effect: VoiceEffect } {
+const listen = (v: Voice): Step => ({ voice: { kind: "listening", attempt: v.attempt + 1, pending: 0 }, effect: "start" });
+
+/** The bar opened: listen straight away if the model is there. */
+export function opened(v: Voice, status: VoiceStatus): Step {
+  if (v.kind === "downloading") return { voice: v, effect: "none" };
+  if (status === "missing") return { voice: { kind: "needsModel", attempt: v.attempt }, effect: "none" };
+  if (status === "downloading") return { voice: { kind: "downloading", fraction: 0, attempt: v.attempt }, effect: "none" };
+  return listen(v);
+}
+
+/** Mic button or Ctrl+M: switch listening off or on, or fetch the model. */
+export function press(v: Voice, status: VoiceStatus): Step {
   switch (v.kind) {
     case "listening":
-      return { voice: { kind: "recognising", attempt: v.attempt }, effect: "stop" };
+      return { voice: { kind: "recognising", attempt: v.attempt, pending: v.pending, thenOpen: false }, effect: "stop" };
     case "recognising":
+    case "downloading":
       return { voice: v, effect: "none" };
     case "needsModel":
       return { voice: { kind: "downloading", fraction: 0, attempt: v.attempt }, effect: "download" };
-    case "downloading":
-      return { voice: v, effect: "none" };
     case "idle":
     case "message":
       if (status === "missing") return { voice: { kind: "needsModel", attempt: v.attempt }, effect: "none" };
       if (status === "downloading") return { voice: { kind: "downloading", fraction: 0, attempt: v.attempt }, effect: "none" };
-      return { voice: { kind: "listening", startedAt: now, attempt: v.attempt + 1 }, effect: "start" };
+      return listen(v);
   }
 }
 
-/** Esc stops voice first; only when there is nothing to stop does it close the bar. */
-export function escape(v: Voice): { voice: Voice; cancelled: boolean } {
-  if (v.kind === "listening" || v.kind === "recognising") return { voice: { kind: "idle", attempt: v.attempt }, cancelled: true };
-  return { voice: v, cancelled: false };
+/** Enter: open now, or once the words still being said or recognised are in the box. */
+export function enter(v: Voice): Step {
+  if (v.kind === "listening") return { voice: { kind: "recognising", attempt: v.attempt, pending: v.pending, thenOpen: true }, effect: "stop" };
+  if (v.kind === "recognising") return { voice: { ...v, thenOpen: true }, effect: "none" };
+  return { voice: v, effect: "open" };
 }
 
-/** The text for `attempt` arrived; null if that attempt was cancelled or superseded. */
-export function recognised(v: Voice, attempt: number): Voice | null {
-  return v.kind === "recognising" && v.attempt === attempt ? { kind: "idle", attempt } : null;
+/** A key changed the text: the microphone goes off so it does not hear the typing. */
+export function typed(v: Voice): Step {
+  if (v.kind === "listening") {
+    const voice: Voice = v.pending > 0 ? { kind: "recognising", attempt: v.attempt, pending: v.pending, thenOpen: false } : { kind: "idle", attempt: v.attempt };
+    return { voice, effect: "cancel" };
+  }
+  if (v.kind === "message" || v.kind === "needsModel") return { voice: { kind: "idle", attempt: v.attempt }, effect: "none" };
+  return { voice: v, effect: "none" };
 }
+
+const current = (v: Voice, attempt: number): v is Extract<Voice, { kind: "listening" | "recognising" }> =>
+  (v.kind === "listening" || v.kind === "recognising") && v.attempt === attempt;
+
+/** A phrase of `attempt` went to the recogniser; null if that listening session is over. */
+export function heard(v: Voice, attempt: number): Voice | null {
+  return current(v, attempt) ? { ...v, pending: v.pending + 1 } : null;
+}
+
+/** The microphone is off and nothing is left to recognise: back to idle, opening if Enter asked. */
+export function settle(v: Voice, attempt: number): { voice: Voice; open: boolean } {
+  if (v.kind === "recognising" && v.attempt === attempt && v.pending === 0) return { voice: { kind: "idle", attempt }, open: v.thenOpen };
+  return { voice: v, open: false };
+}
+
+/** A phrase's text arrived; null if its listening session is over and the text must be dropped. */
+export function recognised(v: Voice, attempt: number): { voice: Voice; open: boolean } | null {
+  if (!current(v, attempt)) return null;
+  return settle({ ...v, pending: Math.max(0, v.pending - 1) }, attempt);
+}
+
+/**
+ * Recognising a phrase of `attempt` failed; the microphone goes off. If Enter was waiting, what is
+ * already in the box still opens (the rest was lost with the failure); otherwise the hint says why.
+ */
+export function failed(v: Voice, attempt: number, text: string): { voice: Voice; open: boolean } | null {
+  if (!current(v, attempt)) return null;
+  if (v.kind === "recognising" && v.thenOpen) return { voice: { kind: "idle", attempt }, open: true };
+  return { voice: { kind: "message", text, attempt }, open: false };
+}
+
+/** The bar hid: voice stops, except a download, which carries on. */
+export const closed = (v: Voice): Voice => (v.kind === "downloading" ? v : { kind: "idle", attempt: v.attempt });
 
 /** A line for the hint (an error, or "voice is ready"); the next press starts listening. */
 export const message = (v: Voice, text: string): Voice => ({ kind: "message", text, attempt: v.attempt });
@@ -55,7 +110,7 @@ export const message = (v: Voice, text: string): Voice => ({ kind: "message", te
 export const progress = (v: Voice, fraction: number): Voice => (v.kind === "downloading" ? { ...v, fraction } : v);
 
 /** The hint line while voice has something to say; null = the bar's usual hints. */
-export function voiceHint(v: Voice, now: number): string | null {
+export function voiceHint(v: Voice): string | null {
   switch (v.kind) {
     case "idle":
       return null;
@@ -63,11 +118,8 @@ export function voiceHint(v: Voice, now: number): string | null {
       return `Voice needs a one-time ${DOWNLOAD_MB} MB download. Ctrl+M to download.`;
     case "downloading":
       return `Downloading voice model… ${Math.round(v.fraction * PERCENT)}%`;
-    case "listening": {
-      const seconds = Math.floor((now - v.startedAt) / MS_PER_SECOND);
-      const clock = `${Math.floor(seconds / SECONDS_PER_MINUTE)}:${String(seconds % SECONDS_PER_MINUTE).padStart(2, "0")}`;
-      return `Listening… ${clock} · say "and" between things · Ctrl+M stop · Esc cancel`;
-    }
+    case "listening":
+      return `Listening… say "and" between things · type or Ctrl+M to stop · Esc close`;
     case "recognising":
       return "Turning speech into text…";
     case "message":

@@ -1,20 +1,26 @@
-import { SAMPLE_RATE } from "../core/voice";
+import { MAX_LISTEN_MS, SAMPLE_RATE } from "../core/voice";
+import { Endpointer } from "./endpointer";
 import { FLUSHED } from "./recorder-protocol";
 
 /** How long to wait for the last queued audio before closing anyway (the audio thread normally answers in a few ms). */
 const FLUSH_TIMEOUT_MS = 200;
+/** Quiet for this long ends a phrase. */
+const PAUSE_MS = 1000;
 
 /**
- * Records the default microphone at the model's rate, in memory only. `stop` or `cancel` may come
- * while `start` is still waiting for the microphone, so `start` re-checks after every await.
+ * Listens to the default microphone at the model's rate, in memory only, and hands each phrase to
+ * `onPhrase` when the speaker pauses. `stop` or `cancel` may come while `start` is still waiting for
+ * the microphone, so `start` re-checks after every await.
  */
 export class Recorder {
+  private readonly endpointer = new Endpointer({ sampleRate: SAMPLE_RATE, pauseMs: PAUSE_MS, maxPhraseMs: MAX_LISTEN_MS });
   private stream: MediaStream | null = null;
   private context: AudioContext | null = null;
   private capture: AudioWorkletNode | null = null;
-  private chunks: Float32Array[] = [];
   private closed = false;
   private onFlushed: (() => void) | null = null;
+
+  constructor(private readonly onPhrase: (samples: Float32Array) => void) {}
 
   async start(): Promise<void> {
     const stream = await navigator.mediaDevices.getUserMedia({
@@ -32,13 +38,16 @@ export class Recorder {
     this.capture = capture;
     capture.port.onmessage = (e: MessageEvent<Float32Array | typeof FLUSHED>) => {
       if (e.data === FLUSHED) this.onFlushed?.();
-      else this.chunks.push(e.data);
+      else if (!this.closed) {
+        const phrase = this.endpointer.push(e.data);
+        if (phrase) this.onPhrase(phrase);
+      }
     };
     context.createMediaStreamSource(stream).connect(capture);
   }
 
-  /** Everything heard, including audio still queued on the audio thread; the microphone is released. */
-  async stop(): Promise<Float32Array> {
+  /** The phrase in progress, including audio still queued on the audio thread; the microphone is released. */
+  async stop(): Promise<Float32Array | null> {
     const capture = this.capture;
     if (capture && !this.closed) {
       await new Promise<void>((resolve) => {
@@ -51,19 +60,13 @@ export class Recorder {
       });
     }
     this.close();
-    const samples = new Float32Array(this.chunks.reduce((n, c) => n + c.length, 0));
-    let offset = 0;
-    for (const c of this.chunks) {
-      samples.set(c, offset);
-      offset += c.length;
-    }
-    this.chunks = [];
-    return samples;
+    return this.endpointer.flush();
   }
 
+  /** Releases the microphone; the phrase in progress is dropped. */
   cancel(): void {
     this.close();
-    this.chunks = [];
+    this.endpointer.flush();
   }
 
   private close(): void {
