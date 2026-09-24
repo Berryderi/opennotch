@@ -27,6 +27,24 @@ describe("commandFor", () => {
     expect(commandFor({ entry: E.gmail }, CHROME, "win32")).toEqual({ file: CHROME, args: ["https://mail.google.com"] });
   });
 
+  it("opens a page with the URL it was visited at in that profile", () => {
+    expect(commandFor({ entry: E.mapleton, profileDir: "Profile 18" }, CHROME, "win32")).toEqual({
+      file: CHROME,
+      args: ["--profile-directory=Profile 18", "https://mvsb.learn-example.ca/d2l/home?p=18"],
+    });
+    expect(commandFor({ entry: E.mapleton }, CHROME, "win32")).toEqual({
+      file: CHROME,
+      args: ["--profile-directory=Profile 5", "https://mvsb.learn-example.ca/d2l/home?p=5"],
+    });
+  });
+
+  it("opens a page in a profile it was not found in with its best-used URL", () => {
+    expect(commandFor({ entry: E.qrs, profileDir: "Profile 14" }, CHROME, "win32")).toEqual({
+      file: CHROME,
+      args: ["--profile-directory=Profile 14", "https://mvsb.learn-example.ca/d2l/home/298"],
+    });
+  });
+
   it("expands environment variables in folder paths", () => {
     process.env.JL_TEST_HOME = "C:\\Users\\me";
     const folder: Entry = { id: "folder:downloads", kind: "folder", label: "Folder: Downloads", launch: { type: "folder", path: "%JL_TEST_HOME%\\Downloads" } };

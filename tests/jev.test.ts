@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildQuestions, chunk, JevJudge, mergeAnswers, type SystemOneClient } from "../src/core/jev";
+import { buildQuestions, chunk, JevJudge, mergeAnswers, PAGE_NOTE, type SystemOneClient } from "../src/core/jev";
 
 const range = (n: number) => Array.from({ length: n }, (_, i) => i);
 const answer = (probabilities: Record<string, number>, confidence = 0.9) => {
@@ -29,6 +29,15 @@ describe("buildQuestions", () => {
         criteria: { "school (mvsb.ca)": null, "not specified": "`item` does not name a Chrome profile or account" },
       },
     });
+  });
+});
+
+describe("buildQuestions with pages", () => {
+  it("explains page titles only in the chunks that list pages", () => {
+    const q = buildQuestions(["business brightspace"], [["Discord"], ["Page: Homepage - COURSE-BRAVO-Global Business Basics-Dalton"]], []);
+    expect(PAGE_NOTE).toMatch(/^Entries named `Page: …`/);
+    expect(q.item0_chunk0!.instructions).toStrictEqual({ item: "business brightspace", question: "Which entry does `item` ask to open?" });
+    expect(q.item0_chunk1!.instructions).toStrictEqual({ item: "business brightspace", question: "Which entry does `item` ask to open?", pages: PAGE_NOTE });
   });
 });
 

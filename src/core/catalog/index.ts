@@ -1,10 +1,12 @@
 import os from "node:os";
+import path from "node:path";
 import { uniqueByLabel } from "../catalogIndex";
 import { folderEntries, websiteEntries, type Config } from "../config";
 import type { Logger } from "../log";
 import { currentPlatform, type Platform } from "../platform";
 import type { Catalog, Entry } from "../types";
 import { applyProfileRefs, chromeEntries, readChromeProfiles, type Browser } from "./chrome";
+import { readChromePages } from "./chromePages";
 import { applicationDirs, currentDesktops, readDesktopEntries } from "./desktopEntries";
 import { readEpicGames } from "./epic";
 import { heroicInstalledFiles, readHeroicGames } from "./heroic";
@@ -40,6 +42,9 @@ export async function buildCatalog(config: Config, log: Logger, browser: Browser
     Promise.all(sources.map(([name, read]) => source(name, read))),
     browser ? source("browser", () => readChromeProfiles(browser.localState, config.chromeProfiles)) : Promise.resolve([]),
   ]);
+  const pages = browser
+    ? await source("pages", () => readChromePages(path.dirname(browser.localState), profiles.map((p) => p.dir), new Date(), log))
+    : [];
   const { websites, personalProfiles } = applyProfileRefs(config, profiles);
   // Configured and specific entries first: they win label collisions and sit in the first Jev chunk.
   const entries = uniqueByLabel([
@@ -47,8 +52,10 @@ export async function buildCatalog(config: Config, log: Logger, browser: Browser
     ...websiteEntries(websites, log),
     ...folderEntries(config.folders),
     ...installed.flat(),
+    // Last: pages are the most numerous and least specific; they fill the later Jev chunks.
+    ...pages,
   ]);
   const counts = Object.fromEntries(sources.map(([name], i) => [name, installed[i]!.length]));
-  log.info("catalog_built", { platform, entries: entries.length, profiles: profiles.length, browser: browser?.name ?? null, ...counts });
+  log.info("catalog_built", { platform, entries: entries.length, profiles: profiles.length, browser: browser?.name ?? null, pages: pages.length, ...counts });
   return { entries, profiles, personalProfiles, aliases: config.aliases };
 }

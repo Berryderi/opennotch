@@ -71,6 +71,44 @@ describe("Resolver", () => {
     expect(res!.options.map((o) => o.targets[0]!.profileDir)).toEqual(["Profile 14", "Profile 2"]);
   });
 
+  describe("pages", () => {
+    const at = (res: { options: { targets: { entry: { id: string }; profileDir?: string }[] }[] }) =>
+      res.options.map((o) => o.targets.map((t) => [t.entry.id, t.profileDir]));
+
+    it("opens a page in the profile it was found in when none is named", async () => {
+      const judge = new FakeJudge({ "applied geometry brightspace": j("Page: Homepage - COURSE-ALPHA-Applied Geometry-Carver", 0.95) });
+      const [res] = (await make(judge).resolve("applied geometry brightspace")).resolutions;
+      expect(res!.status).toBe("green");
+      expect(res!.options[0]!.targets).toEqual([{ entry: E.qrs, profileDir: "Profile 5" }]);
+    });
+
+    it("opens a page found in several profiles in the named one", async () => {
+      const judge = new FakeJudge({ "mapleton dsb on work": j("Page: Homepage - Mapleton DSB", 0.95, "Work (mvsb.ca)") });
+      const [res] = (await make(judge).resolve("mapleton dsb on work")).resolutions;
+      expect(res!.status).toBe("green");
+      expect(res!.options[0]!.targets).toEqual([{ entry: E.mapleton, profileDir: "Profile 18" }]);
+    });
+
+    it("asks first when the named profile never visited the page, offering the found profile first", async () => {
+      const judge = new FakeJudge({ "applied geometry on lee": j("Page: Homepage - COURSE-ALPHA-Applied Geometry-Carver", 0.99, "lee") });
+      const [res] = (await make(judge).resolve("applied geometry on lee")).resolutions;
+      expect(res!.status).toBe("amber");
+      expect(at(res!)).toEqual([[[E.qrs.id, "Profile 5"]], [[E.qrs.id, "Profile 14"]]]);
+    });
+
+    it("gives a page among the alternatives the named profile only if it was found there", async () => {
+      const judge = new FakeJudge({
+        "work classroom": j("Website: Google Classroom", 0.95, "Work (mvsb.ca)", ["Page: Homepage - Mapleton DSB", "Page: Homepage - COURSE-ALPHA-Applied Geometry-Carver"]),
+      });
+      const [res] = (await make(judge).resolve("work classroom")).resolutions;
+      expect(at(res!)).toEqual([
+        [["web:google-classroom", "Profile 18"]],
+        [[E.mapleton.id, "Profile 18"]],
+        [[E.qrs.id, "Profile 5"]],
+      ]);
+    });
+  });
+
   it("marks items Jev cannot match as none", async () => {
     const [res] = (await make(new FakeJudge({})).resolve("asdfqwerty")).resolutions;
     expect(res).toMatchObject({ status: "none", options: [] });

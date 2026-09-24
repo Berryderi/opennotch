@@ -1,5 +1,5 @@
 import { TypeSafeClient, type Questions, type SystemOneRequest } from "@typesafe-ai/sdk";
-import { NONE, NOT_SPECIFIED } from "./types";
+import { NONE, NOT_SPECIFIED, PAGE_PREFIX } from "./types";
 
 /** Pinned: thresholds are tuned against this version; aliases move on release. */
 export const JEV_MODEL = "jev-1.13.0";
@@ -7,6 +7,13 @@ export const JEV_MODEL = "jev-1.13.0";
 export const JEV_BUDGET_MS = 2000;
 /** Jev allows 255 options per Choice; leave room for `none`. */
 export const MAX_OPTIONS_PER_QUESTION = 250;
+
+/**
+ * Page titles rarely name the site ("Homepage - COURSE-ALPHA-Applied Geometry-Carver" is a Brightspace
+ * course), and without this note Jev answered "none" to "my business brightspace" (eval, 2026-09-23).
+ */
+export const PAGE_NOTE =
+  "Entries named `Page: …` are web pages the user has visited, named by the page's title. A title often leaves out the website or app the page is on, so match the course, document or topic that `item` names.";
 
 export interface RankedLabel {
   label: string;
@@ -61,7 +68,11 @@ export function buildQuestions(items: string[], chunks: string[][], profileLabel
       criteria[NONE] = "Nothing in this list matches `item`";
       questions[`item${i}_chunk${j}`] = {
         type: "choice",
-        instructions: { item, question: "Which entry does `item` ask to open?" },
+        instructions: {
+          item,
+          question: "Which entry does `item` ask to open?",
+          ...(labels.some((l) => l.startsWith(PAGE_PREFIX)) ? { pages: PAGE_NOTE } : {}),
+        },
         criteria,
       };
     });

@@ -37,6 +37,14 @@ export function commandFor(target: Target, chromeExe: string | null, platform: P
       const dir = target.profileDir ?? spec.defaultProfile;
       return { file: requireChrome(chromeExe), args: [...(dir ? [`--profile-directory=${dir}`] : []), spec.url] };
     }
+    case "page": {
+      const best = spec.sources[0];
+      if (!best) throw new LaunchError(`${target.entry.label} has no profile to open in`);
+      const dir = target.profileDir ?? best.profileDir;
+      // A profile the page was never visited in (the user chose it anyway) gets the best-used URL.
+      const url = spec.sources.find((s) => s.profileDir === dir)?.url ?? best.url;
+      return { file: requireChrome(chromeExe), args: [`--profile-directory=${dir}`, url] };
+    }
   }
 }
 
