@@ -9,6 +9,7 @@
   --green: #22804a;
   --amber: #b7791f;
   --none: #9b9892;
+  --listening: #c8372d;
   --shadow: 0 18px 48px rgb(0 0 0 / 0.22), 0 2px 6px rgb(0 0 0 / 0.12);
   --radius: 14px;
   --text-input: 20px;
@@ -27,6 +28,7 @@
     --green: #4dc27b;
     --amber: #e1a54b;
     --none: #78766f;
+    --listening: #e0564b;
     --shadow: 0 18px 48px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.4);
   }
 }
@@ -67,6 +69,30 @@ body { padding: 16px; }
   font-size: var(--text-input);
 }
 #q::placeholder { color: var(--muted); }
+
+.row { display: flex; align-items: center; }
+.row > #q { flex: 1; min-width: 0; }
+
+.mic {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-right: 12px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.mic:hover { background: var(--chip); color: var(--text); }
+.mic svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.mic rect { fill: currentColor; }
+/* Listening: red and pulsing; the hint line says the same in words. */
+.mic.listening { background: var(--listening); color: #fff; animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--listening) 25%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .mic.listening { animation: none; } }
 
 .chips {
   display: flex;

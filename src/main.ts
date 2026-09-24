@@ -1,4 +1,4 @@
-import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, screen, shell, Tray, type NativeImage } from "electron";
+import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, screen, session, shell, Tray, utilityProcess, type NativeImage } from "electron";
 import path from "node:path";
 import { autostartEntry, autostartFile, isAutostartEnabled, setAutostart } from "./core/autostart";
 import { Budget, BudgetedJudge } from "./core/budget";
@@ -12,7 +12,9 @@ import { createLogger } from "./core/log";
 import { MemoryStore } from "./core/memory";
 import { currentPlatform } from "./core/platform";
 import { Resolver } from "./core/resolver";
-import type { LaunchOutcome, LaunchRequest, ResolveReply } from "./core/types";
+import type { LaunchOutcome, LaunchRequest, ResolveReply, VoiceStatus } from "./core/types";
+import { MAX_LISTEN_MS, MODEL_LOAD_FAILED, SAMPLE_RATE, VoiceEngine, type WorkerHandle } from "./core/voice";
+import { downloadModel, modelReady, removeCorruptFiles, voiceModelDir } from "./core/voiceModel";
 
 const WINDOW_WIDTH = 720;
 const WINDOW_HEIGHT = 340;
@@ -22,6 +24,26 @@ const WINDOW_TOP_FRACTION = 0.22;
 const TOGGLE_FLAG = "--toggle";
 const TRAY_ICON_SIZE = 32;
 const TRAY_DISC_RADIUS = 13;
+/** Recognising a spoken list takes well under a second (spec §2); this long means it is stuck. */
+const VOICE_TIMEOUT_MS = 15_000;
+/** The loaded model holds ~280 MB, so the speech process is stopped after this long unused. */
+const VOICE_IDLE_MS = 5 * 60_000;
+/** Slack over the bar's own cap before a recording is refused as malformed. */
+const VOICE_SLACK_MS = 5_000;
+const MS_PER_SECOND = 1000;
+const MAX_VOICE_SAMPLES = ((MAX_LISTEN_MS + VOICE_SLACK_MS) / MS_PER_SECOND) * SAMPLE_RATE;
+const PERCENT = 100;
+
+/** The speech worker as a separate process, so a crash or a stuck decode cannot take the bar down. */
+function spawnVoiceWorker(modelDir: string): WorkerHandle {
+  const child = utilityProcess.fork(path.join(__dirname, "voiceWorker.js"), [modelDir], { serviceName: "jev-launcher voice", stdio: "ignore" });
+  return {
+    postMessage: (message) => child.postMessage(message),
+    onMessage: (callback) => child.on("message", callback),
+    onExit: (callback) => child.on("exit", callback),
+    kill: () => void child.kill(),
+  };
+}
 
 /** An amber disc drawn in code, so the repo carries no binary assets. */
 function trayIcon(): NativeImage {
@@ -105,6 +127,18 @@ async function start(): Promise<void> {
     })
     .catch((err: unknown) => log.error("popup_load_failed", { error: String(err) }));
   win.on("blur", () => win.hide());
+  // The bar drops any recording when it goes away.
+  win.on("hide", () => win.webContents.send("hidden"));
+
+  // Electron grants every permission by default; the bar needs the microphone and nothing else.
+  const barAudio = (contents: Electron.WebContents | null, permission: string, mediaTypes: readonly string[]): boolean =>
+    contents === win.webContents && permission === "media" && mediaTypes.length > 0 && mediaTypes.every((t) => t === "audio");
+  session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) =>
+    callback(barAudio(contents, permission, "mediaTypes" in details ? (details.mediaTypes ?? []) : [])),
+  );
+  session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) =>
+    barAudio(contents, permission, details.mediaType ? [details.mediaType] : []),
+  );
 
   const toggle = (): void => {
     if (win.isVisible()) {
@@ -159,6 +193,61 @@ async function start(): Promise<void> {
 
   ipcMain.handle("forget", (_event, item: string) => memory.forget(item));
   ipcMain.on("hide", () => win.hide());
+
+  const voiceDir = voiceModelDir(dataDir);
+  const voice = new VoiceEngine(() => spawnVoiceWorker(voiceDir), log, { timeoutMs: VOICE_TIMEOUT_MS, idleMs: VOICE_IDLE_MS });
+  let voiceDownload: Promise<void> | null = null;
+  app.on("will-quit", () => voice.stop());
+
+  ipcMain.handle("voice:status", (): VoiceStatus => (voiceDownload ? "downloading" : modelReady(voiceDir) ? "ready" : "missing"));
+
+  ipcMain.handle("voice:download", (): Promise<void> => {
+    if (voiceDownload) return voiceDownload;
+    log.info("voice_download_started", { dir: voiceDir });
+    let shown = -1;
+    const onProgress = (fraction: number): void => {
+      const percent = Math.floor(fraction * PERCENT);
+      if (percent === shown) return; // One message per percent, not per network chunk.
+      shown = percent;
+      if (!win.isDestroyed()) win.webContents.send("voice:progress", fraction);
+    };
+    voiceDownload = downloadModel(voiceDir, fetch, onProgress)
+      .then(
+        () => log.info("voice_download_finished", {}),
+        (err: unknown) => {
+          log.error("voice_download_failed", { error: String(err) });
+          throw err;
+        },
+      )
+      .finally(() => {
+        voiceDownload = null;
+      });
+    return voiceDownload;
+  });
+
+  ipcMain.on("voice:warm", () => {
+    if (modelReady(voiceDir)) voice.warm();
+  });
+
+  ipcMain.handle("voice:transcribe", async (_event, samples: unknown): Promise<string> => {
+    if (!(samples instanceof Float32Array) || samples.length > MAX_VOICE_SAMPLES) throw new Error("invalid recording");
+    const started = Date.now();
+    try {
+      const text = await voice.transcribe(samples);
+      log.info("voice_transcribed", { audioMs: Math.round((samples.length / SAMPLE_RATE) * MS_PER_SECOND), recogniseMs: Date.now() - started, chars: text.length });
+      return text;
+    } catch (err) {
+      log.error("voice_failed", { stage: "recognise", error: String(err) });
+      // Sizes looked right but the model would not load: drop damaged files so the next press offers a fresh download.
+      if (String(err).includes(MODEL_LOAD_FAILED)) {
+        await removeCorruptFiles(voiceDir).then(
+          (removed) => log.warn("voice_model_checked", { removed }),
+          (checkErr: unknown) => log.error("voice_model_check_failed", { error: String(checkErr) }),
+        );
+      }
+      throw err;
+    }
+  });
 
   const tray = new Tray(trayIcon());
   function updateTooltip(): void {

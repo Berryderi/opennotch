@@ -9,6 +9,16 @@ const bridge: JevBridge = {
   onShown: (callback) => {
     ipcRenderer.on("shown", () => callback());
   },
+  onHidden: (callback) => {
+    ipcRenderer.on("hidden", () => callback());
+  },
+  voiceStatus: () => ipcRenderer.invoke("voice:status"),
+  voiceDownload: () => ipcRenderer.invoke("voice:download"),
+  onVoiceProgress: (callback) => {
+    ipcRenderer.on("voice:progress", (_event, fraction: number) => callback(fraction));
+  },
+  voiceWarm: () => ipcRenderer.send("voice:warm"),
+  transcribe: (samples: Float32Array) => ipcRenderer.invoke("voice:transcribe", samples),
 };
 
 contextBridge.exposeInMainWorld("jev", bridge);
