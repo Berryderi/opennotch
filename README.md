@@ -71,23 +71,30 @@ to fix.
 | Key | Does |
 |---|---|
 | Ctrl+Alt+Space | Show or hide the bar |
-| Enter | Open everything. If any chip is unsure (hollow dot), the first Enter highlights it; Enter again opens anyway |
+| Enter | Open everything (while you are still talking, it waits for your last words first). If any chip is unsure (hollow dot), the first Enter highlights it; Enter again opens anyway |
 | Tab / Shift+Tab | Move between chips |
 | ↑ / ↓ | Change the highlighted chip to Jev's next guess (or the next Chrome profile) |
 | Delete | Forget a remembered chip |
 | Ctrl+Backspace | Clear the text |
-| Ctrl+M or the mic button | Start or stop voice input |
-| Esc | Cancel voice input if it is on, otherwise close |
+| Ctrl+M or the mic button | Switch the microphone off or back on |
+| Esc | Close (the microphone goes off with the bar) |
 
 ### Voice
 
-Press **Ctrl+M** (or click the mic), say the list, press **Ctrl+M** again. The words appear in the
-box, after anything you already typed, and the chips fill in as usual; press **Enter** to open.
-Say **"and"** between things: "spotify, discord and rocket league". A list said in one breath with
-no "and" can come back as one item. Listening stops by itself after 30 seconds.
+The microphone turns on as the bar opens. Say the list; when you pause for about a second, the
+words appear in the box and the chips fill in. It keeps listening, so you can add more after a pause,
+then press **Enter** to open. Say **"and"** between things: "spotify, discord and rocket league". A
+list said in one breath with no "and" can come back as one item. A phrase longer than 30 seconds is
+cut there and recognised.
+
+Typing any key that changes the text switches the microphone off (so it does not hear the typing);
+**Ctrl+M** or the mic button switches it off or back on. Windows shows its microphone-in-use icon
+while the bar is open. The pause is found by loudness against the room's own noise level, so steady
+noise such as a fan is learned within about 3 seconds; talking or a TV nearby can still add words,
+which you can remove from the text before pressing Enter.
 
 Speech is recognised **on your device** (Moonshine tiny through sherpa-onnx); no audio leaves the
-computer and no audio is saved. The first time you press Ctrl+M it offers a one-time **124 MB**
+computer and no audio is saved. Until the model is on the computer, the bar offers a one-time **124 MB**
 download of the model (from a pinned version, checked against its published checksums) into
 `voice\` next to your settings. After that it works offline. While the model is loaded it uses about
 280 MB of memory; it is unloaded after 5 minutes without use.
