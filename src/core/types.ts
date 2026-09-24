@@ -99,3 +99,5 @@ export interface JevBridge {
 export const NONE = "none";
 export const NOT_SPECIFIED = "not specified";
 export const RESERVED_LABELS: readonly string[] = [NONE, NOT_SPECIFIED];
+/** Starts every page label, so a page title can never collide with an app, site or folder. */
+export const PAGE_PREFIX = "Page: ";

@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Logger } from "../log";
-import type { Entry, PageSource } from "../types";
+import { PAGE_PREFIX, type Entry, type PageSource } from "../types";
 
 /** Only history from this many days back is considered. */
 export const HISTORY_DAYS = 90;
@@ -168,7 +168,7 @@ export function pageEntries(perProfile: { profileDir: string; pages: Page[] }[])
   return [...byTitle].map(([key, { title, sources }]): Entry => ({
     id: `page:${key}`,
     kind: "page",
-    label: `Page: ${title}`,
+    label: `${PAGE_PREFIX}${title}`,
     launch: {
       type: "page",
       sources: [...sources].sort((a, b) => b.score - a.score).map(({ profileDir, url }) => ({ profileDir, url })),
