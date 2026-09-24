@@ -1,7 +1,7 @@
 import type { JevBridge, Resolution, ResolveReply, VoiceStatus } from "../core/types";
 import { Recorder } from "./recorder";
 import { applyResult, cycle, initialState, markSent, moveFocus, reopened, submit, type Chip, type PopupState } from "./state";
-import { appendSpoken, closed, enter, heard, idleVoice, message, micErrorMessage, opened, press, progress, recognised, settle, typed, voiceHint, type Voice, type VoiceEffect } from "./voiceState";
+import { appendSpoken, closed, enter, failed, heard, idleVoice, message, micErrorMessage, opened, press, progress, recognised, settle, typed, voiceHint, type Voice, type VoiceEffect } from "./voiceState";
 
 declare global {
   interface Window {
@@ -26,6 +26,8 @@ let budgetReached: ResolveReply["budgetReached"] = null;
 let voice: Voice = idleVoice();
 let recorder: Recorder | null = null;
 let pressPending = false;
+/** The bar just opened and is asking whether the model is there before listening. */
+let autoStarting = false;
 /** Counts hides, so a reply that arrives after the bar closed can tell. */
 let hiddenCount = 0;
 
@@ -124,8 +126,9 @@ function onEnter(): void {
 
 /** Mic button or Ctrl+M. The model's status only matters when starting. */
 function onMic(): void {
-  // A second press while the first is still being answered would toggle straight back off.
-  if (pressPending) return;
+  // A second press while the first is still being answered would toggle straight back off; a press
+  // while the bar is about to listen by itself would switch it off the moment it starts.
+  if (pressPending || autoStarting) return;
   pressPending = true;
   // Capture before the await: if the bar hides meanwhile, this press must not open the microphone.
   const hiddenBefore = hiddenCount;
@@ -212,11 +215,11 @@ function onPhrase(attempt: number, samples: Float32Array): void {
       finish(done);
     },
     () => {
-      if (!recognised(voice, attempt)) return;
+      const done = failed(voice, attempt, `Couldn't turn that into text. ${LOG_HINT}`);
+      if (!done) return;
       recorder?.cancel();
       recorder = null;
-      voice = message(voice, `Couldn't turn that into text. ${LOG_HINT}`);
-      render();
+      finish(done);
     },
   );
 }
@@ -316,16 +319,20 @@ window.jev.onShown(() => {
   render();
   input.focus();
   const hiddenBefore = hiddenCount;
+  autoStarting = true;
   window.jev
     .voiceStatus()
     .then((status) => {
-      // Closed again, typing started, or Ctrl+M already switched the mic on before the answer came.
+      // Closed again, typing started, or a Ctrl+M from before the bar opened switched the mic on.
       if (hiddenCount !== hiddenBefore || input.value || voice.kind === "listening" || voice.kind === "recognising") return;
       apply(opened(voice, status));
     })
     .catch(() => {
       voice = message(voice, `Voice isn't available. ${LOG_HINT}`);
       render();
+    })
+    .finally(() => {
+      autoStarting = false;
     });
 });
 
@@ -335,6 +342,7 @@ window.jev.onHidden(() => {
   recorder?.cancel();
   recorder = null;
   voice = closed(voice);
+  render();
 });
 
 render();

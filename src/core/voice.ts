@@ -19,6 +19,20 @@ export function cleanTranscript(text: string): string {
     .replace(/\s+/g, " ");
 }
 
+/**
+ * Runs jobs one after another in the order given. The speech worker decodes off its main thread,
+ * so without this a short phrase could finish before a long one said first, and two decodes would
+ * share one recogniser.
+ */
+export function serially(): <T>(job: () => Promise<T>) => Promise<T> {
+  let last: Promise<unknown> = Promise.resolve();
+  return <T>(job: () => Promise<T>): Promise<T> => {
+    const next = last.then(job, job);
+    last = next.catch(() => {});
+    return next;
+  };
+}
+
 export interface WorkerRequest {
   id: number;
   samples: Float32Array;

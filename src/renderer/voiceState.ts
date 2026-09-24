@@ -91,6 +91,16 @@ export function recognised(v: Voice, attempt: number): { voice: Voice; open: boo
   return settle({ ...v, pending: Math.max(0, v.pending - 1) }, attempt);
 }
 
+/**
+ * Recognising a phrase of `attempt` failed; the microphone goes off. If Enter was waiting, what is
+ * already in the box still opens (the rest was lost with the failure); otherwise the hint says why.
+ */
+export function failed(v: Voice, attempt: number, text: string): { voice: Voice; open: boolean } | null {
+  if (!current(v, attempt)) return null;
+  if (v.kind === "recognising" && v.thenOpen) return { voice: { kind: "idle", attempt }, open: true };
+  return { voice: { kind: "message", text, attempt }, open: false };
+}
+
 /** The bar hid: voice stops, except a download, which carries on. */
 export const closed = (v: Voice): Voice => (v.kind === "downloading" ? v : { kind: "idle", attempt: v.attempt });
 

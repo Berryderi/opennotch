@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { modelBytes } from "../src/core/voiceModel";
-import { appendSpoken, closed, enter, heard, idleVoice, message, micErrorMessage, opened, press, progress, recognised, settle, typed, voiceHint, type Voice } from "../src/renderer/voiceState";
+import { appendSpoken, closed, enter, failed, heard, idleVoice, message, micErrorMessage, opened, press, progress, recognised, settle, typed, voiceHint, type Voice } from "../src/renderer/voiceState";
 
 const BYTES_PER_MB = 1_000_000;
 
@@ -106,6 +106,24 @@ describe("heard and recognised", () => {
     expect(heard(now, 2)).toBeNull();
     expect(recognised(now, 2)).toBeNull();
     expect(recognised(idleVoice(), 0)).toBeNull();
+  });
+});
+
+describe("failed", () => {
+  it("still opens what is in the box when Enter was waiting for the words", () => {
+    const waiting: Voice = { kind: "recognising", attempt: 1, pending: 2, thenOpen: true };
+    expect(failed(waiting, 1, "Couldn't turn that into text.")).toEqual({ voice: { kind: "idle", attempt: 1 }, open: true });
+  });
+
+  it("otherwise stops listening and says what went wrong", () => {
+    expect(failed(listeningVoice(1), 1, "Couldn't turn that into text.")).toEqual({
+      voice: { kind: "message", text: "Couldn't turn that into text.", attempt: 1 },
+      open: false,
+    });
+  });
+
+  it("ignores a failure from an earlier opening of the bar", () => {
+    expect(failed(listeningVoice(0, 3), 2, "x")).toBeNull();
   });
 });
 
