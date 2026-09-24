@@ -1,4 +1,4 @@
-import type { ChromeProfile, Entry } from "./types";
+import { PAGE_PREFIX, type ChromeProfile, type Entry, type PageSource, type Target } from "./types";
 
 /** Learned word → the hosts whose pages it means ("brightspace" → the school's Brightspace host). */
 export type LearnedWords = Record<string, string[]>;
@@ -44,4 +44,22 @@ export const hostOf = (url: string): string => new URL(url).host;
 /** Page entries found on one of `hosts`. */
 export function onSites(entries: Entry[], hosts: string[]): Entry[] {
   return entries.filter((e) => e.launch.type === "page" && e.launch.sources.some((s) => hosts.includes(hostOf(s.url))));
+}
+
+/**
+ * The source a page opens from in `profileDir`: its own visit there, else the best-used one (the user
+ * chose a profile the page was never opened in). Shared with launch, so learning uses the URL that opened.
+ */
+export function openingSource(sources: PageSource[], profileDir: string | undefined): PageSource | undefined {
+  return sources.find((s) => s.profileDir === profileDir) ?? sources[0];
+}
+
+/** What a confirmed or corrected pick teaches: only a single page, and only words its title leaves out. */
+export function learnFromPick(item: string, targets: Target[], skip: ReadonlySet<string>): { words: string[]; host: string } | null {
+  const [target] = targets;
+  if (targets.length !== 1 || !target || target.entry.launch.type !== "page") return null;
+  const source = openingSource(target.entry.launch.sources, target.profileDir);
+  if (!source) return null;
+  const words = wordsToLearn(item, target.entry.label.slice(PAGE_PREFIX.length), skip);
+  return words.length > 0 ? { words, host: hostOf(source.url) } : null;
 }

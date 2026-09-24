@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { nullLogger } from "../src/core/log";
-import { learnedIn, onSites, profileWords, wordsToLearn } from "../src/core/relatedWords";
+import { learnedIn, learnFromPick, onSites, profileWords, wordsToLearn } from "../src/core/relatedWords";
 import { WordStore } from "../src/core/wordStore";
 import { E } from "./fixtures";
 
@@ -50,6 +50,29 @@ describe("onSites", () => {
     const entries = [E.qrs, E.mapleton, E.gmail, E.discord];
     expect(onSites(entries, ["mvsb.learn-example.ca"]).map((e) => e.id)).toEqual([E.qrs.id, E.mapleton.id]);
     expect(onSites(entries, ["classroom.google.com"])).toEqual([]);
+  });
+});
+
+describe("learnFromPick", () => {
+  const skip = profileWords(PROFILES);
+
+  it("learns the unexplained words for the host of the page that opened", () => {
+    expect(learnFromPick("applied geometry brightspace on school", [{ entry: E.qrs, profileDir: "Profile 5" }], skip)).toEqual({
+      words: ["brightspace"],
+      host: "mvsb.learn-example.ca",
+    });
+  });
+
+  it("uses the URL that actually opens: the chosen profile's, else the best-used one", () => {
+    const withHost = (url: string) => ({ ...E.mapleton, launch: { type: "page" as const, sources: [{ profileDir: "Profile 5", url: "https://a.example.com/x" }, { profileDir: "Profile 18", url }] } });
+    expect(learnFromPick("mapleton portal", [{ entry: withHost("https://b.example.com/y"), profileDir: "Profile 18" }], skip)?.host).toBe("b.example.com");
+    expect(learnFromPick("mapleton portal", [{ entry: withHost("https://b.example.com/y"), profileDir: "Profile 14" }], skip)?.host).toBe("a.example.com");
+  });
+
+  it("learns nothing from apps, presets, or a phrase the title already explains", () => {
+    expect(learnFromPick("discord thing", [{ entry: E.discord }], skip)).toBeNull();
+    expect(learnFromPick("both brightspace", [{ entry: E.qrs, profileDir: "Profile 5" }, { entry: E.mapleton, profileDir: "Profile 5" }], skip)).toBeNull();
+    expect(learnFromPick("applied geometry", [{ entry: E.qrs, profileDir: "Profile 5" }], skip)).toBeNull();
   });
 });
 

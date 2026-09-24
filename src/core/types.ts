@@ -103,7 +103,8 @@ export type VoiceStatus = "missing" | "downloading" | "ready";
 export interface JevBridge {
   resolve(id: number, text: string): Promise<ResolveReply>;
   launch(request: LaunchRequest): Promise<LaunchOutcome[]>;
-  forget(item: string): Promise<void>;
+  /** Forgets the remembered phrase and the given learned words. */
+  forget(item: string, learnedWords?: string[]): Promise<void>;
   hide(): void;
   onShown(callback: () => void): void;
   onHidden(callback: () => void): void;
