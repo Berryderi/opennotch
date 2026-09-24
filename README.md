@@ -76,7 +76,24 @@ to fix.
 | ↑ / ↓ | Change the highlighted chip to Jev's next guess (or the next Chrome profile) |
 | Delete | Forget a remembered chip |
 | Ctrl+Backspace | Clear the text |
-| Esc | Close |
+| Ctrl+M or the mic button | Start or stop voice input |
+| Esc | Cancel voice input if it is on, otherwise close |
+
+### Voice
+
+Press **Ctrl+M** (or click the mic), say the list, press **Ctrl+M** again. The words appear in the
+box, after anything you already typed, and the chips fill in as usual; press **Enter** to open.
+Say **"and"** between things: "spotify, discord and rocket league". A list said in one breath with
+no "and" can come back as one item. Listening stops by itself after 30 seconds.
+
+Speech is recognised **on your device** (Moonshine tiny through sherpa-onnx); no audio leaves the
+computer and no audio is saved. The first time you press Ctrl+M it offers a one-time **124 MB**
+download of the model (from a pinned version, checked against its published checksums) into
+`voice\` next to your settings. After that it works offline. While the model is loaded it uses about
+280 MB of memory; it is unloaded after 5 minutes without use.
+
+If the microphone is blocked: Windows Settings › Privacy & security › Microphone ("Let desktop apps
+access your microphone"); Ubuntu Settings › Privacy › Microphone.
 
 Chips preview what will open while you type: **filled dot** = Jev is sure (≥ 0.90), **hollow dot** =
 unsure, **dash** = no match (skipped). When you confirm an unsure chip or pick a different one, the
@@ -126,6 +143,9 @@ overshoot it by a fraction of a cent. `npm run eval` is not capped (it costs abo
 
 ## What leaves your PC
 
+Voice never leaves it: recognition runs locally, and only the resulting text is treated like typed
+text below. The one network request voice makes is the model download.
+
 Only the text you type and the **names** of your catalog entries (app names, site names, profile
 nicknames, and the **titles** of the pages it found in your Chrome history and bookmarks) are sent to
 TypeSafe. File paths, URLs, app IDs and email addresses are not. Page titles can still be personal
@@ -160,13 +180,25 @@ vary a little between runs.
 npm test          # unit tests (Vitest)
 npm run typecheck
 npm run eval      # live Jev eval
+npm run eval:voice [-- <folder>]   # offline speech eval: word errors, item splits, latency
 ```
+
+`eval:voice` reads `cases.json` (`[{ "file": "x.wav", "text": "what was said" }]`) and 16 kHz mono
+16-bit WAVs from the folder, default `voice-samples\` in the settings folder.
+`scripts\voice-samples.ps1` makes a set with Windows text-to-speech (cleaner than a real microphone,
+so a best case). Measured 2026-09-23 on that set, 16 phrases:
+
+| Platform | Word errors | Same item count | Recognition p50 / p95 |
+|---|---|---|---|
+| Windows 11 | 4.3% | 16/16 | 51 / 98 ms |
+| Ubuntu 24.04 (WSL) | 4.3% | 16/16 | 40 / 87 ms |
 
 Logs: `%APPDATA%\jev-launcher\logs\YYYY-MM-DD.jsonl` (one JSON object per line; no API key, no URLs).
 
 ## Limits
 
 - The sentence is split on commas, "and", "&", "+" and "then", so "command and conquer" becomes two items.
+- Voice is English only and uses the default microphone.
 - Websites and pages open in Chrome only.
 - Pages open in a new tab; the launcher cannot switch to a tab that is already open.
 - A page you opened only once is not in the catalog unless you typed its address or bookmarked it.
