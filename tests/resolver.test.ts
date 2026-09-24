@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BudgetExceededError } from "../src/core/budget";
-import type { ItemJudgement, Judge, JudgeResult } from "../src/core/jev";
+import type { ItemJudgement, Judge, JudgeItem, JudgeResult } from "../src/core/jev";
 import { nullLogger } from "../src/core/log";
 import { Resolver } from "../src/core/resolver";
 import { E, makeIndex } from "./fixtures";
@@ -15,8 +15,12 @@ const j = (label: string | null, confidence: number, profile: string | null = nu
 class FakeJudge implements Judge {
   calls: string[][] = [];
   constructor(private readonly answers: Record<string, ItemJudgement>) {}
-  async judge(_input: string, items: string[]): Promise<JudgeResult> {
+  /** What each item was asked to choose from, by item. */
+  options: Record<string, string[]> = {};
+  async judge(_input: string, asked: JudgeItem[]): Promise<JudgeResult> {
+    const items = asked.map((a) => a.item);
     this.calls.push(items);
+    for (const a of asked) this.options[a.item] = a.choices.map((c) => c.label);
     return { items: items.map((i) => this.answers[i] ?? j(null, 0.95)), model: "jev-1.13.0", inputTokens: 100, latencyMs: 5 };
   }
 }

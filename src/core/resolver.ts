@@ -64,7 +64,7 @@ export class Resolver {
   private async tryJudge(input: string, items: string[], result: ResolveResult): Promise<JudgeResult | null> {
     if (!this.judge) return null;
     try {
-      return await this.judge.judge(input, items, this.index.labels, this.index.profileLabels);
+      return await this.judge.judge(input, items.map((item) => ({ item, choices: this.index.choices })), this.index.profileLabels);
     } catch (err) {
       if (err instanceof BudgetExceededError) {
         result.budgetReached = err.block;

@@ -1,9 +1,12 @@
+import type { Choice } from "./jev";
 import { RESERVED_LABELS, type Catalog, type ChromeProfile, type Entry, type Option, type Target, type WireTarget } from "./types";
 
 export class CatalogIndex {
   readonly byId = new Map<string, Entry>();
   private readonly byLabel = new Map<string, Entry>();
   readonly labels: string[];
+  /** What Jev chooses from: every label, with its description. */
+  readonly choices: Choice[];
   readonly profileLabels: string[];
 
   constructor(readonly catalog: Catalog) {
@@ -12,6 +15,7 @@ export class CatalogIndex {
       this.byLabel.set(e.label.toLowerCase(), e);
     }
     this.labels = catalog.entries.map((e) => e.label);
+    this.choices = catalog.entries.map((e) => ({ label: e.label, description: e.description ?? null }));
     this.profileLabels = catalog.profiles.map((p) => p.label);
   }
 

@@ -21,6 +21,8 @@ export interface Entry {
   id: string;
   kind: EntryKind;
   label: string;
+  /** What Jev is told the entry is, when its label alone does not say (pages: their site). */
+  description?: string;
   launch: LaunchSpec;
 }
 

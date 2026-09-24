@@ -34,8 +34,20 @@ export interface JudgeResult {
   latencyMs: number;
 }
 
+/** One catalog entry as Jev sees it: its label, and what it is when the label alone does not say. */
+export interface Choice {
+  label: string;
+  description: string | null;
+}
+
+/** One typed item and the entries it may be (all of them, or only a learned word's site). */
+export interface JudgeItem {
+  item: string;
+  choices: Choice[];
+}
+
 export interface Judge {
-  judge(input: string, items: string[], labels: string[], profileLabels: string[]): Promise<JudgeResult>;
+  judge(input: string, items: JudgeItem[], profileLabels: string[]): Promise<JudgeResult>;
 }
 
 /** The slice of the SDK client this module uses; lets tests pass a fake. */
@@ -60,18 +72,18 @@ export function chunk<T>(xs: T[], max: number): T[][] {
   return Array.from({ length: count }, (_, i) => xs.slice(i * size, (i + 1) * size));
 }
 
-export function buildQuestions(items: string[], chunks: string[][], profileLabels: string[]): Questions {
+export function buildQuestions(items: JudgeItem[], profileLabels: string[], maxPerQuestion = MAX_OPTIONS_PER_QUESTION): Questions {
   const questions: Questions = {};
-  items.forEach((item, i) => {
-    chunks.forEach((labels, j) => {
-      const criteria: Record<string, string | null> = Object.fromEntries(labels.map((l) => [l, null]));
+  items.forEach(({ item, choices }, i) => {
+    chunk(choices, maxPerQuestion).forEach((part, j) => {
+      const criteria: Record<string, string | null> = Object.fromEntries(part.map((c) => [c.label, c.description]));
       criteria[NONE] = "Nothing in this list matches `item`";
       questions[`item${i}_chunk${j}`] = {
         type: "choice",
         instructions: {
           item,
           question: "Which entry does `item` ask to open?",
-          ...(labels.some((l) => l.startsWith(PAGE_PREFIX)) ? { pages: PAGE_NOTE } : {}),
+          ...(part.some((c) => c.label.startsWith(PAGE_PREFIX)) ? { pages: PAGE_NOTE } : {}),
         },
         criteria,
       };
@@ -89,13 +101,9 @@ export function buildQuestions(items: string[], chunks: string[][], profileLabel
   return questions;
 }
 
-export function mergeAnswers(
-  answers: Record<string, ChoiceAnswer | undefined>,
-  itemCount: number,
-  chunkCount: number,
-  withProfiles: boolean,
-): ItemJudgement[] {
-  return Array.from({ length: itemCount }, (_, i): ItemJudgement => {
+/** `chunkCounts[i]` is how many option chunks item i was asked. */
+export function mergeAnswers(answers: Record<string, ChoiceAnswer | undefined>, chunkCounts: number[], withProfiles: boolean): ItemJudgement[] {
+  return chunkCounts.map((chunkCount, i): ItemJudgement => {
     const perChunk = Array.from({ length: chunkCount }, (_, j) => answers[`item${i}_chunk${j}`]).filter(
       (a): a is ChoiceAnswer => a !== undefined,
     );
@@ -126,18 +134,18 @@ export class JevJudge implements Judge {
     private readonly budgetMs = JEV_BUDGET_MS,
   ) {}
 
-  async judge(input: string, items: string[], labels: string[], profileLabels: string[]): Promise<JudgeResult> {
-    const chunks = chunk(labels, MAX_OPTIONS_PER_QUESTION);
-    if (chunks.length === 0) {
-      return { items: mergeAnswers({}, items.length, 0, false), model: JEV_MODEL, inputTokens: 0, latencyMs: 0 };
+  async judge(input: string, items: JudgeItem[], profileLabels: string[]): Promise<JudgeResult> {
+    const chunkCounts = items.map((it) => chunk(it.choices, MAX_OPTIONS_PER_QUESTION).length);
+    if (chunkCounts.every((n) => n === 0)) {
+      return { items: mergeAnswers({}, chunkCounts, false), model: JEV_MODEL, inputTokens: 0, latencyMs: 0 };
     }
     const started = performance.now();
     const response = await this.client.systemOne(
-      { model: JEV_MODEL, state: { launcher_request: input }, questions: buildQuestions(items, chunks, profileLabels) },
+      { model: JEV_MODEL, state: { launcher_request: input }, questions: buildQuestions(items, profileLabels) },
       { signal: AbortSignal.timeout(this.budgetMs), timeout: this.budgetMs, retry: { maxRetries: 1 } },
     );
     return {
-      items: mergeAnswers(response.answers as Record<string, ChoiceAnswer>, items.length, chunks.length, profileLabels.length > 0),
+      items: mergeAnswers(response.answers as Record<string, ChoiceAnswer>, chunkCounts, profileLabels.length > 0),
       model: response.model,
       inputTokens: response.usage.input_tokens,
       latencyMs: Math.round(performance.now() - started),
