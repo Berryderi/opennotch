@@ -1,11 +1,11 @@
-import type { Choice } from "./jev";
+import type { Choice } from "./judge";
 import { RESERVED_LABELS, type Catalog, type ChromeProfile, type Entry, type Option, type Target, type WireTarget } from "./types";
 
 export class CatalogIndex {
   readonly byId = new Map<string, Entry>();
   private readonly byLabel = new Map<string, Entry>();
   readonly labels: string[];
-  /** What Jev chooses from: every label, with its description. */
+  /** What the judge chooses from: every label, with its description. */
   readonly choices: Choice[];
   readonly profileLabels: string[];
 
@@ -51,7 +51,7 @@ export function toWire(t: Target): WireTarget {
   return t.profileDir === undefined ? { entryId: t.entry.id } : { entryId: t.entry.id, profileDir: t.profileDir };
 }
 
-/** Jev options are keyed by label, so labels must be unique and must not collide with the reject options. */
+/** Choices are keyed by label, so labels must be unique and must not collide with the reserved answers. */
 export function uniqueByLabel(entries: Entry[]): Entry[] {
   const seen = new Set<string>(RESERVED_LABELS);
   return entries.filter((e) => {

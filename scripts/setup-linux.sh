@@ -96,26 +96,6 @@ X-GNOME-Autostart-enabled=true
 EOF
 echo "Wrote $autostart (switch it off from the tray icon: Start at login)."
 
-step "TypeSafe API key (for Jev)"
-key_file="$CONFIG_HOME/environment.d/typesafe.conf"
-if systemctl --user show-environment 2>/dev/null | grep -q '^TYPESAFE_API_KEY='; then
-  echo "Already available to desktop apps."
-elif [ -f "$key_file" ]; then
-  echo "Saved in $key_file; it applies after you log out and back in."
-else
-  key=""
-  read -rsp "Paste your key from console.typesafe.ai (hidden; press Enter to skip): " key || key=""
-  echo
-  if [ -n "$key" ]; then
-    mkdir -p "$(dirname "$key_file")"
-    (umask 077 && printf 'TYPESAFE_API_KEY=%s\n' "$key" > "$key_file")
-    unset key
-    echo "Saved to $key_file (readable only by you). It applies after you log out and back in."
-  else
-    echo "Skipped. Without a key the launcher uses local name matching only."
-  fi
-fi
-
 step "Done"
 echo "Log out and back in (the launcher then starts by itself), or start it now with:"
 echo "  \"$ELECTRON\" \"$REPO\" &"

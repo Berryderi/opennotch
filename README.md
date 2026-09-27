@@ -21,22 +21,23 @@ device it runs on: nothing about particular apps is built in. It finds them by s
 
 ## Who does what
 
-- **Jev** (TypeSafe's `jev-1.13.0`) decides, for each thing you typed, which installed app, game,
-  Chrome profile, website, page or folder you meant, and how sure it is. Jev only makes typed decisions;
-  it cannot write code, so it did not write this program.
+- **A small matching model on your device** (bge-small-en-v1.5 through llama.cpp) decides, together
+  with spelling, which installed app, game, Chrome profile, website, page or folder each thing you
+  typed means, and how sure it is. Nothing you type is sent anywhere. (The launcher first used Jev,
+  TypeSafe's cloud model; it was replaced on 2026-09-26 so that nothing leaves the PC.)
 - **Claude Code** wrote the program (spec and plan in [`docs/superpowers/`](docs/superpowers/)).
 - **Code** does everything else: finds what is installed, splits your sentence, opens things.
 
 ## Setup (Windows 11)
 
 1. Node.js 20 or newer, Google Chrome.
-2. A TypeSafe API key from `console.typesafe.ai` in the user environment variable `TYPESAFE_API_KEY`.
-   The account holder must be 18 or older (TypeSafe privacy policy). Without a key the launcher still
-   works, using local name matching only.
-3. `npm install`, then `npm start`.
+2. `npm install`, then `npm start`.
 
-The first start writes `%APPDATA%\jev-launcher\config.json` and turns on **Start with Windows**
-(toggle it from the tray icon).
+The first start writes `%APPDATA%\jev-launcher\config.json`, turns on **Start with Windows** (toggle
+it from the tray icon) and downloads the **37 MB** matching model once (a pinned version, checked
+against its published checksum) into `match\` next to your settings. Until it is there, matching uses
+spelling only. The first start also reads every app and page name through the model once (up to about
+40 s on a busy PC) and keeps the result in `match\…\vectors.json`, so later starts take a few seconds.
 
 ## Setup (Ubuntu 24.04)
 
@@ -48,14 +49,13 @@ The first start writes `%APPDATA%\jev-launcher\config.json` and turns on **Start
      (asks for your password once; `--no-sudo` skips it);
    - adds **Ctrl+Alt+Space** under Settings > Keyboard > Custom Shortcuts. GNOME on Wayland doesn't
      let apps grab keys themselves, so the shortcut runs `electron <repo> --toggle`;
-   - adds the launcher to start at login (`~/.config/autostart/jev-launcher.desktop`);
-   - offers to save your TypeSafe key to `~/.config/environment.d/typesafe.conf` (hidden input,
-     readable only by you), which desktop apps see after you log out and back in.
-3. Log out and back in, then press Ctrl+Alt+Space.
+   - adds the launcher to start at login (`~/.config/autostart/jev-launcher.desktop`).
+3. Log out and back in, then press Ctrl+Alt+Space. The first start downloads the matching model as on
+   Windows.
 
 To undo: delete the shortcut in Settings > Keyboard, and remove
-`~/.config/autostart/jev-launcher.desktop`, `~/.config/environment.d/typesafe.conf` and
-`~/.config/jev-launcher/`.
+`~/.config/autostart/jev-launcher.desktop` and `~/.config/jev-launcher/`. If an earlier version saved a
+TypeSafe key in `~/.config/environment.d/typesafe.conf`, the launcher no longer uses it; delete it.
 
 Settings, logs and memory live in `~/.config/jev-launcher/` instead of `%APPDATA%\jev-launcher\`.
 
@@ -73,7 +73,7 @@ to fix.
 | Ctrl+Alt+Space | Show or hide the bar |
 | Enter | Open everything (while you are still talking, it waits for your last words first). If any chip is unsure (hollow dot), the first Enter highlights it; Enter again opens anyway |
 | Tab / Shift+Tab | Move between chips |
-| ↑ / ↓ | Change the highlighted chip to Jev's next guess (or the next Chrome profile) |
+| ↑ / ↓ | Change the highlighted chip to the next guess (or the next Chrome profile) |
 | Delete | Forget a remembered chip |
 | Ctrl+Backspace | Clear the text |
 | Ctrl+M or the mic button | Switch the microphone off or back on |
@@ -102,9 +102,11 @@ download of the model (from a pinned version, checked against its published chec
 If the microphone is blocked: Windows Settings › Privacy & security › Microphone ("Let desktop apps
 access your microphone"); Ubuntu Settings › Privacy › Microphone.
 
-Chips preview what will open while you type: **filled dot** = Jev is sure (≥ 0.90), **hollow dot** =
+Chips preview what will open while you type: **filled dot** = sure (≥ 0.90), **hollow dot** =
 unsure, **dash** = no match (skipped). When you confirm an unsure chip or pick a different one, the
-launcher remembers it, and that phrase opens instantly next time without asking Jev.
+launcher remembers it, and that phrase opens instantly next time without matching again. This is how the launcher gets better:
+the matching model does not know that "the car soccer game" is Rocket League, but after you pick it
+once, the launcher does.
 
 Websites open in the profile you name ("gmail on school"), else the site's default profile, else you
 pick one of your personal profiles each time.
@@ -117,9 +119,8 @@ name a profile that never opened the page, it asks first. New pages appear withi
 opening the bar, or at once with Tray → Refresh.
 
 **Related words.** Page titles often leave out the site's name: Brightspace calls a course page
-"Homepage - COURSE-BRAVO-…-Global Business…". Jev is told each page's site (for example
-`mvsb.learn-example.ca/d2l`), which is usually enough for a first guess. When you confirm or pick a
-page, the launcher also learns the words of your phrase that the title does not explain: pick the
+"Homepage - COURSE-BRAVO-…-Global Business…", and the matching model does not know that Brightspace
+is `mvsb.learn-example.ca/d2l`. When you confirm or pick a page, the launcher also learns the words of your phrase that the title does not explain: pick the
 business course once for "my business brightspace" and it learns **brightspace** → that site. From
 then on, any phrase with "brightspace" only looks at that site's pages, so "english brightspace" or
 "placement brightspace" go straight to the right course. Chips narrowed this way show **learned**; focus
@@ -139,66 +140,62 @@ with nothing personal in it; add what you want.
 | `websites` | `{ name, url, defaultProfile? }`; URLs must start with `http(s)://`; `defaultProfile` may be a nickname |
 | `folders` | `{ name, path }`; `shell:` names, `%VARS%`, `$VARS` and `~` work |
 | `aliases` | Presets: `"gaming": ["Rocket League", "Discord", "Spotify"]` |
-| `jevDailyCapUsd` | Jev spending cap per local day, default `0.10` (restart after changing) |
-| `jevMonthlyCapUsd` | Jev spending cap per calendar month, default `2` (restart after changing) |
 
 Tray → **Refresh app list and settings** re-reads this file and rescans installed apps.
 
-## Spending cap
-
-The launcher adds up what every Jev call costs, from the token count Jev reports and the list price
-(US$0.042 per million input tokens), in `%APPDATA%\jev-launcher\usage.json`. Once today's or this
-month's cap is spent it stops calling Jev until midnight or the 1st, and the popup says so; matching
-falls back to local names and remembered phrases, which cost nothing. Hover the tray icon to see
-today's and this month's spend.
-
-This is a local estimate, not TypeSafe's bill: the console at `console.typesafe.ai` is the real
-record. A call that times out is not counted, and calls already in flight when the cap is crossed can
-overshoot it by a fraction of a cent. `npm run eval` is not capped (it costs about half a cent).
-
 ## What leaves your PC
 
-Voice never leaves it: recognition runs locally, and only the resulting text is treated like typed
-text below. The one network request voice makes is the model download.
+Nothing about you. What you type or say, your app list, your Chrome history and bookmarks, learned
+words and remembered picks all stay on the PC. Speech and matching both run on the device.
 
-Only the text you type and the **names** of your catalog entries (app names, site names, profile
-nicknames, and the **titles** of the pages it found in your Chrome history and bookmarks) are sent to
-TypeSafe. File paths, URLs, app IDs and email addresses are not. Page titles can still be personal
-(course codes, teacher and document names); titles that contain an email address or are just a URL
-are left out. Jev is also told each page's **site**: the host plus the first folder when it is a
-plain word (`mvsb.learn-example.ca/d2l`), never the rest of the address. Chrome's history is read on
-your PC from a temporary copy that is deleted right after; learned words stay on your PC. TypeSafe's
-privacy policy says input is not used for training; retention is not time-limited, and servers are in
-the U.S.
+The only network requests the launcher makes are two one-time model downloads from Hugging Face, each a
+pinned file at a pinned version, checked against its published SHA-256: the speech model (124 MB, when
+you first use voice) and the matching model (37 MB, at first start). The app enforces this: requests
+from its main process go through one function that allows only those files, the bar's own page may
+load only its local files, and anything else is blocked and logged as `network_blocked` with the host
+name. Spell-check is off, because on Linux it would download dictionaries from Google. Chrome's history
+is read from a temporary copy that is deleted right after. Websites and pages you ask for open in
+Chrome; that is Chrome's traffic, not the launcher's.
 
 ## Measured
 
-`npm run eval` runs the labelled phrasings in `eval/cases.json` against live Jev with this device's
+`npm run eval -- --judge local` runs the labelled phrasings in `eval/cases.json` with this device's
 real catalog (no memory). Cases that name apps not installed on the device are skipped and counted.
-The current cases come from the Windows PC:
+The cases come from the Windows PC (about 425 catalog entries, 150 of them pages):
 
-| Date | Model | Accuracy | Sure-and-right | Latency p50 / p95 | Cost |
-|---|---|---|---|---|---|
-| 2026-09-23 | jev-1.13.0 | 31/33 (93.9%) | 24/24 (100%) | 226 / 423 ms | US$0.0044 |
-| 2026-09-23, with pages | jev-1.13.0 | 36/40 (90.0%) | 26/26 (100%) | 316 / 811 ms | US$0.0100 |
-| 2026-09-23, page sites + learned words | jev-1.13.0 | 42/45 (93.3%) | 27/27 (100%) | 440 / 757 ms | US$0.0146 |
+| Date | Matcher | Right | Sure-and-right | Latency p50 / p95 |
+|---|---|---|---|---|
+| 2026-09-23 | Jev (cloud, since replaced) | 42/45 (93.3%) | 27/27 (100%) | 440 / 757 ms |
+| 2026-09-26 | spelling only (`--judge fuzzy`) | 30/45 (66.7%) | 22/22 (100%) | < 1 ms |
+| 2026-09-26 | on-device (`--judge local`), Windows | 36/45 (80.0%) | 27/27 (100%) | 66 / 217 ms |
+| 2026-09-26 | on-device, Ubuntu 24.04 (WSL) | 36/45 (80.0%) | 27/27 (100%) | 13 / 29 ms |
 
-Misses: `cod` → Visual Studio Code at 0.70 (shown unsure, so it asks first) and `the video editor` →
-no match. About 9,300 input tokens per 3-item request, roughly US$0.0004.
+Three more sets of short phrases, each run once on the finished matcher (`eval/cases.json` above
+shaped it; these did not, except where noted):
 
-With about 150 pages in the catalog (about 430 entries) and their sites described, each item costs
-about 7,700 input tokens (≈ US$0.0003), so one Jev request carries at most 7 items. First time,
-without learned words: the Applied Geometry, English and Placement Brightspace phrases find their course
-(unsure, so they ask); "my business brightspace" finds the Brightspace main page instead. With
-"brightspace" learned, all four find their course ("english class brightspace" sure enough to open on
-Enter). Results vary a little between runs.
+| Set | Right | Sure-and-right |
+|---|---|---|
+| 15 phrases written by Claude at the user's request | 18/19 (94.7%) | 14/14 |
+| 16 phrases written by a separate agent that never saw the matcher (its misses led to abbreviation matching, so it is no longer unseen) | 15/19 (78.9%) | 8/8 |
+| 16 phrases written by a separate agent after the matcher was frozen | 14/19 (73.7%) at the freeze; 15/19 (78.9%) after a later fix to how page titles are spelled out | 9/9 |
+
+Across all four sets **no sure pick was wrong**: when the matcher is not sure it asks first, and when
+nothing fits well it shows no chip. The last set fell short of the 80% bar set for it; the user chose
+to ship on-device matching anyway ("Ship private now", 2026-09-26) and rely on learning.
+
+Inside the running app on Windows a request takes about 50–60 ms (p95 about 100–150 ms). Misses need
+knowledge a small model lacks ("the car soccer game" is Rocket League, "alarm" is the Clock app,
+"brightspace" is the school's D2L site before you teach it). An unsure chip is taught by one pick. A
+phrase that finds nothing shows no chip, because a floor rejects gibberish ("asdfqwerty"); for those,
+add a preset in `config.json` (`"alarm": ["Clock"]`). How the matcher was chosen, and what else was
+tried: `docs/superpowers/plans/2026-09-26-local-matching.md`.
 
 ## Development
 
 ```
 npm test          # unit tests (Vitest)
 npm run typecheck
-npm run eval      # live Jev eval
+npm run eval -- --judge local   # matching eval on this device (or --judge fuzzy)
 npm run eval:voice [-- <folder>]   # offline speech eval: word errors, item splits, latency
 ```
 
@@ -212,7 +209,7 @@ so a best case). Measured 2026-09-23 on that set, 16 phrases:
 | Windows 11 | 4.3% | 16/16 | 51 / 98 ms |
 | Ubuntu 24.04 (WSL) | 4.3% | 16/16 | 40 / 87 ms |
 
-Logs: `%APPDATA%\jev-launcher\logs\YYYY-MM-DD.jsonl` (one JSON object per line; no API key, no URLs).
+Logs: `%APPDATA%\jev-launcher\logs\YYYY-MM-DD.jsonl` (one JSON object per line; no URLs).
 
 ## Limits
 
@@ -221,4 +218,5 @@ Logs: `%APPDATA%\jev-launcher\logs\YYYY-MM-DD.jsonl` (one JSON object per line; 
 - Websites and pages open in Chrome only.
 - Pages open in a new tab; the launcher cannot switch to a tab that is already open.
 - A page you opened only once is not in the catalog unless you typed its address or bookmarked it.
-- Accuracy thresholds are tuned for `jev-1.13.0`; re-run the eval before moving to a newer model.
+- The sure-enough threshold (0.90) and the no-match floor are set for bge-small-en-v1.5; re-run the eval before changing the model.
+- Abbreviations work for 2–5 letters typed on their own ("rl", "ppt"); two names with the same initials ("gd": Geometry Dash, Google Drive) stay unsure.

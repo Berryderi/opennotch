@@ -16,12 +16,12 @@ export type LaunchSpec =
   /** Sources are ordered best-used first. */
   | { type: "page"; sources: PageSource[] };
 
-/** One thing the launcher can open. `label` is what Jev sees and the chip shows. */
+/** One thing the launcher can open. `label` is what the judge matches and the chip shows. */
 export interface Entry {
   id: string;
   kind: EntryKind;
   label: string;
-  /** What Jev is told the entry is, when its label alone does not say (pages: their site). */
+  /** What the entry is, when its label alone does not say (pages: their site). */
   description?: string;
   launch: LaunchSpec;
 }
@@ -53,7 +53,7 @@ export interface Option {
 }
 
 export type Status = "green" | "amber" | "none";
-export type Source = "memory" | "jev" | "fuzzy";
+export type Source = "memory" | "local" | "fuzzy";
 
 export interface Resolution {
   item: string;
@@ -92,9 +92,8 @@ export interface LaunchOutcome {
 export interface ResolveReply {
   id: number;
   resolutions: Resolution[];
+  /** The matching model was not ready, so spelling-only matching was used. */
   offline: boolean;
-  /** Which Jev spending cap caused the fallback, if any. */
-  budgetReached: "day" | "month" | null;
 }
 
 /** Whether the offline speech model is on this device. */
@@ -118,7 +117,7 @@ export interface JevBridge {
   transcribe(samples: Float32Array): Promise<string>;
 }
 
-/** Jev's reject options; no catalog entry may use these labels. */
+/** Reserved answers (no match, no profile); no catalog entry may use these labels. */
 export const NONE = "none";
 export const NOT_SPECIFIED = "not specified";
 export const RESERVED_LABELS: readonly string[] = [NONE, NOT_SPECIFIED];

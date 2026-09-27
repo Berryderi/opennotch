@@ -2,7 +2,7 @@
   "name": "jev-launcher",
   "version": "0.1.0",
   "private": true,
-  "description": "Hotkey launcher: type what you want open; Jev (TypeSafe) decides which apps you meant",
+  "description": "Hotkey launcher: type what you want open; an on-device model decides which apps you meant",
   "main": "dist/main.js",
   "scripts": {
     "build": "node build.mjs",
@@ -13,7 +13,7 @@
     "eval:voice": "node build.mjs && node dist/evalVoice.js"
   },
   "dependencies": {
-    "@typesafe-ai/sdk": "0.6.0",
+    "node-llama-cpp": "3.21.1",
     "sherpa-onnx-node": "1.13.8"
   },
   "devDependencies": {

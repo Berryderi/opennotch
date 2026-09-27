@@ -149,7 +149,7 @@ describe("selectPages", () => {
     expect(pages.map((p) => p.title)).toEqual(["Homepage - Mapleton DSB"]);
   });
 
-  // README promise: email addresses never go to TypeSafe. Mail titles carry the account's address.
+  // Mail titles carry the account's address; addresses stay out of labels.
   it("drops pages whose title contains an email address", () => {
     const pages = selectPages(
       [row("Inbox (4,269) - student@mvsb.ca - Mapleton District School Board Mail"), row("Homepage - Mapleton DSB")],
@@ -165,7 +165,7 @@ describe("selectPages", () => {
     expect(selectPages([row(title)], [], NOW)).toEqual([]);
   });
 
-  // Chrome stores the URL as the title when a page has none; URLs never go to TypeSafe.
+  // Chrome stores the URL as the title when a page has none; such a title names nothing.
   it("drops titles that are a URL or a bare domain", () => {
     const pages = selectPages(
       [row("accounts.google.com/o/saml2/idp?idpid=C04&SAMLRequest=hFLB"), row("https://example.com/a"), row("mvsb.ca"), row("Error Handling in Node.js")],
@@ -210,7 +210,7 @@ describe("selectPages", () => {
     ]);
   });
 
-  it("shortens very long titles so one Jev question stays small", () => {
+  it("shortens very long titles so chips stay readable", () => {
     const [page] = selectPages([row("x".repeat(500))], [], NOW);
     expect(page!.title.length).toBeLessThanOrEqual(120);
     expect(page!.title.endsWith("…")).toBe(true);

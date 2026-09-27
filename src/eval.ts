@@ -1,16 +1,19 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { PRICE_PER_INPUT_TOKEN_USD } from "./core/budget";
 import { buildCatalog } from "./core/catalog";
 import { findBrowser } from "./core/catalog/chrome";
 import { currentPlatform } from "./core/platform";
 import { CatalogIndex } from "./core/catalogIndex";
 import { appDataDir, loadConfig } from "./core/config";
-import { createJudge, JEV_MODEL } from "./core/jev";
+import type { Judge } from "./core/judge";
+import { loadLlamaEmbedder } from "./core/llamaEmbedder";
+import { LocalJudge } from "./core/localJudge";
+import { type JudgeName, parseEvalArgs } from "./evalArgs";
+import { matchModelFile } from "./core/matchModel";
 import { createLogger } from "./core/log";
 import type { LearnedWords } from "./core/relatedWords";
 import { GREEN_THRESHOLD, Resolver } from "./core/resolver";
-import { NONE } from "./core/types";
+import { NONE, type Catalog } from "./core/types";
 
 interface EvalCase {
   input: string;
@@ -30,16 +33,41 @@ function percentile(xs: number[], q: number): number {
   return sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))]! : 0;
 }
 
+async function judgeNamed(name: JudgeName, dataDir: string, model: string | undefined): Promise<Judge | null | undefined> {
+  if (name === "fuzzy") return null;
+  if (name === "local") {
+    // `--model <file>`: the GGUF to use; defaults to the app's downloaded one. Vectors stay in memory here.
+    const modelPath = model ?? matchModelFile(dataDir);
+    return new LocalJudge(() => loadLlamaEmbedder(modelPath));
+  }
+  return undefined;
+}
+
 async function main(): Promise<number> {
   const dataDir = appDataDir();
-  const log = createLogger(path.join(dataDir, "logs"));
-  const judge = createJudge(process.env.TYPESAFE_API_KEY);
-  if (!judge) {
-    out("TYPESAFE_API_KEY is not set; the eval needs live Jev.");
+  const args = parseEvalArgs(process.argv.slice(2));
+  if ("error" in args) {
+    out(args.error);
     return 2;
   }
-  const { config } = loadConfig(dataDir, log);
-  const index = new CatalogIndex(await buildCatalog(config, log, await findBrowser(currentPlatform())));
+  const log = createLogger(args.logs);
+  const judgeName = args.judge;
+  const loadStarted = performance.now();
+  const judge = await judgeNamed(judgeName, dataDir, args.model);
+  const loadMs = Math.round(performance.now() - loadStarted);
+  if (judge === undefined) {
+    out(`No judge "${judgeName}".`);
+    return 2;
+  }
+  const records: { caseIndex: number; input: string; item: string; ok: boolean; confidence: number; status: string; source: string }[] = [];
+  // `--catalog <file>`: a saved catalog, so every platform is measured on the same entries.
+  const catalogFile = args.catalog;
+  const catalog = catalogFile
+    ? (JSON.parse(readFileSync(catalogFile, "utf8")) as Catalog)
+    : await buildCatalog(loadConfig(dataDir, log).config, log, await findBrowser(currentPlatform()));
+  const index = new CatalogIndex(catalog);
+  const saveCatalog = args.saveCatalog;
+  if (saveCatalog) writeFileSync(saveCatalog, JSON.stringify(catalog));
   const cases = JSON.parse(readFileSync(path.join(__dirname, "..", "eval", "cases.json"), "utf8")) as EvalCase[];
   // The cases name apps on one particular device; run only the ones whose apps are installed here.
   const runnable = cases.filter((c) => c.expect.every((l) => l === NONE || index.find(l)));
@@ -49,25 +77,22 @@ async function main(): Promise<number> {
     return 2;
   }
 
-  // No memory: this measures Jev alone (plus a case's learned words, when it lists some).
+  // No memory: this measures the judge alone (plus a case's learned words, when it lists some).
   const resolverFor = (c: EvalCase) => new Resolver(index, judge, () => ({}), log, () => c.learned ?? {});
   let total = 0;
   let correct = 0;
   let green = 0;
   let greenCorrect = 0;
-  let tokens = 0;
-  let judgedItems = 0;
   let offline = 0;
   const latencies: number[] = [];
 
+  let firstMs = -1;
   for (const c of runnable) {
+    const t0 = performance.now();
     const r = await resolverFor(c).resolve(c.input);
+    if (firstMs < 0) firstMs = Math.round(performance.now() - t0);
     if (r.offline) offline++;
-    for (const j of r.jev) {
-      latencies.push(j.latencyMs);
-      tokens += j.inputTokens;
-    }
-    if (r.jev.length > 0) judgedItems += r.resolutions.filter((x) => x.source === "jev").length;
+    for (const j of r.judged) latencies.push(j.latencyMs);
     if (r.resolutions.length !== c.expect.length) out(`WARN  "${c.input}" split into ${r.resolutions.length} items, expected ${c.expect.length}`);
     r.resolutions.forEach((res, i) => {
       const want = c.expect[i] ?? NONE;
@@ -76,6 +101,7 @@ async function main(): Promise<number> {
       const got = pick?.entry.label ?? NONE;
       const ok = got.toLowerCase() === want.toLowerCase() && (wantProfile === null || pick?.profileDir === wantProfile);
       total++;
+      records.push({ caseIndex: cases.indexOf(c), input: c.input, item: res.item, ok, confidence: res.confidence, status: res.status, source: res.source });
       if (ok) correct++;
       if (res.status === "green") {
         green++;
@@ -90,10 +116,13 @@ async function main(): Promise<number> {
 
   const greenPrecision = green > 0 ? greenCorrect / green : 1;
   out();
-  out(`model ${JEV_MODEL} · green threshold ${GREEN_THRESHOLD}`);
+  out(`judge ${judgeName} · green threshold ${GREEN_THRESHOLD}`);
+  out(`cold start: judge set up ${loadMs} ms + first request ${firstMs} ms (loads the model, embeds the catalog) · rss ${Math.round(process.memoryUsage().rss / 1048576)} MB`);
+  const recordsFile = args.out;
+  if (recordsFile) writeFileSync(recordsFile, JSON.stringify(records, null, 1));
   out(`accuracy ${correct}/${total} (${pct(correct / total)}) · green precision ${greenCorrect}/${green} (${pct(greenPrecision)}) · asked-first ${total - green}`);
-  out(`latency p50 ${percentile(latencies, 0.5)} ms · p95 ${percentile(latencies, 0.95)} ms · ${tokens} input tokens ≈ US$${(tokens * PRICE_PER_INPUT_TOKEN_USD).toFixed(4)} · ~${Math.round(tokens / Math.max(1, judgedItems))} per item`);
-  const pass = offline === 0 && greenPrecision >= GREEN_PRECISION_TARGET;
+  out(`latency p50 ${percentile(latencies, 0.5)} ms · p95 ${percentile(latencies, 0.95)} ms`);
+  const pass = (judge === null || offline === 0) && greenPrecision >= GREEN_PRECISION_TARGET;
   out(pass ? "EVAL PASS" : `EVAL FAIL${offline ? ` (${offline} requests fell back offline)` : ""}`);
   return pass ? 0 : 1;
 }

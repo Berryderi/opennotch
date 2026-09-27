@@ -1,7 +1,6 @@
-import { BudgetExceededError, type BudgetBlock } from "./budget";
 import type { CatalogIndex } from "./catalogIndex";
 import { fuzzyRank } from "./fuzzy";
-import type { Choice, ItemJudgement, Judge, JudgeResult } from "./jev";
+import type { Choice, ItemJudgement, Judge, JudgeResult } from "./judge";
 import type { Logger } from "./log";
 import { recall, type Remembered } from "./memory";
 import { learnedIn, onSites, type LearnedWords } from "./relatedWords";
@@ -13,15 +12,14 @@ export const GREEN_THRESHOLD = 0.9;
 /** Below this fuzzy score an item counts as unmatched. */
 export const FUZZY_MIN = 0.35;
 export const MAX_ALTERNATIVES = 5;
-/** Keeps one request below Jev's 64k-token budget: ~7.7k tokens per item with ~430 entries, page sites described (measured 2026-09-23). */
+/** Items judged per call; bounds one call's work when a long phrase lists many things. */
 export const MAX_ITEMS_PER_REQUEST = 7;
 
 export interface ResolveResult {
   resolutions: Resolution[];
+  /** The judge failed (e.g. the model is not downloaded yet): spelling-only matching was used. */
   offline: boolean;
-  /** Set when the fallback was caused by the spending cap rather than an error. */
-  budgetReached: BudgetBlock;
-  jev: { model: string; inputTokens: number; latencyMs: number }[];
+  judged: { model: string; latencyMs: number }[];
 }
 
 function groupsOf<T>(xs: T[], size: number): T[][] {
@@ -52,15 +50,15 @@ export class Resolver {
   async resolve(input: string): Promise<ResolveResult> {
     const items = splitItems(input);
     const out: (Resolution | null)[] = items.map((item) => this.fromMemory(item));
-    const result: ResolveResult = { resolutions: [], offline: false, budgetReached: null, jev: [] };
+    const result: ResolveResult = { resolutions: [], offline: false, judged: [] };
     const pending = out.flatMap((r, i) => (r ? [] : [i]));
     const scopes = items.map((item) => this.scopeFor(item));
 
     const groups = groupsOf(pending, MAX_ITEMS_PER_REQUEST);
-    const judged = await Promise.all(groups.map((g) => this.tryJudge(input, g.map((i) => ({ item: items[i]!, scope: scopes[i]! })), result)));
+    const judged = await Promise.all(groups.map((g) => this.tryJudge(input, g.map((i) => ({ item: items[i]!, scope: scopes[i]! })))));
     groups.forEach((group, k) => {
       const answer = judged[k];
-      if (answer) result.jev.push({ model: answer.model, inputTokens: answer.inputTokens, latencyMs: answer.latencyMs });
+      if (answer) result.judged.push({ model: answer.model, latencyMs: answer.latencyMs });
       else result.offline = true;
       group.forEach((idx, n) => {
         const scope = scopes[idx]!;
@@ -81,18 +79,14 @@ export class Resolver {
     return entries.length > 0 ? { entries, learned: found.map((f) => ({ word: f.word, sites: f.hosts })) } : null;
   }
 
-  private async tryJudge(input: string, items: { item: string; scope: Scope | null }[], result: ResolveResult): Promise<JudgeResult | null> {
+  private async tryJudge(input: string, items: { item: string; scope: Scope | null }[]): Promise<JudgeResult | null> {
     if (!this.judge) return null;
     try {
       const asked = items.map(({ item, scope }) => ({ item, choices: scope ? scope.entries.map(choiceOf) : this.index.choices }));
       return await this.judge.judge(input, asked, this.index.profileLabels);
     } catch (err) {
-      if (err instanceof BudgetExceededError) {
-        result.budgetReached = err.block;
-        this.log.info("jev_budget_reached", { block: err.block });
-      } else {
-        this.log.warn("jev_failed", { error: String(err) });
-      }
+      // Not ready (model downloading, catalog embedding) is expected and already logged by the judge.
+      if ((err as Error).name !== "ModelNotReadyError") this.log.warn("judge_failed", { error: String(err) });
       return null;
     }
   }
@@ -105,13 +99,13 @@ export class Resolver {
   private fromJudgement(item: string, j: ItemJudgement, scope: Scope | null): Resolution {
     const named = j.profile.label ? this.index.profileByLabel(j.profile.label)?.dir : undefined;
     if (scope) {
-      // Narrowed to a learned site: its pages are always offered, Jev's ranking first (spec: filter, not hint).
+      // Narrowed to a learned site: its pages are always offered, the judge's ranking first (spec: filter, not hint).
       const ranked = j.ranked.map((r) => this.index.find(r.label)).filter(isEntry).filter((e) => scope.entries.includes(e));
       const entries = [...ranked, ...scope.entries.filter((e) => !ranked.includes(e))].slice(0, MAX_ALTERNATIVES);
-      return this.build(item, entries, named, "jev", j.confidence, j.matched && j.confidence >= GREEN_THRESHOLD);
+      return this.build(item, entries, named, "local", j.confidence, j.matched && j.confidence >= GREEN_THRESHOLD);
     }
     const entries = j.matched ? j.ranked.map((r) => this.index.find(r.label)).filter(isEntry).slice(0, MAX_ALTERNATIVES) : [];
-    return this.build(item, entries, named, "jev", j.confidence, j.confidence >= GREEN_THRESHOLD);
+    return this.build(item, entries, named, "local", j.confidence, j.confidence >= GREEN_THRESHOLD);
   }
 
   private fromFuzzy(item: string, scope: Scope | null): Resolution {

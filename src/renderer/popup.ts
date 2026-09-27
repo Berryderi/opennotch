@@ -1,4 +1,4 @@
-import type { JevBridge, Resolution, ResolveReply, VoiceStatus } from "../core/types";
+import type { JevBridge, Resolution, VoiceStatus } from "../core/types";
 import { Recorder } from "./recorder";
 import { applyResult, cycle, initialState, markSent, moveFocus, reopened, submit, type Chip, type PopupState } from "./state";
 import { appendSpoken, closed, enter, failed, heard, idleVoice, message, micErrorMessage, opened, press, progress, recognised, settle, typed, voiceHint, type Voice, type VoiceEffect } from "./voiceState";
@@ -9,7 +9,7 @@ declare global {
   }
 }
 
-/** Pause after the last keystroke before asking Jev for a preview. */
+/** Pause after the last keystroke before asking for a preview. */
 const DEBOUNCE_MS = 250;
 const STATUS_WORDS: Record<Resolution["status"], string> = { green: "sure", amber: "unsure", none: "no match" };
 const LOG_HINT = "Details are in the log (tray icon → Open logs folder).";
@@ -22,7 +22,6 @@ const hintEl = document.querySelector<HTMLParagraphElement>("#hint")!;
 
 let state: PopupState = initialState();
 let timer: number | undefined;
-let budgetReached: ResolveReply["budgetReached"] = null;
 let voice: Voice = idleVoice();
 let recorder: Recorder | null = null;
 let pressPending = false;
@@ -55,11 +54,7 @@ function hintText(): string {
   if (!state.text.trim()) return "Try: chrome on school, rocket league, claude";
   if (state.sent > state.shown) return "Matching…";
   if (state.armed) return "Hollow dots are unsure. Enter again to open anyway, or Tab and ↑↓ to change.";
-  if (state.offline && budgetReached) {
-    const period = budgetReached === "day" ? "Today's" : "This month's";
-    return `${period} Jev budget is used up, so this is local matching · Enter open · ↑↓ change · Esc close`;
-  }
-  if (state.offline) return "Jev unreachable, using local matching · Enter open · Tab select · ↑↓ change · Esc close";
+  if (state.offline) return "Matching model not ready, matching by spelling · Enter open · Tab select · ↑↓ change · Esc close";
   const learned = state.chips[state.focus]?.resolution.learned;
   if (learned?.length) return `${learned.map((l) => `${l.word} → ${l.sites.join(", ")}`).join(" · ")} (learned) · Del forgets · ↑↓ change`;
   return "Enter open · Tab select · ↑↓ change · Del forget · Esc close";
@@ -85,7 +80,6 @@ function send(): void {
   window.jev
     .resolve(id, state.text)
     .then((reply) => {
-      if (reply.id === state.sent) budgetReached = reply.budgetReached;
       state = applyResult(state, reply.id, reply.resolutions, reply.offline);
       render();
       if (state.submitPending && state.shown === state.sent) openChips();

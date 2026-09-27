@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BudgetExceededError } from "../src/core/budget";
-import type { ItemJudgement, Judge, JudgeItem, JudgeResult } from "../src/core/jev";
+import type { ItemJudgement, Judge, JudgeItem, JudgeResult } from "../src/core/judge";
 import { nullLogger } from "../src/core/log";
 import type { LearnedWords } from "../src/core/relatedWords";
 import { Resolver } from "../src/core/resolver";
@@ -22,7 +21,7 @@ class FakeJudge implements Judge {
     const items = asked.map((a) => a.item);
     this.calls.push(items);
     for (const a of asked) this.options[a.item] = a.choices.map((c) => c.label);
-    return { items: items.map((i) => this.answers[i] ?? j(null, 0.95)), model: "jev-1.13.0", inputTokens: 100, latencyMs: 5 };
+    return { items: items.map((i) => this.answers[i] ?? j(null, 0.95)), model: "test-model", inputTokens: 100, latencyMs: 5 };
   }
 }
 
@@ -30,7 +29,7 @@ const failing: Judge = { judge: async () => { throw new Error("529 overloaded");
 const make = (judge: Judge | null, remembered = {}, learned: LearnedWords = {}) => new Resolver(makeIndex(), judge, () => remembered, nullLogger, () => learned);
 
 describe("Resolver", () => {
-  it("resolves the goal sentence in one Jev call and marks unsure picks amber", async () => {
+  it("resolves the goal sentence in one judge call and marks unsure picks amber", async () => {
     const judge = new FakeJudge({
       "chrome on my school account": j("Chrome – school (mvsb.ca)", 1),
       "rocket league": j("Rocket League", 1),
@@ -39,15 +38,15 @@ describe("Resolver", () => {
     const r = await make(judge).resolve("chrome on my school account, rocket league, and claude");
     expect(judge.calls).toEqual([["chrome on my school account", "rocket league", "claude"]]);
     expect(r.resolutions.map((x) => [x.options[0]?.label, x.status, x.source])).toEqual([
-      ["Chrome – school (mvsb.ca)", "green", "jev"],
-      ["Rocket League", "green", "jev"],
-      ["Claude", "amber", "jev"],
+      ["Chrome – school (mvsb.ca)", "green", "local"],
+      ["Rocket League", "green", "local"],
+      ["Claude", "amber", "local"],
     ]);
     expect(r.offline).toBe(false);
-    expect(r.jev).toEqual([{ model: "jev-1.13.0", inputTokens: 100, latencyMs: 5 }]);
+    expect(r.judged).toEqual([{ model: "test-model", latencyMs: 5 }]);
   });
 
-  it("answers remembered phrases locally and only asks Jev about the rest", async () => {
+  it("answers remembered phrases locally and only asks the judge about the rest", async () => {
     const judge = new FakeJudge({ discord: j("Discord", 0.99) });
     const r = await make(judge, { cod: [{ entryId: "app:cod" }] }).resolve("cod and discord");
     expect(judge.calls).toEqual([["discord"]]);
@@ -82,7 +81,7 @@ describe("Resolver", () => {
     const pick = (res: { options: { targets: { entry: { id: string }; profileDir?: string }[] }[] }) =>
       res.options.map((o) => o.targets.map((t) => [t.entry.id, t.profileDir]));
 
-    it("asks Jev only about the learned site's pages, and says which word did it", async () => {
+    it("asks the judge only about the learned site's pages, and says which word did it", async () => {
       const judge = new FakeJudge({ "english brightspace": j("Page: Homepage - COURSE-ALPHA-Applied Geometry-Carver", 0.95) });
       const [res] = (await make(judge, {}, learned).resolve("english brightspace")).resolutions;
       expect(judge.options["english brightspace"]).toEqual([E.qrs.label, E.mapleton.label]);
@@ -91,7 +90,7 @@ describe("Resolver", () => {
       expect(res!.options[0]!.targets).toEqual([{ entry: E.qrs, profileDir: "Profile 5" }]);
     });
 
-    it("offers the site's pages, unsure, when Jev finds none of them fits", async () => {
+    it("offers the site's pages, unsure, when the judge finds none of them fits", async () => {
       const none: ItemJudgement = {
         ranked: [{ label: E.mapleton.label, p: 0.1 }, { label: E.qrs.label, p: 0.05 }],
         matched: false,
@@ -110,7 +109,7 @@ describe("Resolver", () => {
       expect(res!.learned).toBeUndefined();
     });
 
-    it("filters local matching too when Jev is unavailable", async () => {
+    it("filters local matching too when the judge is unavailable", async () => {
       // Unfiltered, "discord" alone would win; the learned word keeps it to the school's pages.
       const [res] = (await make(null, {}, learned).resolve("discord brightspace")).resolutions;
       expect(res!.status).toBe("amber");
@@ -164,7 +163,7 @@ describe("Resolver", () => {
     });
   });
 
-  it("marks items Jev cannot match as none", async () => {
+  it("marks items the judge cannot match as none", async () => {
     const [res] = (await make(new FakeJudge({})).resolve("asdfqwerty")).resolutions;
     expect(res).toMatchObject({ status: "none", options: [] });
   });
@@ -175,22 +174,14 @@ describe("Resolver", () => {
     expect(res!.options[0]!.label).toBe("Discord");
   });
 
-  it("falls back to fuzzy matching when Jev fails, and says so", async () => {
+  it("falls back to fuzzy matching when the judge fails, and says so", async () => {
     const r = await make(failing).resolve("discord");
     expect(r.offline).toBe(true);
     expect(r.resolutions[0]).toMatchObject({ source: "fuzzy", status: "green" });
     expect(r.resolutions[0]!.options[0]!.label).toBe("Discord");
   });
 
-  it("says when it fell back because the Jev budget is spent", async () => {
-    const capped: Judge = { judge: async () => { throw new BudgetExceededError("day"); } };
-    const r = await make(capped).resolve("discord");
-    expect(r).toMatchObject({ offline: true, budgetReached: "day" });
-    expect(r.resolutions[0]!.options[0]!.label).toBe("Discord");
-    expect((await make(failing).resolve("discord")).budgetReached).toBeNull();
-  });
-
-  it("runs on fuzzy matching when there is no API key", async () => {
+  it("runs on fuzzy matching when there is no judge", async () => {
     const r = await make(null).resolve("rocket");
     expect(r.offline).toBe(true);
     expect(r.resolutions[0]).toMatchObject({ source: "fuzzy", status: "amber" });
@@ -203,7 +194,7 @@ describe("Resolver", () => {
     expect(judge.calls).toEqual([]);
   });
 
-  it("splits many items into Jev requests of at most 7", async () => {
+  it("splits many items into judge calls of at most 7", async () => {
     const judge = new FakeJudge({});
     const input = Array.from({ length: 10 }, (_, i) => `thing ${i}`).join(", ");
     const r = await make(judge).resolve(input);

@@ -2,7 +2,7 @@ import { build } from "esbuild";
 import { cp, mkdir } from "node:fs/promises";
 
 const common = { bundle: true, sourcemap: true, logLevel: "warning" };
-const node = { ...common, platform: "node", format: "cjs", target: "node22", external: ["electron", "sherpa-onnx-node"] };
+const node = { ...common, platform: "node", format: "cjs", target: "node22", external: ["electron", "sherpa-onnx-node", "node-llama-cpp"] };
 
 await Promise.all([
   build({ ...node, entryPoints: ["src/main.ts"], outfile: "dist/main.js" }),

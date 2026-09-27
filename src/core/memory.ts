@@ -21,7 +21,7 @@ export function recall(item: string, remembered: Remembered, index: CatalogIndex
   const stored = remembered[key] ?? aliasTargets(index.catalog.aliases, key);
   if (!stored || stored.length === 0) return null;
   const targets = index.fromWire(stored);
-  // A remembered app that has been uninstalled falls through to Jev instead of opening part of a preset.
+  // A remembered app that has been uninstalled falls through to the judge instead of opening part of a preset.
   return targets.length === stored.length ? index.option(targets) : null;
 }
 

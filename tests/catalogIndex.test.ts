@@ -30,7 +30,7 @@ describe("CatalogIndex", () => {
 });
 
 describe("uniqueByLabel", () => {
-  it("keeps the first entry per label and drops Jev's reserved labels", () => {
+  it("keeps the first entry per label and drops the reserved labels", () => {
     const none = { ...E.claude, id: "app:none", label: "None" };
     const dupe = { ...E.claude, id: "app:claude-2" };
     expect(uniqueByLabel([E.claude, dupe, none, E.discord])).toEqual([E.claude, E.discord]);

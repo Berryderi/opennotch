@@ -15,7 +15,7 @@ export const TYPED_WEIGHT = 2;
 /** Score halves when a page's last visit is this many days old. */
 export const RECENCY_DAYS = 7;
 export const PAGES_PER_PROFILE = 50;
-/** Keeps a 250-label Jev question far below its 32k-token limit. */
+/** Keeps chips readable and each label cheap to embed. */
 export const MAX_TITLE_CHARS = 120;
 
 const DAY_MS = 86_400_000;
@@ -27,9 +27,9 @@ const PLAIN_FOLDER = /^[a-z0-9-]{2,12}$/;
 const GOOGLE_SEARCH_URL = /^https?:\/\/(www\.)?google\.[a-z.]+\/search/i;
 /** Pages that are a step on the way somewhere, not somewhere to go. */
 const JUNK_TITLE = /^((sign in|log in|signing in|logging in|redirecting|untitled)\b|error( \d{3}\b|$)|new tab$)/i;
-/** Chrome uses the URL as the title of a page that has none; URLs never reach TypeSafe. */
+/** Chrome uses the URL as the title of a page that has none; such a title names nothing to match. */
 const URL_LIKE = /^(https?:\/\/)?[\w-]+(\.[\w-]+)+(\/\S*)?$/i;
-/** README promise: email addresses never reach TypeSafe. Mail pages put the account's address in the title. */
+/** Mail pages put the account's address in the title; addresses stay out of labels, logs and the vector cache. */
 const EMAIL = /[^\s@]+@[^\s@]+\.[a-z]{2,}/i;
 
 export interface HistoryRow {
@@ -157,8 +157,8 @@ export function selectPages(history: HistoryRow[], bookmarks: Bookmark[], now: D
 }
 
 /**
- * What Jev is told about where a page lives: the host, plus the first folder when it is a plain word.
- * "brightspace" means nothing next to "Homepage - …", but Jev can link it to `…/d2l` (D2L makes Brightspace).
+ * Where a page lives, for its description: the host, plus the first folder when it is a plain word
+ * ("…/d2l"), which says more about the site than a page title often does.
  */
 export function siteOf(url: string): string {
   const { host, pathname } = new URL(url);

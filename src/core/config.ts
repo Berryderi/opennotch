@@ -26,9 +26,6 @@ export interface Config {
   folders: Folder[];
   /** Phrase → entry labels or ids; one phrase can open several things. */
   aliases: Record<string, string[]>;
-  /** Spending caps for Jev calls, in US$; past either one the launcher uses local matching. */
-  jevDailyCapUsd: number;
-  jevMonthlyCapUsd: number;
 }
 
 /**
@@ -50,9 +47,6 @@ export function defaultConfig(platform: Platform, home: string = os.homedir(), u
     ],
     folders: defaultFolders(platform, home, userDirs),
     aliases: {},
-    // ~4× heavy daily use (20 launches × a few previews × ~$0.0004); stops a runaway loop within a day.
-    jevDailyCapUsd: 0.1,
-    jevMonthlyCapUsd: 2,
   };
 }
 

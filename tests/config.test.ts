@@ -32,12 +32,6 @@ describe("loadConfig", () => {
     expect(events).toEqual(["config_invalid"]);
   });
 
-  it("caps Jev spending at US$0.10 a day and US$2 a month by default", () => {
-    const r = loadConfig(tmp(), nullLogger, "win32");
-    expect(r.config.jevDailyCapUsd).toBe(0.1);
-    expect(r.config.jevMonthlyCapUsd).toBe(2);
-  });
-
   it("fills keys missing from an older config with defaults", () => {
     const dir = tmp();
     writeFileSync(path.join(dir, "config.json"), JSON.stringify({ hotkey: "Control+Alt+O" }));

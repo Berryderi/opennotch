@@ -46,13 +46,13 @@ export async function buildCatalog(config: Config, log: Logger, browser: Browser
     ? await source("pages", () => readChromePages(path.dirname(browser.localState), profiles.map((p) => p.dir), new Date(), log))
     : [];
   const { websites, personalProfiles } = applyProfileRefs(config, profiles);
-  // Configured and specific entries first: they win label collisions and sit in the first Jev chunk.
+  // Configured and specific entries first: they win label collisions.
   const entries = uniqueByLabel([
     ...chromeEntries(profiles, browser?.name),
     ...websiteEntries(websites, log),
     ...folderEntries(config.folders),
     ...installed.flat(),
-    // Last: pages are the most numerous and least specific; they fill the later Jev chunks.
+    // Last: pages are the most numerous and least specific.
     ...pages,
   ]);
   const counts = Object.fromEntries(sources.map(([name], i) => [name, installed[i]!.length]));

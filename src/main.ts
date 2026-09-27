@@ -1,14 +1,16 @@
 import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, screen, session, shell, Tray, utilityProcess, type NativeImage } from "electron";
 import path from "node:path";
 import { autostartEntry, autostartFile, isAutostartEnabled, setAutostart } from "./core/autostart";
-import { Budget, BudgetedJudge } from "./core/budget";
 import { buildCatalog } from "./core/catalog";
 import { findBrowser } from "./core/catalog/chrome";
 import { CatalogIndex, toWire } from "./core/catalogIndex";
 import { appDataDir, loadConfig, type Config } from "./core/config";
-import { createJudge } from "./core/jev";
+import { loadLlamaEmbedder } from "./core/llamaEmbedder";
+import { type Embedder, LocalJudge, VectorCache } from "./core/localJudge";
+import { MATCH_MODEL, matchModelDir, matchModelFile } from "./core/matchModel";
+import { guardedFetch, hostOf, localPageUrl, pinnedModelUrl } from "./core/netGuard";
 import { launchAll } from "./core/launch";
-import { createLogger } from "./core/log";
+import { createLogger, type Logger } from "./core/log";
 import { MemoryStore } from "./core/memory";
 import { currentPlatform } from "./core/platform";
 import { Refresher } from "./core/refresher";
@@ -50,6 +52,17 @@ function spawnVoiceWorker(modelDir: string): WorkerHandle {
   };
 }
 
+/** The matching model: downloaded if missing (pinned, hash-checked), then loaded. LocalJudge logs and retries a failure. */
+function localEmbedder(dataDir: string, netFetch: typeof fetch, log: Logger): () => Promise<Embedder> {
+  return async () => {
+    const started = Date.now();
+    await downloadModel(matchModelDir(dataDir), netFetch, () => {}, MATCH_MODEL);
+    const embedder = await loadLlamaEmbedder(matchModelFile(dataDir));
+    log.info("match_model_ready", { ms: Date.now() - started });
+    return embedder;
+  };
+}
+
 /** An amber disc drawn in code, so the repo carries no binary assets. */
 function trayIcon(): NativeImage {
   const centre = (TRAY_ICON_SIZE - 1) / 2;
@@ -77,14 +90,12 @@ async function start(): Promise<void> {
   let config: Config = loaded.config;
   const memory = MemoryStore.load(path.join(dataDir, "memory.json"), log);
   const words = WordStore.load(path.join(dataDir, "words.json"), log);
-  const budget = Budget.load(
-    path.join(dataDir, "usage.json"),
-    { dailyUsd: config.jevDailyCapUsd, monthlyUsd: config.jevMonthlyCapUsd },
-    log,
-  );
-  const rawJudge = createJudge(process.env.TYPESAFE_API_KEY);
-  const judge = rawJudge ? new BudgetedJudge(rawJudge, budget) : null;
-  if (!judge) log.warn("jev_no_key", { hint: "set TYPESAFE_API_KEY; running on local matching" });
+  // Requests from the main process go through here, and only the pinned model files pass. The global
+  // fetch is replaced too, so code that calls fetch() directly is checked as well.
+  const netFetch = guardedFetch(pinnedModelUrl, log, globalThis.fetch.bind(globalThis));
+  globalThis.fetch = netFetch;
+  // Decides on the device; nothing about the user is sent anywhere.
+  const judge = new LocalJudge(localEmbedder(dataDir, netFetch, log), VectorCache.load(path.join(matchModelDir(dataDir), "vectors.json"), log), log);
   const platform = currentPlatform();
   const browser = await findBrowser(platform);
   const chromeExe = browser?.exe ?? null;
@@ -99,6 +110,11 @@ async function start(): Promise<void> {
       },
     );
   const index = new Refresher(loadIndex, CATALOG_MAX_AGE_MS, Date.now, (err) => log.error("catalog_refresh_failed", { error: String(err) }));
+  // Download, load and embed the catalog now, so the bar's first request does not wait on it. Failures are logged by the loader.
+  index.current().then(
+    (idx) => judge.warm(idx.choices).catch(() => {}), // warm() logs its failure.
+    (err: unknown) => log.error("warm_up_skipped", { error: String(err) }),
+  );
 
   // Windows: the Run registry key via Electron. Linux: an XDG autostart entry (Electron's API is Windows/macOS only).
   const loginSettings = { path: process.execPath, args: [app.getAppPath()] };
@@ -123,7 +139,8 @@ async function start(): Promise<void> {
     skipTaskbar: true,
     alwaysOnTop: true,
     fullscreenable: false,
-    webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false },
+    // spellcheck off: on Linux, Chromium's spell checker downloads dictionaries from Google.
+    webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false },
   });
   win
     .loadFile(path.join(__dirname, "renderer", "popup.html"))
@@ -135,6 +152,13 @@ async function start(): Promise<void> {
   win.on("blur", () => win.hide());
   // The bar drops any recording when it goes away.
   win.on("hide", () => win.webContents.send("hidden"));
+
+  // The bar's page loads its own files only; anything else is cancelled and logged by host.
+  session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+    if (localPageUrl(details.url)) return callback({});
+    log.warn("network_blocked", { host: hostOf(details.url), from: "renderer" });
+    callback({ cancel: true });
+  });
 
   // Electron grants every permission by default; the bar needs the microphone and nothing else.
   const barAudio = (contents: Electron.WebContents | null, permission: string, mediaTypes: readonly string[]): boolean =>
@@ -178,12 +202,11 @@ async function start(): Promise<void> {
       log.info("resolved", {
         requestId: id,
         offline: result.offline,
-        budgetReached: result.budgetReached,
-        jev: result.jev,
+        judged: result.judged,
         items: result.resolutions.map((r) => ({ item: r.item, status: r.status, source: r.source, confidence: r.confidence, pick: r.options[0]?.label ?? null })),
       });
       updateTooltip();
-      return { id, resolutions: result.resolutions, offline: result.offline, budgetReached: result.budgetReached };
+      return { id, resolutions: result.resolutions, offline: result.offline };
     } catch (err) {
       log.error("resolve_failed", { requestId: id, error: String(err) });
       throw err;
@@ -229,7 +252,7 @@ async function start(): Promise<void> {
       shown = percent;
       if (!win.isDestroyed()) win.webContents.send("voice:progress", fraction);
     };
-    voiceDownload = downloadModel(voiceDir, fetch, onProgress)
+    voiceDownload = downloadModel(voiceDir, netFetch, onProgress)
       .then(
         () => log.info("voice_download_finished", {}),
         (err: unknown) => {
@@ -269,10 +292,8 @@ async function start(): Promise<void> {
 
   const tray = new Tray(trayIcon());
   function updateTooltip(): void {
-    const spend = budget.summary();
     const status = [
-      judge ? "Jev connected" : "no TYPESAFE_API_KEY: local matching only",
-      `$${spend.dayUsd.toFixed(3)} of $${spend.caps.dailyUsd.toFixed(2)} today, $${spend.monthUsd.toFixed(2)} of $${spend.caps.monthlyUsd.toFixed(2)} this month`,
+      "matching on this device",
       hotkeyOk === null ? "shortcut set in desktop settings" : hotkeyOk ? config.hotkey : `${config.hotkey} is taken by another app`,
     ].join(" · ");
     tray.setToolTip(`Jev Launcher — ${status}`);
@@ -310,8 +331,20 @@ async function start(): Promise<void> {
   );
   tray.on("click", toggle);
 
-  log.info("started", { platform, hotkey: config.hotkey, hotkeyOk, jev: judge !== null, browser: browser?.name ?? null });
+  log.info("started", { platform, hotkey: config.hotkey, hotkeyOk, browser: browser?.name ?? null });
 }
+
+/**
+ * On Linux, Chromium downloads a spell-check dictionary from Google as soon as a session exists, even
+ * with `spellcheck: false` (seen in WSL 2026-09-26: `Dictionaries/en-US-10-1.bdic` from 1e100.net).
+ * Every session is switched off at creation, before it can start that download.
+ */
+const NO_DICTIONARY_URL = "http://127.0.0.1:9/";
+app.on("session-created", (created) => {
+  created.setSpellCheckerEnabled(false);
+  created.setSpellCheckerLanguages([]);
+  created.setSpellCheckerDictionaryDownloadURL(NO_DICTIONARY_URL);
+});
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();

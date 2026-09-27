@@ -7,7 +7,7 @@ const index = makeIndex();
 const res = (item: string, status: Resolution["status"], ...entries: (typeof E)[keyof typeof E][]): Resolution => ({
   item,
   status,
-  source: "jev",
+  source: "local",
   confidence: status === "green" ? 0.99 : 0.6,
   options: entries.map((e) => index.option([{ entry: e }])),
 });
