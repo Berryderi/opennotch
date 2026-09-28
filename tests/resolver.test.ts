@@ -17,10 +17,13 @@ class FakeJudge implements Judge {
   constructor(private readonly answers: Record<string, ItemJudgement>) {}
   /** What each item was asked to choose from, by item. */
   options: Record<string, string[]> = {};
+  /** Items whose choices were narrowed to a learned site. */
+  narrowed: string[] = [];
   async judge(_input: string, asked: JudgeItem[]): Promise<JudgeResult> {
     const items = asked.map((a) => a.item);
     this.calls.push(items);
     for (const a of asked) this.options[a.item] = a.choices.map((c) => c.label);
+    this.narrowed.push(...asked.filter((a) => a.narrowed).map((a) => a.item));
     return { items: items.map((i) => this.answers[i] ?? j(null, 0.95)), model: "test-model", inputTokens: 100, latencyMs: 5 };
   }
 }
@@ -85,6 +88,7 @@ describe("Resolver", () => {
       const judge = new FakeJudge({ "english brightspace": j("Page: Homepage - COURSE-ALPHA-Applied Geometry-Carver", 0.95) });
       const [res] = (await make(judge, {}, learned).resolve("english brightspace")).resolutions;
       expect(judge.options["english brightspace"]).toEqual([E.qrs.label, E.mapleton.label]);
+      expect(judge.narrowed).toEqual(["english brightspace"]);
       expect(res!.learned).toEqual([{ word: "brightspace", sites: [SCHOOL] }]);
       expect(res!.status).toBe("green");
       expect(res!.options[0]!.targets).toEqual([{ entry: E.qrs, profileDir: "Profile 5" }]);

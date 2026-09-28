@@ -86,12 +86,13 @@ export function abbreviationScore(q: string, name: string): number {
   return ABBREVIATION_BASE + (ABBREVIATION_COVERAGE * q.length) / letters.length - penalty;
 }
 
-export function fuzzyScore(query: string, label: string): number {
+/** `abbreviations` false: only a word, prefix or close spelling counts ("dc" no longer finds Discord). */
+export function fuzzyScore(query: string, label: string, abbreviations = true): number {
   const q = normalise(query);
   if (!q) return 0;
   const full = label.toLowerCase();
   const name = label.replace(KIND_PREFIX, "").trim();
-  return Math.max(scoreAgainst(q, full), scoreAgainst(q, name.toLowerCase()), abbreviationScore(q, name));
+  return Math.max(scoreAgainst(q, full), scoreAgainst(q, name.toLowerCase()), abbreviations ? abbreviationScore(q, name) : 0);
 }
 
 export function fuzzyRank(query: string, labels: string[]): RankedLabel[] {

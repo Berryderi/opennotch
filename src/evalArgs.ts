@@ -1,5 +1,7 @@
 import os from "node:os";
 import path from "node:path";
+import { findProfileDir } from "./core/catalog/chrome";
+import type { ChromeProfile } from "./core/types";
 
 export const JUDGES = ["fuzzy", "local"] as const;
 export type JudgeName = (typeof JUDGES)[number];
@@ -35,4 +37,13 @@ export function parseEvalArgs(argv: string[]): EvalArgs | { error: string } {
     saveCatalog: value("--save-catalog"),
     out: value("--out"),
   };
+}
+
+/**
+ * A case's profiles ("school", or a folder such as "Profile 5") as this device's profile folders, the
+ * way config.json refers to them; null when one is not on this device, so the case is skipped.
+ */
+export function caseProfileDirs(refs: (string | null)[] | undefined, profiles: ChromeProfile[]): (string | null)[] | null {
+  const dirs = (refs ?? []).map((ref) => (ref === null ? null : (findProfileDir(ref, profiles) ?? undefined)));
+  return dirs.includes(undefined) ? null : (dirs as (string | null)[]);
 }
