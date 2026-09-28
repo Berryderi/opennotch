@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { nullLogger } from "../src/core/log";
-import { learnedIn, learnFromPick, onSites, profileWords, wordsToLearn } from "../src/core/relatedWords";
+import { learnedIn, learnFromPick, namingWords, onSites, profileWords, wordsToLearn } from "../src/core/relatedWords";
 import { WordStore } from "../src/core/wordStore";
 import { E } from "./fixtures";
 
@@ -26,8 +26,25 @@ describe("wordsToLearn", () => {
     expect(wordsToLearn("geom homepages", "Homepage - Applied Geometry", new Set())).toEqual([]);
   });
 
+  it("does not learn a word that names an app, website, folder or profile, typed short or plural", () => {
+    // Seen on the laptop: "docs on school account" taught docs/doc/school → myaccount.google.com.
+    const skip = new Set([...profileWords(PROFILES), ...namingWords([E.gmail, E.classroom, E.discord, E.qrs])]);
+    expect(wordsToLearn("classroom gmails discord brightspace", "Google Account", skip)).toEqual(["brightspace"]);
+    expect(wordsToLearn("class disc", "Google Account", skip)).toEqual([]);
+  });
+
+  it("does not learn a one-letter typo of a filler or profile word", () => {
+    expect(wordsToLearn("docz on scool acount profle", "School notes - Google Docs", profileWords(PROFILES))).toEqual(["docz"]);
+  });
+
   it("learns nothing twice", () => {
     expect(wordsToLearn("brightspace brightspace", "Homepage", new Set())).toEqual(["brightspace"]);
+  });
+});
+
+describe("namingWords", () => {
+  it("collects the name words of every entry except pages", () => {
+    expect([...namingWords([E.gmail, E.classroom, E.cod, E.qrs])].sort()).toEqual(["call", "classroom", "duty", "gmail", "google", "of"]);
   });
 });
 

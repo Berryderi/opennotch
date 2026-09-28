@@ -14,7 +14,7 @@ import { createLogger, type Logger } from "./core/log";
 import { MemoryStore } from "./core/memory";
 import { currentPlatform } from "./core/platform";
 import { Refresher } from "./core/refresher";
-import { learnFromPick, profileWords } from "./core/relatedWords";
+import { learnFromPick, namingWords, profileWords } from "./core/relatedWords";
 import { WordStore } from "./core/wordStore";
 import { Resolver } from "./core/resolver";
 import type { LaunchOutcome, LaunchRequest, ResolveReply, VoiceStatus } from "./core/types";
@@ -216,7 +216,7 @@ async function start(): Promise<void> {
   ipcMain.handle("launch", async (_event, request: LaunchRequest): Promise<LaunchOutcome[]> => {
     const idx = await index.current();
     const outcomes = launchAll(idx.fromWire(request.targets), chromeExe, log);
-    const skip = profileWords(idx.catalog.profiles);
+    const skip = new Set([...profileWords(idx.catalog.profiles), ...namingWords(idx.catalog.entries)]);
     for (const c of request.corrections) {
       const targets = idx.fromWire(c.targets);
       memory.remember(c.item, targets.map(toWire));
