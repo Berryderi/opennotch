@@ -62,8 +62,8 @@ Settings, logs and memory live in `~/.config/jev-launcher/` instead of `%APPDATA
 **Tested on a real Ubuntu 24.04 GNOME (Wayland) laptop** (2026-09-24 to 09-28): Ctrl+Alt+Space from
 GNOME's custom shortcut shows the bar with keyboard focus, apps and Chrome pages open in the right
 profile, and with the matching model present the app has no network connections (`ss -tupn`). Electron
-runs natively on Wayland there, not through XWayland. Not yet confirmed there: speech from the laptop's
-real microphone (it captures sound; recognition of real speech is untested).
+runs natively on Wayland there, not through XWayland. The laptop's built-in microphone works: speech
+said as the bar opened was recognised in about 100 ms.
 
 To update an existing Ubuntu install: `git pull`, then `scripts/setup-linux.sh` again (it reinstalls,
 fetches Electron's binary, which Electron 44 no longer downloads at install, and redoes the sandbox
