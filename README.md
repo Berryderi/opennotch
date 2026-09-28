@@ -59,12 +59,15 @@ TypeSafe key in `~/.config/environment.d/typesafe.conf`, the launcher no longer 
 
 Settings, logs and memory live in `~/.config/jev-launcher/` instead of `%APPDATA%\jev-launcher\`.
 
-**Tested in Ubuntu 24.04 under WSL, not yet on a real GNOME desktop.** In WSL the setup script ran,
-the launcher found the installed apps, `electron <repo> --toggle` showed the bar with keyboard focus,
-and Enter opened an app through `gio launch`. Two things only the laptop can confirm: that GNOME's
-custom shortcut runs the command, and that GNOME gives the bar keyboard focus. If the bar appears but
-typing goes elsewhere, or you see "Jev Launcher is ready" instead, report it; that's the first thing
-to fix.
+**Tested on a real Ubuntu 24.04 GNOME (Wayland) laptop** (2026-09-24 to 09-28): Ctrl+Alt+Space from
+GNOME's custom shortcut shows the bar with keyboard focus, apps and Chrome pages open in the right
+profile, and with the matching model present the app has no network connections (`ss -tupn`). Electron
+runs natively on Wayland there, not through XWayland. Not yet confirmed there: speech from the laptop's
+real microphone (it captures sound; recognition of real speech is untested).
+
+To update an existing Ubuntu install: `git pull`, then `scripts/setup-linux.sh` again (it reinstalls,
+fetches Electron's binary, which Electron 44 no longer downloads at install, and redoes the sandbox
+step, which `npm ci` undoes), then log out and in or restart the launcher.
 
 ## Using it
 
@@ -135,7 +138,7 @@ with nothing personal in it; add what you want.
 | Field | What it is |
 |---|---|
 | `hotkey` | Windows only: Electron accelerator, default `Control+Alt+Space` (restart after changing). On Ubuntu change it in Settings > Keyboard |
-| `chromeProfiles` | Profile folder or display name → nicknames, e.g. `"mvsb.ca": ["school"]` or `"Profile 5": ["school"]` |
+| `chromeProfiles` | Profile folder, display name or Workspace domain → nicknames, e.g. `"mvsb.ca": ["school"]` or `"Profile 5": ["school"]`. Chrome names the same profile differently per device ("mvsb.ca" on Windows, "Your Chrome" on Ubuntu), so a domain key works on both when only one profile has that domain |
 | `personalProfiles` | Profiles (folder, display name or nickname) offered when a website names none; empty = all profiles |
 | `websites` | `{ name, url, defaultProfile? }`; URLs must start with `http(s)://`; `defaultProfile` may be a nickname |
 | `folders` | `{ name, path }`; `shell:` names, `%VARS%`, `$VARS` and `~` work |
@@ -160,8 +163,10 @@ Chrome; that is Chrome's traffic, not the launcher's.
 ## Measured
 
 `npm run eval -- --judge local` runs the labelled phrasings in `eval/cases.json` with this device's
-real catalog (no memory). Cases that name apps not installed on the device are skipped and counted.
-The cases come from the Windows PC (about 425 catalog entries, 150 of them pages):
+real catalog (no memory). Cases that name apps not installed on the device, or a Chrome profile it has
+no nickname or folder for (cases say `"school"`), are skipped and counted. The cases come from the
+Windows PC (about 425 catalog entries, 150 of them pages); on the Ubuntu laptop (213 entries, 140 pages)
+18 of them apply:
 
 | Date | Matcher | Right | Sure-and-right | Latency p50 / p95 |
 |---|---|---|---|---|
@@ -169,6 +174,8 @@ The cases come from the Windows PC (about 425 catalog entries, 150 of them pages
 | 2026-09-26 | spelling only (`--judge fuzzy`) | 30/45 (66.7%) | 22/22 (100%) | < 1 ms |
 | 2026-09-26 | on-device (`--judge local`), Windows | 36/45 (80.0%) | 27/27 (100%) | 66 / 217 ms |
 | 2026-09-26 | on-device, Ubuntu 24.04 (WSL) | 36/45 (80.0%) | 27/27 (100%) | 13 / 29 ms |
+| 2026-09-28 | on-device, Ubuntu laptop, before the fixes below | 8/18 | 6/6 | 13 ms |
+| 2026-09-28 | on-device, Ubuntu laptop, `"mvsb.ca": ["school"]` + retry without an unknown word | 13/18 | 8/8 | 13 ms |
 
 Three more sets of short phrases, each run once on the finished matcher (`eval/cases.json` above
 shaped it; these did not, except where noted):
@@ -185,9 +192,15 @@ to ship on-device matching anyway ("Ship private now", 2026-09-26) and rely on l
 
 Inside the running app on Windows a request takes about 50–60 ms (p95 about 100–150 ms). Misses need
 knowledge a small model lacks ("the car soccer game" is Rocket League, "alarm" is the Clock app,
-"brightspace" is the school's D2L site before you teach it). An unsure chip is taught by one pick. A
-phrase that finds nothing shows no chip, because a floor rejects gibberish ("asdfqwerty"); for those,
-add a preset in `config.json` (`"alarm": ["Clock"]`). How the matcher was chosen, and what else was
+"brightspace" is the school's D2L site before you teach it). An unsure chip is taught by one pick. When
+a phrase finds nothing but one of its words is spelled like nothing on the device ("english
+brightspace"), the rest is matched and offered unsure, so that one pick can teach the word. A phrase
+that still finds nothing shows no chip, because a floor rejects gibberish ("asdfqwerty"); for those,
+add a preset in `config.json` (`"alarm": ["Clock"]`).
+
+A pick does not teach a word that already names an app, website, folder or profile ("docs", "class"),
+or a one-letter typo of a filler or profile word ("acount"): on the laptop, one confirmed wrong pick
+had taught "docs" and "school" as words for the Google Account page. How the matcher was chosen, and what else was
 tried: `docs/superpowers/plans/2026-09-26-local-matching.md`.
 
 ## Development
