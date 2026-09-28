@@ -51,6 +51,29 @@ describe("profile references", () => {
     expect(findProfileDir(undefined, profiles)).toBeUndefined();
   });
 
+  it("accepts a nickname keyed by the Workspace domain when one profile has it and none is named that", () => {
+    // On Ubuntu, Chrome named the school profile "Your Chrome": a folder or display-name key differs by device.
+    const laptop = JSON.stringify({
+      profile: {
+        info_cache: {
+          "Profile 10": { name: "Your Chrome", hosted_domain: "mvsb.ca" },
+          "Profile 5": { name: "examplestartup.com", hosted_domain: "examplestartup.com" },
+        },
+      },
+    });
+    const profiles = parseChromeProfiles(laptop, { "mvsb.ca": ["school"] });
+    expect(profiles.map(({ dir, label }) => ({ dir, label }))).toEqual([
+      { dir: "Profile 10", label: "school (Your Chrome)" },
+      { dir: "Profile 5", label: "examplestartup.com" },
+    ]);
+    expect(findProfileDir("school", profiles)).toBe("Profile 10");
+    // Two profiles with the domain and neither named it: which one is meant is unknown, so neither.
+    const twoByDomain = JSON.stringify({
+      profile: { info_cache: { "Profile 1": { name: "A", hosted_domain: "x.org" }, "Profile 2": { name: "B", hosted_domain: "x.org" } } },
+    });
+    expect(parseChromeProfiles(twoByDomain, { "x.org": ["school"] }).map((p) => p.label)).toEqual(["A (x.org)", "B (x.org)"]);
+  });
+
   it("offers every profile when no personal profiles are configured, and resolves site defaults by name", () => {
     const profiles = [
       { dir: "Profile 5", label: "school (mvsb.ca)", aliases: ["profile 5", "mvsb.ca", "school"] },

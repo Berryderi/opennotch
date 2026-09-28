@@ -29,14 +29,28 @@ interface LocalState {
   profile?: { info_cache?: Record<string, { name?: string; hosted_domain?: string }> };
 }
 
-/** `nicknames` keys may be a profile folder ("Profile 5") or a display name ("mvsb.ca"), in any case. */
+/**
+ * `nicknames` keys may be a profile folder ("Profile 5") or a display name ("mvsb.ca"), in any case, or a
+ * Workspace domain that one profile alone has and none is named: Chrome names that profile differently
+ * on each device ("mvsb.ca" on Windows, "Your Chrome" on Ubuntu), so the domain is the key both share.
+ */
 export function parseChromeProfiles(localState: string, nicknames: Record<string, string[]>): ChromeProfile[] {
   const cache = (JSON.parse(localState.replace(/^\uFEFF/, "")) as LocalState).profile?.info_cache ?? {};
   const byKey = new Map(Object.entries(nicknames).map(([key, nicks]) => [key.toLowerCase(), nicks]));
-  const profiles = Object.entries(cache).map(([dir, info]): ChromeProfile => {
-    const name = info.name?.trim() || dir;
-    const domain = info.hosted_domain && info.hosted_domain !== NO_HOSTED_DOMAIN ? info.hosted_domain : undefined;
-    const nicks = byKey.get(dir.toLowerCase()) ?? byKey.get(name.toLowerCase()) ?? [];
+  const infos = Object.entries(cache).map(([dir, info]) => ({
+    dir,
+    name: info.name?.trim() || dir,
+    domain: info.hosted_domain && info.hosted_domain !== NO_HOSTED_DOMAIN ? info.hosted_domain : undefined,
+  }));
+  const named = new Set(infos.flatMap((i) => [i.dir.toLowerCase(), i.name.toLowerCase()]));
+  const domainCount = new Map<string, number>();
+  for (const i of infos) if (i.domain) domainCount.set(i.domain.toLowerCase(), (domainCount.get(i.domain.toLowerCase()) ?? 0) + 1);
+  const byDomain = (domain: string | undefined): string[] | undefined => {
+    const key = domain?.toLowerCase();
+    return key && !named.has(key) && domainCount.get(key) === 1 ? byKey.get(key) : undefined;
+  };
+  const profiles = infos.map(({ dir, name, domain }): ChromeProfile => {
+    const nicks = byKey.get(dir.toLowerCase()) ?? byKey.get(name.toLowerCase()) ?? byDomain(domain) ?? [];
     const nick = nicks[0];
     const plain = domain && domain.toLowerCase() !== name.toLowerCase() ? `${name} (${domain})` : name;
     const label = !nick ? plain : nick.toLowerCase() === name.toLowerCase() ? nick : `${nick} (${name})`;
