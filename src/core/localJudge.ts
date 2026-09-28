@@ -3,6 +3,7 @@ import path from "node:path";
 import { fuzzyScore, KIND_PREFIX } from "./fuzzy";
 import type { Choice, ItemJudgement, Judge, JudgeItem, JudgeResult } from "./judge";
 import { nullLogger, type Logger } from "./log";
+import { normalise } from "./text";
 
 /** Turns texts into vectors whose dot product says how alike their meanings are. */
 export interface Embedder {
@@ -19,6 +20,15 @@ export const MIN_SPELLING = 0.6;
  * half (0.808): below both, "asdfqwerty" finds nothing.
  */
 export const MIN_MEANING = 0.775;
+/**
+ * The most a match found by leaving one word out can be sure of: always asked first, since the word left
+ * out may matter. ("english brightspace" → the English course; confirming it teaches "brightspace".)
+ */
+export const WITHOUT_WORD_CONFIDENCE = 0.5;
+/** Words shorter than this are never the one left out. */
+const MIN_LEFT_OUT = 3;
+/** Fewest letters what is left must have: "ghs" is inside too many names ("highschool"). */
+const MIN_REST = 4;
 /** How many ranked entries a judgement carries; the resolver shows five. */
 export const MAX_RANKED = 20;
 export const LOCAL_MODEL_NAME = "local";
@@ -183,12 +193,9 @@ export class LocalJudge implements Judge {
       const queries = [it.item, ...(named ? [withoutProfile(it.item, named.phrase)] : [])].filter(Boolean);
       const queryVectors = await embedder.embed(queries);
       await this.fill(embedder, it.choices.map(choiceText));
-      const score = (text: string, spellAgainst: string): Scored["score"] => this.hybrid(queries, queryVectors, text, spellAgainst).score;
-      const ranked = it.choices
-        .map((choice): Scored => ({ choice, ...this.hybrid(queries, queryVectors, choiceText(choice), choice.label) }))
-        .sort((a, b) => b.score - a.score);
-      const top = await this.sectionLanding(embedder, ranked, it.choices, score);
-      out.push(this.judgement(top ? [top, ...ranked.filter((r) => r.choice !== top.choice)] : ranked, named));
+      const found = this.judgement(await this.rank(embedder, queries, queryVectors, it.choices), named);
+      const retry = !found.matched && !it.narrowed;
+      out.push(retry ? ((await this.withoutOneWord(embedder, queries, queryVectors, it.choices, named)) ?? found) : found);
     }
     this.saveIfNew();
     return { items: out, model: LOCAL_MODEL_NAME, inputTokens: 0, latencyMs: Math.round(performance.now() - started) };
@@ -270,6 +277,40 @@ export class LocalJudge implements Judge {
     if (score(parts.page, parts.page) >= score(parts.section, parts.section)) return null;
     const landing = siblings.find((c) => LANDING_PAGE.test(sectionOf(c.label)!.page)) ?? siblings[0]!;
     return landing === top.choice ? null : { ...top, choice: landing };
+  }
+
+  /** Every choice scored against the queries, best first, with a section's landing page put first when meant. */
+  private async rank(embedder: Embedder, queries: string[], queryVectors: Float32Array[], choices: Choice[]): Promise<Scored[]> {
+    const score = (text: string, spellAgainst: string): Scored["score"] => this.hybrid(queries, queryVectors, text, spellAgainst).score;
+    const ranked = choices
+      .map((choice): Scored => ({ choice, ...this.hybrid(queries, queryVectors, choiceText(choice), choice.label) }))
+      .sort((a, b) => b.score - a.score);
+    const top = await this.sectionLanding(embedder, ranked, choices, score);
+    return top ? [top, ...ranked.filter((r) => r.choice !== top.choice)] : ranked;
+  }
+
+  /**
+   * For an item that matched nothing: the item without the one word no entry is spelled like ("english
+   * brightspace" → "english"), when the rest is spelled like an entry's name. Meaning and abbreviations
+   * are too loose here, so neither counts. Unsure, so the user confirms it.
+   */
+  private async withoutOneWord(
+    embedder: Embedder,
+    queries: string[],
+    queryVectors: Float32Array[],
+    choices: Choice[],
+    named: { label: string } | null,
+  ): Promise<ItemJudgement | null> {
+    const words = normalise(queries.at(-1)!).split(" ");
+    const spelled = (q: string) => choices.some((c) => fuzzyScore(q, c.label, false) >= MIN_SPELLING);
+    const unknown = words.filter((w) => w.length >= MIN_LEFT_OUT && !spelled(w));
+    if (words.length < 2 || unknown.length !== 1) return null;
+    const rest = words.filter((w) => w !== unknown[0]).join(" ");
+    if (rest.replace(/\s/g, "").length < MIN_REST || !spelled(rest)) return null;
+    // The rest adds its spelling and meaning to the whole item's, which still ranks (a learned site's pages).
+    const ranked = await this.rank(embedder, [...queries, rest], [...queryVectors, ...(await embedder.embed([rest]))], choices);
+    const found = this.judgement(ranked, named);
+    return { ...found, matched: true, confidence: Math.min(found.confidence, WITHOUT_WORD_CONFIDENCE) };
   }
 
   private judgement(ranked: Scored[], named: { label: string } | null): ItemJudgement {

@@ -82,7 +82,7 @@ export class Resolver {
   private async tryJudge(input: string, items: { item: string; scope: Scope | null }[]): Promise<JudgeResult | null> {
     if (!this.judge) return null;
     try {
-      const asked = items.map(({ item, scope }) => ({ item, choices: scope ? scope.entries.map(choiceOf) : this.index.choices }));
+      const asked = items.map(({ item, scope }) => (scope ? { item, choices: scope.entries.map(choiceOf), narrowed: true } : { item, choices: this.index.choices }));
       return await this.judge.judge(input, asked, this.index.profileLabels);
     } catch (err) {
       // Not ready (model downloading, catalog embedding) is expected and already logged by the judge.

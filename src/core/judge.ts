@@ -28,6 +28,8 @@ export interface Choice {
 export interface JudgeItem {
   item: string;
   choices: Choice[];
+  /** The choices are a learned word's site: they are all offered anyway, so the judge only ranks them. */
+  narrowed?: boolean;
 }
 
 export interface Judge {

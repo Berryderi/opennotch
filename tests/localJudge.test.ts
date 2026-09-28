@@ -76,6 +76,35 @@ describe("LocalJudge", () => {
     expect(r!.confidence).toBe(1);
   });
 
+  it("offers, unsure, what the item names once one unknown word is left out, so a pick can teach that word", async () => {
+    // Seen on the laptop: "english brightspace" found nothing, so "brightspace" could never be learned.
+    const eng = "Page: Homepage - COURSE-CHARLIE-English-Harper";
+    const [r] = (await judgeWith().judge("english brightspace", [{ item: "english brightspace", choices: choices("Discord", eng) }], [])).items;
+    expect(r!.matched).toBe(true);
+    expect(r!.ranked[0]!.label).toBe(eng);
+    expect(r!.confidence).toBeLessThan(0.9);
+  });
+
+  it("only ranks a learned site's pages: it leaves no word out there", async () => {
+    const eng = "Page: Homepage - COURSE-CHARLIE-English-Harper";
+    const [r] = (await judgeWith().judge("english brightspace", [{ item: "english brightspace", choices: choices("Discord", eng), narrowed: true }], [])).items;
+    expect(r!.matched).toBe(false);
+  });
+
+  it("never leaves out a word that names something, and never matches the rest as an abbreviation", async () => {
+    const both = choices("Page: Course Calendar - COURSE-CHARLIE", "Page: Homepage - COURSE-BRAVO-Basics of Business");
+    // "course" and "business" both name a page, so neither is left out.
+    const [r] = (await judgeWith().judge("my business course", [{ item: "my business course", choices: both }], [])).items;
+    expect(r!.matched).toBe(false);
+    const [abbr] = (await judgeWith().judge("tgt ltphw", [{ item: "tgt ltphw", choices: choices("TradingView - Track The Markets") }], [])).items;
+    expect(abbr!.matched).toBe(false);
+  });
+
+  it("still finds nothing when no word of the item names anything", async () => {
+    const [r] = (await judgeWith().judge("qzxv bnmwk", [{ item: "qzxv bnmwk", choices: choices("Discord", "Steam") }], [])).items;
+    expect(r!.matched).toBe(false);
+  });
+
   it("finds nothing for nonsense", async () => {
     const [r] = (await judgeWith().judge("asdfqwerty", [{ item: "asdfqwerty", choices: choices("Steam", "Discord") }], [])).items;
     expect(r!.matched).toBe(false);
