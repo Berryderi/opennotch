@@ -309,7 +309,9 @@ export class LocalJudge implements Judge {
     if (rest.replace(/\s/g, "").length < MIN_REST || !spelled(rest)) return null;
     // The rest adds its spelling and meaning to the whole item's, which still ranks (a learned site's pages).
     const ranked = await this.rank(embedder, [...queries, rest], [...queryVectors, ...(await embedder.embed([rest]))], choices);
-    const found = this.judgement(ranked, named);
+    // Entries spelled like the rest come first: a pick teaches the left-out word, so it must be one of them.
+    const isSpelled = (r: Scored) => fuzzyScore(rest, r.choice.label, false) >= MIN_SPELLING;
+    const found = this.judgement([...ranked.filter(isSpelled), ...ranked.filter((r) => !isSpelled(r))], named);
     return { ...found, matched: true, confidence: Math.min(found.confidence, WITHOUT_WORD_CONFIDENCE) };
   }
 

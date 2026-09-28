@@ -85,6 +85,16 @@ describe("LocalJudge", () => {
     expect(r!.confidence).toBeLessThan(0.9);
   });
 
+  it("puts first, when retrying, an entry spelled like what is left, not one that only means the whole item", async () => {
+    const eng = "Page: Homepage - COURSE-CHARLIE-English-Harper";
+    // "english" means Portal exactly; the whole item means it only half, so the item alone matches nothing.
+    const table = { __item: [1, 1, 0], english: [1, 0, 0], Portal: [1, 0, 0], "Homepage - COURSE-CHARLIE-English-Harper": [0, 0, 1] };
+    const judge = judgeWith(tableEmbedder(table, "english brightspace"));
+    const [r] = (await judge.judge("english brightspace", [{ item: "english brightspace", choices: choices("Page: Portal", eng) }], [])).items;
+    expect(r!.matched).toBe(true);
+    expect(r!.ranked[0]!.label).toBe(eng);
+  });
+
   it("only ranks a learned site's pages: it leaves no word out there", async () => {
     const eng = "Page: Homepage - COURSE-CHARLIE-English-Harper";
     const [r] = (await judgeWith().judge("english brightspace", [{ item: "english brightspace", choices: choices("Discord", eng), narrowed: true }], [])).items;
