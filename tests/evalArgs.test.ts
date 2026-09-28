@@ -1,7 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { parseEvalArgs } from "../src/evalArgs";
+import { caseProfileDirs, parseEvalArgs } from "../src/evalArgs";
 
 describe("parseEvalArgs", () => {
   it("requires --judge, so every run says which judge it measures", () => {
@@ -23,5 +23,21 @@ describe("parseEvalArgs", () => {
       out: "o.json",
       saveCatalog: "s.json",
     });
+  });
+});
+
+describe("caseProfileDirs", () => {
+  const profiles = [
+    { dir: "Profile 5", label: "school (mvsb.ca)", aliases: ["profile 5", "mvsb.ca", "school"] },
+    { dir: "Profile 14", label: "lee", aliases: ["profile 14", "lee"] },
+  ];
+
+  it("resolves a nickname or folder on this device, so one case runs on every device", () => {
+    expect(caseProfileDirs(["school", null, "Profile 14"], profiles)).toEqual(["Profile 5", null, "Profile 14"]);
+    expect(caseProfileDirs(undefined, profiles)).toEqual([]);
+  });
+
+  it("is null when a named profile is not on this device, so the case is skipped", () => {
+    expect(caseProfileDirs(["work"], profiles)).toBeNull();
   });
 });

@@ -8,7 +8,7 @@ import { appDataDir, loadConfig } from "./core/config";
 import type { Judge } from "./core/judge";
 import { loadLlamaEmbedder } from "./core/llamaEmbedder";
 import { LocalJudge } from "./core/localJudge";
-import { type JudgeName, parseEvalArgs } from "./evalArgs";
+import { caseProfileDirs, type JudgeName, parseEvalArgs } from "./evalArgs";
 import { matchModelFile } from "./core/matchModel";
 import { createLogger } from "./core/log";
 import type { LearnedWords } from "./core/relatedWords";
@@ -18,6 +18,7 @@ import { NONE, type Catalog } from "./core/types";
 interface EvalCase {
   input: string;
   expect: string[];
+  /** Per item: the profile it must open in, by nickname ("school") or folder; null = any. */
   profiles?: (string | null)[];
   /** Related words already learned for this case, as if picked once before. */
   learned?: LearnedWords;
@@ -69,9 +70,14 @@ async function main(): Promise<number> {
   const saveCatalog = args.saveCatalog;
   if (saveCatalog) writeFileSync(saveCatalog, JSON.stringify(catalog));
   const cases = JSON.parse(readFileSync(path.join(__dirname, "..", "eval", "cases.json"), "utf8")) as EvalCase[];
-  // The cases name apps on one particular device; run only the ones whose apps are installed here.
-  const runnable = cases.filter((c) => c.expect.every((l) => l === NONE || index.find(l)));
-  if (runnable.length < cases.length) out(`SKIP  ${cases.length - runnable.length} of ${cases.length} cases name apps not installed on this device`);
+  // The cases name apps and profiles on one particular device; run only the ones this device has.
+  const withApps = cases.filter((c) => c.expect.every((l) => l === NONE || index.find(l)));
+  if (withApps.length < cases.length) out(`SKIP  ${cases.length - withApps.length} of ${cases.length} cases name apps not installed on this device`);
+  const runnable = withApps.flatMap((c) => {
+    const profiles = caseProfileDirs(c.profiles, catalog.profiles);
+    return profiles ? [{ ...c, profiles, caseIndex: cases.indexOf(c) }] : [];
+  });
+  if (runnable.length < withApps.length) out(`SKIP  ${withApps.length - runnable.length} more cases name a Chrome profile this device has no nickname or folder for`);
   if (runnable.length === 0) {
     out("No case applies to this device. Add phrasings for apps installed here to eval/cases.json.");
     return 2;
@@ -101,7 +107,7 @@ async function main(): Promise<number> {
       const got = pick?.entry.label ?? NONE;
       const ok = got.toLowerCase() === want.toLowerCase() && (wantProfile === null || pick?.profileDir === wantProfile);
       total++;
-      records.push({ caseIndex: cases.indexOf(c), input: c.input, item: res.item, ok, confidence: res.confidence, status: res.status, source: res.source });
+      records.push({ caseIndex: c.caseIndex, input: c.input, item: res.item, ok, confidence: res.confidence, status: res.status, source: res.source });
       if (ok) correct++;
       if (res.status === "green") {
         green++;
