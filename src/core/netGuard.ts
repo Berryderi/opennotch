@@ -1,10 +1,11 @@
+import { FACE_MODEL, KWS_MODEL } from "./gaze/models";
 import type { Logger } from "./log";
 import { MATCH_MODEL } from "./matchModel";
-import { VOICE_MODEL, type VoiceModel } from "./voiceModel";
+import { fileUrl, VOICE_MODEL, type VoiceModel } from "./voiceModel";
 
 /** Schemes the bar's own page may load: its files, and DevTools. None of them leaves the device. */
 const LOCAL_SCHEMES = new Set(["file:", "devtools:", "blob:", "data:"]);
-const PINNED_MODELS: VoiceModel[] = [VOICE_MODEL, MATCH_MODEL];
+const PINNED_MODELS: VoiceModel[] = [VOICE_MODEL, MATCH_MODEL, FACE_MODEL, KWS_MODEL];
 
 export function localPageUrl(url: string): boolean {
   try {
@@ -14,9 +15,25 @@ export function localPageUrl(url: string): boolean {
   }
 }
 
-/** The only downloads the app makes: a pinned file of a pinned model, at its pinned commit. */
+/** Whether `url` is the exact pinned URL of some file in `models`. Fails closed: a model entry that
+ * can't say what its own file's URL is (`fileUrl` throws) simply doesn't match, rather than
+ * propagating — this is the sole `allowed` predicate behind `guardedFetch`, and one malformed pin
+ * must never turn every network call into a thrown exception instead of a logged refusal. */
+export function urlIsPinned(url: string, models: VoiceModel[]): boolean {
+  return models.some((m) =>
+    m.files.some((f) => {
+      try {
+        return url === fileUrl(m, f);
+      } catch {
+        return false;
+      }
+    }),
+  );
+}
+
+/** The only downloads the app makes: a pinned file of a pinned model, at its pinned commit or URL. String equality only. */
 export function pinnedModelUrl(url: string): boolean {
-  return PINNED_MODELS.some((m) => m.files.some((f) => url === `https://huggingface.co/${m.repo}/resolve/${m.revision}/${f.name}`));
+  return urlIsPinned(url, PINNED_MODELS);
 }
 
 export function hostOf(url: string): string {

@@ -1,0 +1,108 @@
+:root {
+  --ring: #3b82f6;
+  --ring-fill: rgb(59 130 246 / 0.18);
+  --dot: #f59e0b;
+  --dot-halo: rgb(245 158 11 / 0.25);
+  --dot-centre: #111;
+  --pill-bg: rgb(20 20 20 / 0.82);
+  --pill-text: #fff;
+  --target: #f59e0b;
+  --box: rgb(255 255 255 / 0.45);
+  --aim-shade: rgb(0 0 0 / 0.08);
+  /* A dark edge keeps the ring visible on a light wallpaper. */
+  --edge: 0 0 0 1px rgb(0 0 0 / 0.55);
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  /* The window is transparent: only the ring, dot and pill are drawn over the desktop. */
+  background: transparent;
+}
+
+/* Aim test: the window takes keys and clicks. A faint shade shows the test is up, and gives a click
+   (to hand it the keyboard) something to land on. */
+body.aim {
+  background: var(--aim-shade);
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* Around the icon image and its label (positioned by overlay.ts). */
+.ring {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  border: 3px solid var(--ring);
+  border-radius: 8px;
+  background: var(--ring-fill);
+  box-shadow: var(--edge);
+}
+
+/* Aim test: the probe's box around each icon (same geometry as the ring). */
+.icon {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  border: 1px solid var(--box);
+  border-radius: 6px;
+  box-shadow: var(--edge);
+}
+
+/* Outside the box, so the ring drawn on top of it (a hit) still shows the orange. */
+.icon.target {
+  outline: 3px solid var(--target);
+  outline-offset: 4px;
+}
+
+.hint {
+  position: fixed;
+  left: 50%;
+  top: 12px;
+  transform: translateX(-50%);
+  max-width: 90vw;
+  margin: 0;
+  padding: 6px 14px;
+  border-radius: 6px;
+  background: var(--pill-bg);
+  color: var(--pill-text);
+  font-size: 16px;
+  text-align: center;
+}
+
+/* The probe's calibration dot: orange with a small dark centre to point at. */
+.dot {
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--dot-centre) 3px, var(--dot) 3.5px);
+  box-shadow: 0 0 0 6px var(--dot-halo);
+}
+
+.pill {
+  position: fixed;
+  left: 50%;
+  bottom: 48px;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: var(--pill-bg);
+  color: var(--pill-text);
+  font-size: 15px;
+  white-space: nowrap;
+}
+
+/* Frames are read from it, never shown. Invisible rather than display: none, as a precaution so Chromium keeps presenting frames to the video frame callback. */
+.camera {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}

@@ -9,15 +9,27 @@ export interface ModelFile {
   name: string;
   bytes: number;
   sha256: string;
+  /** An absolute, fully pinned URL to fetch this file from instead of the Hugging Face formula (e.g. Google Storage). */
+  url?: string;
 }
 
 export interface VoiceModel {
   id: string;
-  /** Hugging Face repo that hosts the files one by one (no archive to unpack). */
-  repo: string;
-  /** A commit, so the files can never change under us. */
-  revision: string;
+  /** Hugging Face repo that hosts the files one by one (no archive to unpack). Omit only when every file carries its own `url`. */
+  repo?: string;
+  /** A commit, so the files can never change under us. Omit only when every file carries its own `url`. */
+  revision?: string;
   files: ModelFile[];
+}
+
+/** The one URL a file is ever downloaded from: its own pin, or the model's Hugging Face location. Shared by
+ * `downloadModel` and `pinnedModelUrl` so the two can never disagree about what's allowed. */
+export function fileUrl(model: VoiceModel, f: ModelFile): string {
+  if (f.url) return f.url;
+  if (!model.repo || !model.revision) {
+    throw new Error(`${model.id}: ${f.name} has no url and the model has no Hugging Face repo/revision to fall back to`);
+  }
+  return `https://huggingface.co/${model.repo}/resolve/${model.revision}/${f.name}`;
 }
 
 /**
@@ -88,7 +100,7 @@ export async function downloadModel(
     let bytes = 0;
     try {
       armStall();
-      const url = `https://huggingface.co/${model.repo}/resolve/${model.revision}/${f.name}`;
+      const url = fileUrl(model, f);
       const res = await fetchFn(url, { signal: controller.signal });
       if (!res.ok || !res.body) throw new Error(`Downloading ${f.name} failed: HTTP ${res.status}`);
       const meter = new Transform({

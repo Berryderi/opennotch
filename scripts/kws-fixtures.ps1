@@ -1,0 +1,34 @@
+# Makes the keyword-spotter fixtures in tests/fixtures with Windows' built-in offline text-to-speech
+# (no recording of a person, nothing leaves the PC): "open it", which gaze mode must hear, and
+# phrases that must not trigger it (a lone "open" among them). 16 kHz mono 16-bit PCM, ~0.3 s of
+# silence before and after.
+param(
+  [string]$Out = (Join-Path $PSScriptRoot "..\tests\fixtures"),
+  # The voice the committed fixtures were made with; any installed voice works if it is missing.
+  [string]$Voice = "Microsoft David Desktop"
+)
+
+$fixtures = [ordered]@{
+  "open-it.wav"       = "open it"
+  "open.wav"          = "open"
+  "hello-there.wav"   = "hello there"
+  "happen.wav"        = "happen"
+  "open-the-door.wav" = "open the door"
+  "hope-it.wav"       = "hope it"
+}
+
+Add-Type -AssemblyName System.Speech
+$synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
+$installed = $synth.GetInstalledVoices() | ForEach-Object { $_.VoiceInfo.Name }
+if ($installed -contains $Voice) { $synth.SelectVoice($Voice) }
+$format = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono)
+foreach ($file in $fixtures.Keys) {
+  $ssml = "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'>" +
+    "<break time='300ms'/>$($fixtures[$file])<break time='300ms'/></speak>"
+  $synth.SetOutputToWaveFile((Join-Path $Out $file), $format)
+  $synth.SpeakSsml($ssml)
+  $synth.SetOutputToNull()
+}
+$used = $synth.Voice.Name
+$synth.Dispose()
+Write-Output "Wrote $($fixtures.Count) fixtures to $Out with $used"

@@ -18,6 +18,10 @@ export interface Folder {
 
 export interface Config {
   hotkey: string;
+  /** Turns gaze mode on and off (Windows only). */
+  gazeHotkey: string;
+  /** Gaze mode turns itself off after this long with no "open it". */
+  gazeIdleMs: number;
   /** Chrome profile folder or display name → nicknames; the first nickname becomes the label. */
   chromeProfiles: Record<string, string[]>;
   /** Profiles (folder, display name or nickname) offered when a website names none; empty = all. */
@@ -35,6 +39,9 @@ export interface Config {
 export function defaultConfig(platform: Platform, home: string = os.homedir(), userDirs: Record<string, string> = {}): Config {
   return {
     hotkey: "Control+Alt+Space",
+    gazeHotkey: "Control+Alt+G",
+    // Short sessions keep the camera and microphone off most of the time.
+    gazeIdleMs: 30_000,
     chromeProfiles: {},
     personalProfiles: [],
     websites: [
@@ -97,6 +104,23 @@ export interface LoadedConfig {
   file: string;
 }
 
+/**
+ * The gaze keys are read by code that trusts their type: a non-string hotkey makes Electron's
+ * globalShortcut throw, and a non-positive or non-number idle time turns gaze mode off after one tick.
+ */
+function withValidGazeKeys(config: Config, defaults: Config, log: Logger): Config {
+  const out = { ...config };
+  if (typeof out.gazeHotkey !== "string") {
+    log.warn("config_value_invalid", { key: "gazeHotkey" });
+    out.gazeHotkey = defaults.gazeHotkey;
+  }
+  if (typeof out.gazeIdleMs !== "number" || !Number.isFinite(out.gazeIdleMs) || out.gazeIdleMs <= 0) {
+    log.warn("config_value_invalid", { key: "gazeIdleMs" });
+    out.gazeIdleMs = defaults.gazeIdleMs;
+  }
+  return out;
+}
+
 export function loadConfig(dir: string, log: Logger, platform: Platform = currentPlatform()): LoadedConfig {
   const home = os.homedir();
   const defaults = defaultConfig(platform, home, platform === "linux" ? readUserDirs(process.env, home) : {});
@@ -108,7 +132,7 @@ export function loadConfig(dir: string, log: Logger, platform: Platform = curren
   }
   try {
     const parsed = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, "")) as Partial<Config>;
-    return { config: { ...defaults, ...parsed }, created: false, file };
+    return { config: withValidGazeKeys({ ...defaults, ...parsed }, defaults, log), created: false, file };
   } catch (err) {
     // A typo in the user's file must not wipe it: run on defaults and say so.
     log.error("config_invalid", { file, error: String(err) });

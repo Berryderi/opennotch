@@ -1,4 +1,6 @@
 import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, screen, session, shell, Tray, utilityProcess, type NativeImage } from "electron";
+import { writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { autostartEntry, autostartFile, isAutostartEnabled, setAutostart } from "./core/autostart";
 import { buildCatalog } from "./core/catalog";
@@ -9,7 +11,12 @@ import { loadLlamaEmbedder } from "./core/llamaEmbedder";
 import { type Embedder, LocalJudge, VectorCache } from "./core/localJudge";
 import { MATCH_MODEL, matchModelDir, matchModelFile } from "./core/matchModel";
 import { guardedFetch, hostOf, localPageUrl, pinnedModelUrl } from "./core/netGuard";
-import { launchAll } from "./core/launch";
+import { calibrationFile, loadCalibration, saveCalibration } from "./core/gaze/calibration";
+import { desktopIconsScript, readDesktopIcons, toPrimaryWindow } from "./core/gaze/icons";
+import type { KwsWorkerHandle } from "./core/gaze/keyword";
+import { gazeMenuItems } from "./core/gaze/menu";
+import { FACE_MODEL, faceModelDir, kwsModelDir } from "./core/gaze/models";
+import { launchAll, spawnDetached } from "./core/launch";
 import { createLogger, type Logger } from "./core/log";
 import { MemoryStore } from "./core/memory";
 import { currentPlatform } from "./core/platform";
@@ -19,7 +26,9 @@ import { WordStore } from "./core/wordStore";
 import { Resolver } from "./core/resolver";
 import type { LaunchOutcome, LaunchRequest, ResolveReply, VoiceStatus } from "./core/types";
 import { MAX_LISTEN_MS, MODEL_LOAD_FAILED, SAMPLE_RATE, VoiceEngine, type WorkerHandle } from "./core/voice";
-import { downloadModel, modelReady, removeCorruptFiles, voiceModelDir } from "./core/voiceModel";
+import { downloadModel, modelReady, removeCorruptFiles, voiceModelDir, type VoiceModel } from "./core/voiceModel";
+import { GazeController, type GazeControllerDeps } from "./gaze/controller";
+import { overlayPort, registerGazeScheme } from "./gaze/overlay";
 
 const WINDOW_WIDTH = 720;
 const WINDOW_HEIGHT = 340;
@@ -27,6 +36,8 @@ const WINDOW_HEIGHT = 340;
 const WINDOW_TOP_FRACTION = 0.22;
 /** Passed by the Linux desktop shortcut: show or hide the bar. */
 const TOGGLE_FLAG = "--toggle";
+/** Starts gaze mode as the aim test once the app is up: Space for "open", no microphone, numbers saved to the logs folder. */
+const AIM_TEST_FLAG = "--gaze-aim-test";
 const TRAY_ICON_SIZE = 32;
 const TRAY_DISC_RADIUS = 13;
 /** Rebuild the catalog in the background when the bar opens and it is older than this, so pages visited today appear. */
@@ -61,6 +72,65 @@ function localEmbedder(dataDir: string, netFetch: typeof fetch, log: Logger): ()
     log.info("match_model_ready", { ms: Date.now() - started });
     return embedder;
   };
+}
+
+/** The "open it" spotter as a separate process, like the voice worker. */
+function spawnKeywordWorker(modelDir: string): KwsWorkerHandle {
+  const child = utilityProcess.fork(path.join(__dirname, "kwsWorker.js"), [modelDir], { serviceName: "jev-launcher keyword", stdio: "ignore" });
+  return {
+    postMessage: (message) => child.postMessage(message),
+    onMessage: (callback) => child.on("message", callback),
+    onExit: (callback) => child.on("exit", callback),
+    kill: () => void child.kill(),
+  };
+}
+
+/** Gaze mode's real parts: camera overlay, icon reader, keyword worker, pinned downloads, opener. */
+function gazeController(
+  dataDir: string,
+  config: Config,
+  netFetch: typeof fetch,
+  log: Logger,
+  aimTest: boolean,
+  ui: Pick<GazeControllerDeps, "onChange" | "notify" | "barVisible">,
+): GazeController {
+  const modelDir = (model: VoiceModel): string => (model.id === FACE_MODEL.id ? faceModelDir(dataDir) : kwsModelDir(dataDir));
+  const roots = {
+    page: path.join(__dirname, "gaze"),
+    wasm: path.join(app.getAppPath(), "node_modules", "@mediapipe", "tasks-vision", "wasm"),
+    model: faceModelDir(dataDir),
+  };
+  const calibration = calibrationFile(dataDir);
+  return new GazeController({
+    log,
+    aimTest,
+    hotkey: config.gazeHotkey,
+    idleMs: config.gazeIdleMs,
+    profileDir: os.homedir(),
+    now: Date.now,
+    every: (ms, fn) => {
+      const timer = setInterval(fn, ms);
+      return () => clearInterval(timer);
+    },
+    screen: () => {
+      const { width, height } = screen.getPrimaryDisplay().bounds;
+      return { width, height };
+    },
+    readIcons: () => readDesktopIcons(desktopIconsScript(app.getAppPath()), log).then((icons) => toPrimaryWindow(icons, screen.getPrimaryDisplay())),
+    modelReady: (model) => modelReady(modelDir(model), model),
+    downloadModel: (model) => downloadModel(modelDir(model), netFetch, () => {}, model),
+    removeCorruptFiles: (model) => removeCorruptFiles(modelDir(model), model),
+    createOverlay: (onFailed) => overlayPort({ log, roots, aimTest, profileDir: os.homedir(), onFailed }),
+    spawnKeywordWorker: () => spawnKeywordWorker(kwsModelDir(dataDir)),
+    opener: {
+      openPath: (p) => shell.openPath(p),
+      run: (cmd) => spawnDetached(cmd, (err) => log.error("gaze_spawn_failed", { file: cmd.file, error: String(err) })),
+    },
+    loadCalibration: () => loadCalibration(calibration, log),
+    saveCalibration: (cal) => saveCalibration(calibration, cal),
+    saveAimResult: (fileName, record) => writeFileSync(path.join(dataDir, "logs", fileName), JSON.stringify(record, null, 2)),
+    ...ui,
+  });
 }
 
 /** An amber disc drawn in code, so the repo carries no binary assets. */
@@ -299,39 +369,74 @@ async function start(): Promise<void> {
     tray.setToolTip(`Jev Launcher — ${status}`);
   }
   updateTooltip();
-  tray.setContextMenu(
-    Menu.buildFromTemplate([
-      { label: `Open launcher (${config.hotkey})`, click: toggle },
-      { type: "separator" },
-      {
-        label: "Refresh app list and settings",
-        click: () => {
-          config = loadConfig(dataDir, log).config;
-          index.refreshNow();
+
+  // Gaze mode: off until the hotkey or the tray turns it on; never at login. The menu is rebuilt when
+  // it turns on or off so the check mark follows.
+  const gazeHotkey = config.gazeHotkey;
+  const aimTest = process.argv.includes(AIM_TEST_FLAG);
+  const gaze = gazeController(dataDir, config, netFetch, log, aimTest, {
+    onChange: () => updateMenu(),
+    // The overlay (and its pill) is gone once gaze mode turns off with an error; the tray's balloon
+    // stays on this PC. Gaze mode never runs on Linux, so nothing to show there.
+    notify: (text) => {
+      if (platform === "win32") tray.displayBalloon({ title: "Gaze mode", content: text, iconType: "warning" });
+    },
+    barVisible: () => !win.isDestroyed() && win.isVisible(),
+  });
+  // Linux: not available yet (spec: Ubuntu), so no hotkey either.
+  const registerGazeHotkey = (): boolean => {
+    try {
+      return globalShortcut.register(gazeHotkey, () => gaze.toggle());
+    } catch {
+      // Electron throws on an accelerator it can't parse ("Control+Alt+Foo", ""): a typo in the
+      // config must not stop the launcher bar from starting.
+      return false;
+    }
+  };
+  const gazeHotkeyOk = platform === "win32" ? registerGazeHotkey() : null;
+  if (gazeHotkeyOk === false) log.error("hotkey_unavailable", { hotkey: gazeHotkey });
+  // Destroying the overlay is what releases the camera and microphone. Before Electron closes the
+  // windows itself: the overlay reports any close it did not ask for as a failure (a notice at quit).
+  app.on("before-quit", () => gaze.stop());
+
+  const updateMenu = (): void =>
+    tray.setContextMenu(
+      Menu.buildFromTemplate([
+        { label: `Open launcher (${config.hotkey})`, click: toggle },
+        ...gazeMenuItems({ platform, on: gaze.on, hotkey: gazeHotkey, toggle: () => gaze.toggle(), recalibrate: () => gaze.recalibrate() }),
+        { type: "separator" },
+        {
+          label: "Refresh app list and settings",
+          click: () => {
+            config = loadConfig(dataDir, log).config;
+            index.refreshNow();
+          },
         },
-      },
-      { label: "Edit settings…", click: () => void shell.openPath(loaded.file) },
-      { label: "Open logs folder", click: () => void shell.openPath(path.join(dataDir, "logs")) },
-      {
-        label: "Forget all corrections",
-        click: () => {
-          memory.clear();
-          words.clear();
+        { label: "Edit settings…", click: () => void shell.openPath(loaded.file) },
+        { label: "Open logs folder", click: () => void shell.openPath(path.join(dataDir, "logs")) },
+        {
+          label: "Forget all corrections",
+          click: () => {
+            memory.clear();
+            words.clear();
+          },
         },
-      },
-      {
-        label: platform === "win32" ? "Start with Windows" : "Start at login",
-        type: "checkbox",
-        checked: startAtLogin.enabled(),
-        click: (item) => startAtLogin.set(item.checked),
-      },
-      { type: "separator" },
-      { label: "Quit", click: () => app.quit() },
-    ]),
-  );
+        {
+          label: platform === "win32" ? "Start with Windows" : "Start at login",
+          type: "checkbox",
+          checked: startAtLogin.enabled(),
+          click: (item) => startAtLogin.set(item.checked),
+        },
+        { type: "separator" },
+        { label: "Quit", click: () => app.quit() },
+      ]),
+    );
+  updateMenu();
   tray.on("click", toggle);
 
-  log.info("started", { platform, hotkey: config.hotkey, hotkeyOk, browser: browser?.name ?? null });
+  log.info("started", { platform, hotkey: config.hotkey, hotkeyOk, gazeHotkeyOk, browser: browser?.name ?? null, aimTest });
+  // Gaze mode is Windows-only for now (see the tray item).
+  if (aimTest && platform === "win32") gaze.toggle();
 }
 
 /**
@@ -345,6 +450,8 @@ app.on("session-created", (created) => {
   created.setSpellCheckerLanguages([]);
   created.setSpellCheckerDictionaryDownloadURL(NO_DICTIONARY_URL);
 });
+// Must run before the app is ready (Electron refuses it afterwards).
+registerGazeScheme();
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();

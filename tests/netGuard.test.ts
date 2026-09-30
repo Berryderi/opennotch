@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { guardedFetch, localPageUrl, pinnedModelUrl } from "../src/core/netGuard";
+import { guardedFetch, localPageUrl, pinnedModelUrl, urlIsPinned } from "../src/core/netGuard";
 import type { Logger } from "../src/core/log";
+import { FACE_MODEL, KWS_MODEL } from "../src/core/gaze/models";
 import { MATCH_MODEL } from "../src/core/matchModel";
-import { VOICE_MODEL } from "../src/core/voiceModel";
+import { VOICE_MODEL, type VoiceModel } from "../src/core/voiceModel";
+
+/** A model with a file that has neither its own `url` nor a repo/revision to fall back to: `fileUrl` throws on it. */
+const malformedModel: VoiceModel = { id: "broken", files: [{ name: "x.bin", bytes: 1, sha256: "a".repeat(64) }] };
 
 function recordingLog(lines: { event: string; data?: Record<string, unknown> }[]): Logger {
   const push = (event: string, data?: Record<string, unknown>) => void lines.push({ event, data });
@@ -29,6 +33,58 @@ describe("pinnedModelUrl", () => {
     expect(pinnedModelUrl(`${base(MATCH_MODEL)}other.gguf`)).toBe(false);
     expect(pinnedModelUrl("https://evil.example/huggingface.co/")).toBe(false);
   });
+
+  it("allows the exact pinned FACE_MODEL url (Google Storage, generation-pinned)", () => {
+    expect(pinnedModelUrl(FACE_MODEL.files[0]!.url!)).toBe(true);
+  });
+
+  it("refuses the face model's path without its generation query", () => {
+    const withoutQuery = FACE_MODEL.files[0]!.url!.split("?")[0]!;
+    expect(pinnedModelUrl(withoutQuery)).toBe(false);
+  });
+
+  it("refuses the face model's path at another generation", () => {
+    const otherGeneration = FACE_MODEL.files[0]!.url!.replace(/generation=\d+/, "generation=1");
+    expect(pinnedModelUrl(otherGeneration)).toBe(false);
+  });
+
+  it("refuses the face model's url with an extra query parameter", () => {
+    expect(pinnedModelUrl(`${FACE_MODEL.files[0]!.url!}&extra=1`)).toBe(false);
+  });
+
+  it("refuses another path on storage.googleapis.com", () => {
+    const otherPath = FACE_MODEL.files[0]!.url!.replace("face_landmarker.task", "other.task");
+    expect(pinnedModelUrl(otherPath)).toBe(false);
+  });
+
+  it("refuses http:// instead of https:// for the face model", () => {
+    expect(pinnedModelUrl(FACE_MODEL.files[0]!.url!.replace("https://", "http://"))).toBe(false);
+  });
+
+  it("allows each pinned KWS_MODEL file at its pinned revision", () => {
+    for (const f of KWS_MODEL.files) {
+      expect(pinnedModelUrl(`https://huggingface.co/${KWS_MODEL.repo}/resolve/${KWS_MODEL.revision}/${f.name}`)).toBe(true);
+    }
+  });
+
+  it("refuses a KWS_MODEL file at main or another revision", () => {
+    const f = KWS_MODEL.files[0]!;
+    expect(pinnedModelUrl(`https://huggingface.co/${KWS_MODEL.repo}/resolve/main/${f.name}`)).toBe(false);
+    expect(pinnedModelUrl(`https://huggingface.co/${KWS_MODEL.repo}/resolve/deadbeefdeadbeefdeadbeefdeadbeefdeadbeef/${f.name}`)).toBe(
+      false,
+    );
+  });
+});
+
+describe("urlIsPinned", () => {
+  it("fails closed: a malformed model entry never throws, it just doesn't match", () => {
+    expect(() => urlIsPinned("https://example.com/x.bin", [malformedModel])).not.toThrow();
+    expect(urlIsPinned("https://example.com/x.bin", [malformedModel])).toBe(false);
+  });
+
+  it("still matches a good entry alongside a malformed one", () => {
+    expect(urlIsPinned(FACE_MODEL.files[0]!.url!, [malformedModel, FACE_MODEL])).toBe(true);
+  });
 });
 
 describe("guardedFetch", () => {
@@ -44,5 +100,12 @@ describe("guardedFetch", () => {
     const f = guardedFetch(() => false, recordingLog(lines), ok);
     await expect(f("https://tracker.example/collect?user=secret")).rejects.toThrow(/blocked/);
     expect(lines).toEqual([{ event: "network_blocked", data: { host: "tracker.example", from: "main" } }]);
+  });
+
+  it("rejects normally, instead of throwing, when the pinned models include a malformed entry", async () => {
+    const lines: { event: string; data?: Record<string, unknown> }[] = [];
+    const f = guardedFetch((url) => urlIsPinned(url, [malformedModel]), recordingLog(lines), ok);
+    await expect(f("https://example.com/x.bin")).rejects.toThrow(/blocked/);
+    expect(lines).toEqual([{ event: "network_blocked", data: { host: "example.com", from: "main" } }]);
   });
 });

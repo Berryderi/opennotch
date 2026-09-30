@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { downloadModel, modelReady, removeCorruptFiles, VOICE_MODEL, type VoiceModel } from "../src/core/voiceModel";
+import { downloadModel, fileUrl, modelReady, removeCorruptFiles, VOICE_MODEL, type VoiceModel } from "../src/core/voiceModel";
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 const content: Record<string, string> = { "a.onnx": "alpha model bytes", "tokens.txt": "tok" };
@@ -114,5 +114,48 @@ describe("modelReady", () => {
     await downloadModel(dir, fakeFetch(content), () => {}, model);
     writeFileSync(path.join(dir, "a.onnx"), "short");
     expect(modelReady(dir, model)).toBe(false);
+  });
+});
+
+const urlFileBody = "not from hugging face";
+const urlModel: VoiceModel = {
+  id: "url-model",
+  files: [
+    {
+      name: "thing.bin",
+      bytes: urlFileBody.length,
+      sha256: sha(urlFileBody),
+      url: "https://storage.googleapis.com/some-bucket/some/path/thing.bin?generation=123",
+    },
+  ],
+};
+
+describe("fileUrl", () => {
+  it("uses a file's own url when it has one, else the Hugging Face formula", () => {
+    expect(fileUrl(urlModel, urlModel.files[0]!)).toBe(urlModel.files[0]!.url);
+    expect(fileUrl(model, model.files[0]!)).toBe(`https://huggingface.co/${model.repo}/resolve/${model.revision}/${model.files[0]!.name}`);
+  });
+});
+
+describe("downloadModel with a pinned url file", () => {
+  it("fetches a url-file model from exactly its url, not the Hugging Face formula", async () => {
+    const dir = tmpDir();
+    const asked: string[] = [];
+    const fetchFn = (async (url: string | URL | Request) => {
+      asked.push(String(url));
+      return new Response(urlFileBody);
+    }) as typeof fetch;
+    await downloadModel(dir, fetchFn, () => {}, urlModel);
+    expect(asked).toEqual([urlModel.files[0]!.url]);
+    expect(modelReady(dir, urlModel)).toBe(true);
+  });
+
+  it("rejects a url-file whose bytes don't match its hash and leaves nothing behind", async () => {
+    const dir = tmpDir();
+    const fetchFn = (async () => new Response("tampered bytes")) as typeof fetch;
+    await expect(downloadModel(dir, fetchFn, () => {}, urlModel)).rejects.toThrow(/thing\.bin/);
+    expect(modelReady(dir, urlModel)).toBe(false);
+    expect(existsSync(path.join(dir, "thing.bin"))).toBe(false);
+    expect(readdirSync(dir).filter((f) => f.endsWith(".part"))).toEqual([]);
   });
 });
