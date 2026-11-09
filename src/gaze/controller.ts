@@ -24,6 +24,7 @@ import { scrubError } from "../core/gaze/scrub";
 import { initialGazeState, step, type GazeEffect, type GazeEvent, type GazeState } from "../core/gaze/state";
 import type { Logger } from "../core/log";
 import type { VoiceModel } from "../core/voiceModel";
+import { ModelDownloads } from "./modelDownloads";
 
 /** How often the idle timeout and the pill's message expiry are checked while gaze mode is on. */
 const TICK_MS = 1000;
@@ -137,11 +138,12 @@ export class GazeController {
   private sensors: Sensors | null = null;
   /** undefined: not read from disk yet. */
   private calibration: Calibration | null | undefined;
-  /** A download outlives the session that started it; the next session waits on the same one. */
-  private readonly downloads = new Map<string, Promise<void>>();
+  private readonly models: ModelDownloads;
   private aimRuns = 0;
 
-  constructor(private readonly deps: GazeControllerDeps) {}
+  constructor(private readonly deps: GazeControllerDeps) {
+    this.models = new ModelDownloads(deps);
+  }
 
   get on(): boolean {
     return this.state.mode !== "off";
@@ -220,7 +222,7 @@ export class GazeController {
           // KeywordWorker has logged the cause (kws_failed / kws_worker_exit).
           onError: (error) =>
             this.whenCurrent(s, () => {
-              if (error.includes(KWS_LOAD_FAILED)) this.removeCorruptFiles(KWS_MODEL);
+              if (error.includes(KWS_LOAD_FAILED)) this.models.removeCorrupt(KWS_MODEL);
               this.dispatch({ type: "fatalError", error: KWS_FAILED });
             }),
           onExit: () => this.whenCurrent(s, () => this.dispatch({ type: "fatalError", error: KWS_FAILED })),
@@ -252,11 +254,11 @@ export class GazeController {
 
     // The page loads the face model as soon as it opens, so the overlay waits for that one; the
     // keyword model only gates the worker (and is not needed at all in the aim test).
-    const face = this.ensureModel(FACE_MODEL);
+    const face = this.models.ensure(FACE_MODEL);
     face.then(() => this.startPart(s, "overlay", () => this.openOverlay(s)), () => {});
     const models = [face];
     if (worker) {
-      const kws = this.ensureModel(KWS_MODEL);
+      const kws = this.models.ensure(KWS_MODEL);
       kws.then(
         () =>
           this.startPart(s, "keyword", () => {
@@ -295,17 +297,6 @@ export class GazeController {
     });
   }
 
-  /**
-   * The model's sizes looked right but it would not load: drops damaged files so the next activation
-   * downloads them again (as the voice model does). Logs file names only: the app's pinned model files.
-   */
-  private removeCorruptFiles(model: VoiceModel): void {
-    this.deps.removeCorruptFiles(model).then(
-      (removed) => this.deps.log.warn("gaze_model_checked", { model: model.id, removed }),
-      (err: unknown) => this.deps.log.error("gaze_model_check_failed", { model: model.id, error: scrubError(String(err), "", this.deps.profileDir) }),
-    );
-  }
-
   private stopSensors(): void {
     const s = this.sensors;
     this.sensors = null;
@@ -313,20 +304,6 @@ export class GazeController {
     s.stopTick();
     s.overlay?.close();
     s.worker?.stop();
-  }
-
-  private ensureModel(model: VoiceModel): Promise<void> {
-    if (this.deps.modelReady(model)) return Promise.resolve();
-    const running = this.downloads.get(model.id);
-    if (running) return running;
-    const started = this.deps.now();
-    this.deps.log.info("gaze_model_download_started", { model: model.id });
-    const download = this.deps
-      .downloadModel(model)
-      .then(() => this.deps.log.info("gaze_model_download_finished", { model: model.id, ms: this.deps.now() - started }))
-      .finally(() => this.downloads.delete(model.id));
-    this.downloads.set(model.id, download);
-    return download;
   }
 
   private openOverlay(s: Sensors): void {
@@ -341,7 +318,7 @@ export class GazeController {
       const e = parseGazeError(raw);
       if (!e) return invalid("gaze:error");
       this.deps.log.error("gaze_page_error", { stage: e.stage, error: scrubError(e.error, "", this.deps.profileDir) });
-      if (e.stage === "model") this.removeCorruptFiles(FACE_MODEL);
+      if (e.stage === "model") this.models.removeCorrupt(FACE_MODEL);
       this.dispatch({ type: "fatalError", error: PAGE_ERRORS[e.stage] });
     });
     listen("gaze:calibrated", (raw) => {
