@@ -676,7 +676,7 @@ describe("(c) the click cue", () => {
 
   // Was a defect (fixed): with realistic wobble the snap flickers to a neighbour during the 500 ms cue; the neighbour's centre is
   // 32 px away, far past CUE_MARGIN_PX (8), so the cue cancels the click ("held still, yet cancelled").
-  it(`realistic head held on a dense 24 px target: only ${HOLD_DENSE.onTarget}/${HOLD_DENSE.n} clicks land on it, should be at least 85 %`, () => {
+  it(`realistic head held on a dense 24 px target: ${HOLD_DENSE.onTarget}/${HOLD_DENSE.n} clicks land on it (bar: at least 85 %)`, () => {
     expect(HOLD_DENSE.onTarget / HOLD_DENSE.n).toBeGreaterThanOrEqual(0.85);
   });
 
@@ -989,7 +989,7 @@ describe("(g) the pointer stays on the desktop", () => {
   // Was a defect (fixed by clamping the target): src/gaze/cursorController.ts onPoint clamps the gaze point to the displays but then moves the pointer to
   // the snapped item's centre without clamping again. UI Automation reports a button's whole rectangle even when half of it is
   // off the screen's edge (or in the secondary's 3 px offset gap), so its centre can lie off every display.
-  it("with snapping on and buttons half off the screen's edge, the pointer is sent off the desktop", () => {
+  it("with snapping on and buttons half off the screen's edge, the pointer is still clamped onto the desktop", () => {
     // UI Automation reports a button's full rectangle even when half of it is off the screen (or in the secondary's 3 px offset gap).
     const straddlers: Clickable[] = [
       button({ x: -1000, y: -12, w: 40, h: 24 }), // centre y=0: the gap above the secondary
