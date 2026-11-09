@@ -3,26 +3,24 @@
 // spike probe (spike/gaze/gaze.js); all maths is in src/core/gaze/pointer.ts, pageLogic.ts and aim.ts.
 // In aim-test mode (`--gaze-aim-test`) it also runs the probe's 9-target aim test, with Space for "open".
 // Browser only: talks to main through window.gaze (src/gaze/preload.ts), never node or electron.
-import { FaceLandmarker, FilesetResolver } from "@mediapipe/tasks-vision";
 import { AIM_PAUSE_MS, AIM_TARGETS, AIM_TIMEOUT_MS, AimFocus, aimKeyAction, aimTargetResult, pickTargets, summarise, type AimPhase, type AimSummary, type AimTargetResult } from "../../core/gaze/aim";
 import type { DesktopIcon } from "../../core/gaze/icons";
-import { AUDIO_BATCH_MS, AudioBatcher, blockedHost, calibrationFor, LivePointer, type LiveFrame } from "../../core/gaze/pageLogic";
+import { blockedHost, calibrationFor, LivePointer, type LiveFrame } from "../../core/gaze/pageLogic";
 import {
   fitHead,
   HEAD_CAL,
-  headAngles,
   MIN_SAMPLES,
   predict,
   RECENTRE_MS,
   recentreOffset,
   SAMPLE_MS,
-  SETTLE_MS,
   type HeadFit,
   type HeadSample,
   type Point,
 } from "../../core/gaze/pointer";
 import type { GazeBridge, GazeErrorStage } from "../../core/gaze/protocol";
-import { SAMPLE_RATE, serially } from "../../core/voice";
+import { serially } from "../../core/voice";
+import { CAL_INTRO_MS, DOT_ATTEMPTS, HeadTracker, sleep, startMic } from "./sensors";
 
 declare global {
   interface Window {
@@ -30,24 +28,6 @@ declare global {
   }
 }
 
-/** The probe's camera settings (the passing aim test used these). */
-const VIDEO = { width: 1280, height: 720, frameRate: 30 };
-/** Same microphone settings as the voice bar (src/renderer/recorder.ts). */
-const MIC = { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
-/** Relative to this page (gaze://app/overlay.html); src/gaze/overlay.ts serves these folders. */
-const WASM_DIR = "wasm";
-const MODEL_PATH = "model/face_landmarker.task";
-const WORKLET_PATH = "capture-worklet.js";
-/** The name capture-worklet.ts registers its processor under. */
-const WORKLET_NAME = "capture";
-const MS_PER_SECOND = 1000;
-const AUDIO_BATCH_SAMPLES = (AUDIO_BATCH_MS / MS_PER_SECOND) * SAMPLE_RATE;
-/** How often sampling checks for a new frame (the probe's value). */
-const POLL_MS = 10;
-/** Time to read the calibration instruction before the first dot (the probe's value). */
-const CAL_INTRO_MS = 2500;
-/** A dot that saw fewer than MIN_SAMPLES face frames is shown again, up to this many times in all (the probe's value). */
-const DOT_ATTEMPTS = 3;
 /** Room for the label under the icon image: the ring is the icon's box grown this much downwards (the probe's drawing). */
 const LABEL_PX = 28;
 
@@ -90,12 +70,9 @@ let icons: DesktopIcon[] = [];
 /** The status line main sent; calibration, re-centre and "no face" show their own text over it. */
 let mainPill = "";
 let noFace = false;
-/** Head angles from the newest frame that had a face. */
-let latest: { head: [number, number]; t: number } | null = null;
 let live: LivePointer | null = null;
 /** The icon the ring is on, if any: what a Space press in the aim test is scored against. */
 let highlighted: DesktopIcon | null = null;
-let landmarker: FaceLandmarker | null = null;
 
 // Aim test state (set by gaze:init; false in normal gaze mode).
 let aimTest = false;
@@ -110,11 +87,14 @@ let iconsArrived!: () => void;
 /** Main reads the icons alongside the camera; a run cannot pick targets before they are here. */
 const iconsReady = new Promise<void>((resolve) => (iconsArrived = resolve));
 
-const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-
 function fail(stage: GazeErrorStage, err: unknown): void {
   window.gaze.error({ stage, error: String(err) });
 }
+
+/** Each frame's head angles drive the ring while the pointer is live. */
+const tracker = new HeadTracker(video, (now, head) => {
+  if (mode === "live" && live) render(live.frame(now, head, icons));
+}, fail);
 
 // ---------- drawing ----------
 
@@ -184,41 +164,6 @@ function render(frame: LiveFrame): void {
   if (frame.send) window.gaze.highlight(frame.send);
 }
 
-// ---------- frame loop ----------
-
-function onFrame(now: DOMHighResTimeStamp): void {
-  if (!landmarker) return;
-  if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-    let head: [number, number] | null;
-    try {
-      head = headAngles(landmarker.detectForVideo(video, now).facialTransformationMatrixes?.[0]?.data);
-    } catch (err) {
-      // Tracking has stopped for good; main turns gaze mode off.
-      fail("model", err);
-      return;
-    }
-    if (head) latest = { head, t: now };
-    if (mode === "live" && live) render(live.frame(now, head, icons));
-  }
-  video.requestVideoFrameCallback(onFrame);
-}
-
-/** Waits SETTLE_MS for the head to get there, then collects one value per new face frame for `sampleMs`. */
-async function sampleAt<T>(sampleMs: number, collect: (head: [number, number]) => T): Promise<T[]> {
-  await sleep(SETTLE_MS);
-  const out: T[] = [];
-  const end = performance.now() + sampleMs;
-  let seen = latest?.t ?? 0;
-  while (performance.now() < end) {
-    if (latest && latest.t !== seen) {
-      seen = latest.t;
-      out.push(collect(latest.head));
-    }
-    await sleep(POLL_MS);
-  }
-  return out;
-}
-
 // ---------- calibration and re-centre ----------
 
 /** First use: HEAD_CAL "point your nose" dots, then the ridge fit. */
@@ -232,7 +177,7 @@ async function calibrate(): Promise<void> {
     let got: HeadSample[] = [];
     for (let attempt = 0; attempt < DOT_ATTEMPTS && got.length < MIN_SAMPLES; attempt++) {
       showDot(at);
-      got = await sampleAt(SAMPLE_MS, (head) => ({ f: head, x: at.x, y: at.y }));
+      got = await tracker.sampleAt(SAMPLE_MS, (head) => ({ f: head, x: at.x, y: at.y }));
     }
     // A dot without enough frames would leave that corner of the screen out of the fit.
     if (got.length < MIN_SAMPLES) {
@@ -259,7 +204,7 @@ async function recentre(): Promise<void> {
   const current = fit;
   showDot(centre);
   // Main only asks for this once there is a calibration; without one there is nothing to correct.
-  const predictions = current ? await sampleAt(RECENTRE_MS, (head) => predict(current, head)) : [];
+  const predictions = current ? await tracker.sampleAt(RECENTRE_MS, (head) => predict(current, head)) : [];
   showDot(null);
   const offset = recentreOffset(predictions, centre);
   window.gaze.recentred({ offset });
@@ -375,51 +320,9 @@ window.addEventListener("blur", () => {
 
 // ---------- start ----------
 
-async function startMic(): Promise<void> {
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: MIC });
-    // Chromium resamples the microphone to the context's rate.
-    const context = new AudioContext({ sampleRate: SAMPLE_RATE });
-    await context.audioWorklet.addModule(WORKLET_PATH);
-    // No outputs: nothing is played back, and a sink node still runs.
-    const capture = new AudioWorkletNode(context, WORKLET_NAME, { numberOfInputs: 1, numberOfOutputs: 0 });
-    const batcher = new AudioBatcher(AUDIO_BATCH_SAMPLES);
-    capture.port.onmessage = (e: MessageEvent<unknown>) => {
-      // The worklet also answers flush requests; this page never sends one, so only sample blocks arrive.
-      if (!(e.data instanceof Float32Array)) return;
-      for (const batch of batcher.push(e.data)) window.gaze.audio(batch);
-    };
-    context.createMediaStreamSource(stream).connect(capture);
-  } catch (err) {
-    fail("mic", err);
-  }
-}
-
 /** Camera, then MediaPipe; `gaze:ready` once both work. False if either failed (already reported). The microphone waits for gaze:init. */
 async function start(): Promise<boolean> {
-  try {
-    video.srcObject = await navigator.mediaDevices.getUserMedia({ video: VIDEO });
-    await video.play();
-  } catch (err) {
-    fail("camera", err);
-    return false;
-  }
-  try {
-    const fileset = await FilesetResolver.forVisionTasks(WASM_DIR);
-    const create = (delegate: "GPU" | "CPU"): Promise<FaceLandmarker> =>
-      FaceLandmarker.createFromOptions(fileset, {
-        baseOptions: { modelAssetPath: MODEL_PATH, delegate },
-        runningMode: "VIDEO",
-        numFaces: 1,
-        outputFacialTransformationMatrixes: true,
-      });
-    // As the probe: the GPU delegate where WebGL allows it, else the CPU.
-    landmarker = await create("GPU").catch(() => create("CPU"));
-  } catch (err) {
-    fail("model", err);
-    return false;
-  }
-  video.requestVideoFrameCallback(onFrame);
+  if (!(await tracker.start())) return false;
   enter("idle");
   window.gaze.ready();
   return true;
@@ -446,7 +349,7 @@ window.gaze.onInit((payload) => {
   aimTest = payload.aimTest;
   document.body.classList.toggle("aim", aimTest);
   // The aim test uses Space for "open": the microphone is never opened (main's permission check refuses it too).
-  if (!aimTest) void started.then((ok) => (ok ? startMic() : undefined));
+  if (!aimTest) void started.then((ok) => (ok ? startMic((batch) => window.gaze.audio(batch), fail) : undefined));
 });
 window.gaze.onIcons((payload) => {
   icons = payload.icons;
