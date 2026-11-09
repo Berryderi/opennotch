@@ -17,9 +17,13 @@ await Promise.all([
   // The gaze overlay page (served as gaze://app/...): MediaPipe is bundled in; its wasm is served from node_modules.
   build({ ...common, entryPoints: ["src/gaze/page/overlay.ts"], outfile: "dist/gaze/overlay.js", platform: "browser", format: "iife", target: "chrome130" }),
   build({ ...common, entryPoints: ["src/renderer/capture-worklet.ts"], outfile: "dist/gaze/capture-worklet.js", platform: "browser", format: "iife", target: "chrome130" }),
+  build({ ...node, entryPoints: ["src/gaze/aimPreload.ts"], outfile: "dist/gazeAimPreload.js" }),
+  build({ ...common, entryPoints: ["src/gaze/page/aim.ts"], outfile: "dist/gaze/aim.js", platform: "browser", format: "iife", target: "chrome130" }),
 ]);
 await mkdir("dist/renderer", { recursive: true });
 await cp("src/renderer/popup.html", "dist/renderer/popup.html");
 await cp("src/renderer/popup.css", "dist/renderer/popup.css");
 await cp("src/gaze/page/overlay.html", "dist/gaze/overlay.html");
 await cp("src/gaze/page/overlay.css", "dist/gaze/overlay.css");
+await cp("src/gaze/page/aim.html", "dist/gaze/aim.html");
+await cp("src/gaze/page/aim.css", "dist/gaze/aim.css");

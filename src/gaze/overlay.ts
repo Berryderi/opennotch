@@ -10,7 +10,7 @@ import { hostOf } from "../core/netGuard";
 import type { OverlayPort } from "./controller";
 
 /** Not "persist:": nothing about the overlay's session is written to disk. */
-const GAZE_PARTITION = "gaze";
+export const GAZE_PARTITION = "gaze";
 const OVERLAY_URL = `${GAZE_SCHEME}://${GAZE_HOST}/overlay.html`;
 const FACE_MODEL_FILE = FACE_MODEL.files[0].name;
 const HTTP_NOT_FOUND = 404;
@@ -83,10 +83,16 @@ function lockDownSession(ses: Session, overlay: Electron.WebContents, audio: boo
   );
 }
 
-/** A transparent, click-through window over the primary display that runs the face tracking page. */
-export function createOverlay({ log, roots, aimTest, profileDir, onFailed }: OverlayOptions): OverlayHandle {
+/** The gaze partition's session, with the gaze:// scheme served (once). Shared by the overlays and the aim test windows. */
+export function gazeSession(roots: GazeRoots, profileDir: string, log: Logger): Session {
   const ses = session.fromPartition(GAZE_PARTITION);
   serveGazeScheme(ses, roots, profileDir, log);
+  return ses;
+}
+
+/** A transparent, click-through window over the primary display that runs the face tracking page. */
+export function createOverlay({ log, roots, aimTest, profileDir, onFailed }: OverlayOptions): OverlayHandle {
+  const ses = gazeSession(roots, profileDir, log);
 
   const { x, y, width, height } = screen.getPrimaryDisplay().bounds;
   const win = new BrowserWindow({
