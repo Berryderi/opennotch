@@ -122,7 +122,12 @@ public static class GazeCursorHelper {
     foreach (ControlType t in ClickableTypes) any.Add(new PropertyCondition(AutomationElement.ControlTypeProperty, t));
     any.Add(new PropertyCondition(AutomationElement.IsInvokePatternAvailableProperty, true));
     clickableCondition = new OrCondition(any.ToArray());
-    foreach (string[] a in Lookups.GetConsumingEnumerable()) {
+    foreach (string[] taken in Lookups.GetConsumingEnumerable()) {
+      // After a stuck UI Automation call, only the newest request still has a waiting client (one lookup is in
+      // flight at a time; older ones already timed out there), so the older ones are skipped unanswered.
+      string[] a = taken;
+      string[] newer;
+      while (Lookups.TryTake(out newer)) a = newer;
       string ids = a[0];
       try { Write(Near(ids, Int(a[2]), Int(a[3]), Int(a[4]), cache)); }
       catch (FormatException) { Write(Fail(ids, "bad")); }

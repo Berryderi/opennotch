@@ -625,6 +625,11 @@ export class CursorController {
   private act(command: CursorCommand): void {
     const s = this.session;
     if (!s) return;
+    // The bar can open while the cue shows; what happens then is meant for the bar, so nothing is clicked.
+    if (!this.deps.aimTest && this.deps.barVisible()) {
+      this.dispatch({ type: "actionResult", ok: false, reason: "cancelled" });
+      return;
+    }
     s.aim?.acted();
     s.helper.act(helperAction(command)).then(
       (reply) =>

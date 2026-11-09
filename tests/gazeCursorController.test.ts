@@ -516,6 +516,20 @@ describe("CursorController", () => {
     expect(t.events).toContainEqual({ level: "info", event: "gaze_keyword_ignored", data: { reason: "bar" } });
   });
 
+  it("does not click when the launcher bar opens while the click cue shows", async () => {
+    let bar = false;
+    const t = await live({ barVisible: () => bar });
+    await look(t, { x: 100, y: 100 });
+    await say(t, "click_it");
+    bar = true;
+    t.advance(500);
+    await flush();
+    expect(t.helper.acts).toEqual([]);
+    expect(t.tracker.drawn?.pill).toBe("Cancelled");
+    expect(t.events).toContainEqual({ level: "info", event: "gaze_action", data: { command: "click", ok: false, reason: "cancelled" } });
+    expect(t.controller.on).toBe(true);
+  });
+
   it("with no face, says so, leaves the pointer where it is, and still acts there", async () => {
     const t = await live();
     await look(t, { x: 100, y: 100 });

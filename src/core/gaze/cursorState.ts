@@ -36,7 +36,8 @@ export type CursorEvent =
   /** The cue's timer ran out. */
   | { type: "cueDue" }
   | { type: "actionResult"; ok: true }
-  | { type: "actionResult"; ok: false; reason: "elevated" | "failed" }
+  /** `cancelled`: the click was dropped before it was sent (the launcher bar opened during the cue). */
+  | { type: "actionResult"; ok: false; reason: "elevated" | "failed" | "cancelled" }
   | { type: "tick" }
   | { type: "locked" }
   | { type: "displaysChanged" }

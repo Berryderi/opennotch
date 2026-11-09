@@ -1,16 +1,23 @@
 // Starts resources/gaze-cursor.ps1 as a hidden PowerShell child and wraps its pipes as a HelperProcess. Node
 // only (child_process); used by main and by the Windows-only script test.
 import { spawn } from "node:child_process";
+import path from "node:path";
 import readline from "node:readline";
 import type { HelperProcess } from "../core/gaze/cursorHelper";
 import { scrubError } from "../core/gaze/scrub";
 import type { Logger } from "../core/log";
 
+/**
+ * PowerShell by its full path: a bare "powershell.exe" is looked up in the app's folder and the current folder
+ * before System32, so a planted copy there would run instead (and this one sends input for the whole session).
+ */
+const POWERSHELL = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 /** PowerShell's own errors (a compile failure) are logged, at most this many lines per helper. */
 const MAX_STDERR_LINES = 5;
 
 export function spawnHelperProcess(script: string, ownerPid: number, log: Logger, profileDir: string): HelperProcess {
-  const child = spawn("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, String(ownerPid)], {
+  const child = spawn(POWERSHELL, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, String(ownerPid)], {
+    cwd: path.dirname(script),
     windowsHide: true,
     stdio: ["pipe", "pipe", "pipe"],
   });
