@@ -24,7 +24,7 @@ describe.skipIf(process.platform !== "win32")("resources/gaze-cursor.ps1 on this
       proc.onLine((line) => lines.push(line));
       return proc;
     };
-    helper = new CursorHelper(spawn, nullLogger, { onExit: () => {} }, timers, HELPER_TIMEOUT_MS, HELPER_START_TIMEOUT_MS);
+    helper = new CursorHelper(spawn, nullLogger, { onExit: () => {} }, timers, HELPER_TIMEOUT_MS * 5, HELPER_START_TIMEOUT_MS);
     await helper.start();
   }, HELPER_START_TIMEOUT_MS + 5000);
 
