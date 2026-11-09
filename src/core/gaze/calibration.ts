@@ -22,7 +22,7 @@ function isFiniteNumberArray(v: unknown): v is number[] {
   return Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === "number" && Number.isFinite(x));
 }
 
-function isValidFit(fit: unknown): fit is HeadFit {
+export function isValidFit(fit: unknown): fit is HeadFit {
   if (typeof fit !== "object" || fit === null) return false;
   const f = fit as Record<string, unknown>;
   if (!isFiniteNumberArray(f.mean) || !isFiniteNumberArray(f.std) || !isFiniteNumberArray(f.wx) || !isFiniteNumberArray(f.wy)) {
