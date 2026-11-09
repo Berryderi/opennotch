@@ -10,7 +10,7 @@ export function cueAnchor(snapped: Rect | null, pointer: Point, boxPx: number): 
   return { x: pointer.x - boxPx / 2, y: pointer.y - boxPx / 2, w: boxPx, h: boxPx };
 }
 
-/** The cue holds while the pointer is on its anchor, give or take `marginPx`. */
+/** The cue holds while the point is on its anchor, give or take `marginPx` (a small one for the hand's mouse, CUE_ESCAPE_PX for gaze). */
 export function cueHolds(anchor: Rect, pointer: Point, marginPx: number): boolean {
   return distanceToRect(pointer, anchor) <= marginPx;
 }
