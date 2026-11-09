@@ -5,6 +5,16 @@ import type { Logger } from "./log";
 import { currentPlatform, type Platform } from "./platform";
 import type { Entry } from "./types";
 
+/** Which gaze mode Ctrl+Alt+G starts: the pointer follows the head (cursor), or v1's desktop-icon highlight (icons). */
+export type GazeModeSetting = "cursor" | "icons";
+const GAZE_MODES: readonly string[] = ["cursor", "icons"] satisfies GazeModeSetting[];
+
+/**
+ * How long each gaze mode stays on without a voice command when the user hasn't set gazeIdleMs (the user's decision,
+ * 2026-09-29): icon mode keeps v1's 30 s; cursor mode needs time to read between clicks.
+ */
+export const GAZE_IDLE_DEFAULT_MS: Record<GazeModeSetting, number> = { icons: 30_000, cursor: 120_000 };
+
 export interface Website {
   name: string;
   url: string;
@@ -20,8 +30,10 @@ export interface Config {
   hotkey: string;
   /** Turns gaze mode on and off (Windows only). */
   gazeHotkey: string;
-  /** Gaze mode turns itself off after this long with no "open it". */
-  gazeIdleMs: number;
+  /** Gaze turns itself off after this long without a voice command. Absent: the mode's own default (gazeIdleMs()). */
+  gazeIdleMs?: number;
+  /** "cursor": the pointer follows the head in any app. "icons": v1's desktop-icon highlight. */
+  gazeMode: GazeModeSetting;
   /** Chrome profile folder or display name → nicknames; the first nickname becomes the label. */
   chromeProfiles: Record<string, string[]>;
   /** Profiles (folder, display name or nickname) offered when a website names none; empty = all. */
@@ -40,8 +52,7 @@ export function defaultConfig(platform: Platform, home: string = os.homedir(), u
   return {
     hotkey: "Control+Alt+Space",
     gazeHotkey: "Control+Alt+G",
-    // Short sessions keep the camera and microphone off most of the time.
-    gazeIdleMs: 30_000,
+    gazeMode: "cursor",
     chromeProfiles: {},
     personalProfiles: [],
     websites: [
@@ -106,7 +117,8 @@ export interface LoadedConfig {
 
 /**
  * The gaze keys are read by code that trusts their type: a non-string hotkey makes Electron's
- * globalShortcut throw, and a non-positive or non-number idle time turns gaze mode off after one tick.
+ * globalShortcut throw, and a non-positive or non-number idle time turns gaze mode off after one tick;
+ * and an unknown gazeMode would start neither mode.
  */
 function withValidGazeKeys(config: Config, defaults: Config, log: Logger): Config {
   const out = { ...config };
@@ -114,11 +126,21 @@ function withValidGazeKeys(config: Config, defaults: Config, log: Logger): Confi
     log.warn("config_value_invalid", { key: "gazeHotkey" });
     out.gazeHotkey = defaults.gazeHotkey;
   }
-  if (typeof out.gazeIdleMs !== "number" || !Number.isFinite(out.gazeIdleMs) || out.gazeIdleMs <= 0) {
+  // Absent is fine (each mode has its own default); present must be a positive, finite number of milliseconds.
+  if (out.gazeIdleMs !== undefined && (typeof out.gazeIdleMs !== "number" || !Number.isFinite(out.gazeIdleMs) || out.gazeIdleMs <= 0)) {
     log.warn("config_value_invalid", { key: "gazeIdleMs" });
-    out.gazeIdleMs = defaults.gazeIdleMs;
+    delete out.gazeIdleMs;
+  }
+  if (typeof out.gazeMode !== "string" || !GAZE_MODES.includes(out.gazeMode)) {
+    log.warn("config_value_invalid", { key: "gazeMode" });
+    out.gazeMode = defaults.gazeMode;
   }
   return out;
+}
+
+/** The idle time for the configured mode: the user's own gazeIdleMs if set, else that mode's default. */
+export function gazeIdleMs(config: Config): number {
+  return config.gazeIdleMs ?? GAZE_IDLE_DEFAULT_MS[config.gazeMode];
 }
 
 export function loadConfig(dir: string, log: Logger, platform: Platform = currentPlatform()): LoadedConfig {

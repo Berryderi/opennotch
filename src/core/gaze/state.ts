@@ -32,6 +32,8 @@ export type GazeEvent =
   | { type: "tick" }
   /** The keyword listener is ready: "open it" can be heard from now on. */
   | { type: "listening" }
+  /** The session locked (Win+L): the camera must not keep running behind the lock screen. */
+  | { type: "locked" }
   | { type: "fatalError"; error: string };
 
 export type GazeEffect =
@@ -64,7 +66,7 @@ function pathKind(path: string): "file" | "virtual" {
 }
 
 const gazeOn: GazeEffect = { type: "log", event: "gaze_on", fields: {} };
-const gazeOff = (reason: "toggle" | "idle" | "opened" | "error"): GazeEffect => ({ type: "log", event: "gaze_off", fields: { reason } });
+const gazeOff = (reason: "toggle" | "idle" | "opened" | "error" | "locked"): GazeEffect => ({ type: "log", event: "gaze_off", fields: { reason } });
 
 /** Turns off after a calibration failure or a fatal sensor error: same effects either way. */
 function offWithError(error: string): StepResult {
@@ -145,6 +147,11 @@ function onTick(state: GazeState, now: number, opts: StepOpts): StepResult {
   return { state: initialGazeState(), effects: [{ type: "stopSensors" }, gazeOff("idle")] };
 }
 
+function onLocked(state: GazeState): StepResult {
+  if (state.mode === "off") return { state, effects: [] };
+  return { state: initialGazeState(), effects: [{ type: "stopSensors" }, gazeOff("locked")] };
+}
+
 function onFatalError(state: GazeState, event: Extract<GazeEvent, { type: "fatalError" }>): StepResult {
   if (state.mode === "off") return { state, effects: [] };
   return offWithError(event.error);
@@ -171,6 +178,8 @@ export function step(state: GazeState, event: GazeEvent, now: number, opts: Step
       return onTick(state, now, opts);
     case "listening":
       return onListening(state, now);
+    case "locked":
+      return onLocked(state);
     case "fatalError":
       return onFatalError(state, event);
   }

@@ -6,7 +6,7 @@ import { autostartEntry, autostartFile, isAutostartEnabled, setAutostart } from 
 import { buildCatalog } from "./core/catalog";
 import { findBrowser } from "./core/catalog/chrome";
 import { CatalogIndex, toWire } from "./core/catalogIndex";
-import { appDataDir, loadConfig, type Config } from "./core/config";
+import { appDataDir, gazeIdleMs, loadConfig, type Config } from "./core/config";
 import { loadLlamaEmbedder } from "./core/llamaEmbedder";
 import { type Embedder, LocalJudge, VectorCache } from "./core/localJudge";
 import { MATCH_MODEL, matchModelDir, matchModelFile } from "./core/matchModel";
@@ -105,7 +105,7 @@ function gazeController(
     log,
     aimTest,
     hotkey: config.gazeHotkey,
-    idleMs: config.gazeIdleMs,
+    idleMs: gazeIdleMs(config),
     profileDir: os.homedir(),
     now: Date.now,
     every: (ms, fn) => {

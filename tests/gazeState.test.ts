@@ -148,6 +148,19 @@ describe("idle timeout", () => {
   });
 });
 
+describe("locked", () => {
+  it.each(["calibrating", "recentring", "on", "opening"] as const)("%s + locked -> off, stops sensors, logs gaze_off(locked)", (mode) => {
+    const state: GazeState = { mode, highlight: null, idleSince: 0, openingPath: mode === "opening" ? "C:\\a.lnk" : null };
+    const { state: next, effects } = step(state, { type: "locked" }, 500, opts(true));
+    expect(next).toEqual(initialGazeState());
+    expect(effects).toEqual([{ type: "stopSensors" }, { type: "log", event: "gaze_off", fields: { reason: "locked" } }]);
+  });
+
+  it("off + locked: nothing", () => {
+    expect(step(initialGazeState(), { type: "locked" }, 0, opts(true))).toEqual({ state: initialGazeState(), effects: [] });
+  });
+});
+
 describe("recalibrate", () => {
   it("from off: turns on (starts sensors, logs gaze_on) and goes to calibrating", () => {
     const { state, effects } = step(initialGazeState(), { type: "recalibrate" }, 0, opts(true));

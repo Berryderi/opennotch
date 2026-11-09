@@ -155,6 +155,11 @@ export class GazeController {
     this.dispatch({ type: "recalibrate" });
   }
 
+  /** The session locked (Win+L): gaze turns off, so the camera never runs behind the lock screen. */
+  locked(): void {
+    this.dispatch({ type: "locked" });
+  }
+
   /** On quit: sensors off without going through the state machine's reasons. */
   stop(): void {
     if (!this.on) return;
