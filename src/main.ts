@@ -13,7 +13,7 @@ import { MATCH_MODEL, matchModelDir, matchModelFile } from "./core/matchModel";
 import { guardedFetch, hostOf, localPageUrl, pinnedModelUrl } from "./core/netGuard";
 import { calibrationFile, loadCalibration, saveCalibration } from "./core/gaze/calibration";
 import { desktopIconsScript, readDesktopIcons, toPrimaryWindow } from "./core/gaze/icons";
-import type { KwsWorkerHandle } from "./core/gaze/keyword";
+import type { KeywordSet, KwsWorkerHandle } from "./core/gaze/keyword";
 import { gazeMenuItems } from "./core/gaze/menu";
 import { FACE_MODEL, faceModelDir, kwsModelDir } from "./core/gaze/models";
 import { launchAll, spawnDetached } from "./core/launch";
@@ -74,9 +74,9 @@ function localEmbedder(dataDir: string, netFetch: typeof fetch, log: Logger): ()
   };
 }
 
-/** The "open it" spotter as a separate process, like the voice worker. */
-function spawnKeywordWorker(modelDir: string): KwsWorkerHandle {
-  const child = utilityProcess.fork(path.join(__dirname, "kwsWorker.js"), [modelDir], { serviceName: "jev-launcher keyword", stdio: "ignore" });
+/** The keyword spotter as a separate process, like the voice worker. */
+function spawnKeywordWorker(modelDir: string, set: KeywordSet): KwsWorkerHandle {
+  const child = utilityProcess.fork(path.join(__dirname, "kwsWorker.js"), [modelDir, set], { serviceName: "jev-launcher keyword", stdio: "ignore" });
   return {
     postMessage: (message) => child.postMessage(message),
     onMessage: (callback) => child.on("message", callback),
@@ -121,7 +121,7 @@ function gazeController(
     downloadModel: (model) => downloadModel(modelDir(model), netFetch, () => {}, model),
     removeCorruptFiles: (model) => removeCorruptFiles(modelDir(model), model),
     createOverlay: (onFailed) => overlayPort({ log, roots, aimTest, profileDir: os.homedir(), onFailed }),
-    spawnKeywordWorker: () => spawnKeywordWorker(kwsModelDir(dataDir)),
+    spawnKeywordWorker: () => spawnKeywordWorker(kwsModelDir(dataDir), "icons"),
     opener: {
       openPath: (p) => shell.openPath(p),
       run: (cmd) => spawnDetached(cmd, (err) => log.error("gaze_spawn_failed", { file: cmd.file, error: String(err) })),

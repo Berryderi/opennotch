@@ -1,10 +1,11 @@
 /**
- * Hearing "open it" in gaze mode: the listener that runs inside the keyword worker (utilityProcess,
+ * Hearing gaze mode's phrases ("open it" in icon mode, six in cursor mode): the listener that runs inside the keyword worker (utilityProcess,
  * src/gaze/kwsWorker.ts) and the handle main uses to start, feed and stop that worker. Both take
  * their native / Electron parts injected, so they are tested without either.
  */
 import path from "node:path";
 import type { Logger } from "../log";
+import type { CursorCommand } from "./commands";
 import { SAMPLE_RATE } from "../voice";
 import { KWS_MODEL } from "./models";
 import { scrubError } from "./scrub";
@@ -21,6 +22,52 @@ export const KEYWORD = "open_it";
  * (tokens.txt): "open it" is `▁O P EN ▁IT`; `@open_it` is what the spotter reports when it hears them.
  */
 export const KEYWORDS_LINE = `▁O P EN ▁IT @${KEYWORD}`;
+
+/** Which phrases the spotter listens for: icon mode's "open it" alone (v1, unchanged), or cursor mode's six. */
+export type KeywordSet = "icons" | "cursor";
+const KEYWORD_SETS: readonly string[] = ["icons", "cursor"] satisfies KeywordSet[];
+
+export function isKeywordSet(value: unknown): value is KeywordSet {
+  return typeof value === "string" && KEYWORD_SETS.includes(value);
+}
+
+/** What each cursor-mode keyword does. "open it" stays from icon mode, as a double click. */
+export const CURSOR_KEYWORDS = {
+  click_it: "click",
+  double_click: "double",
+  open_it: "double",
+  right_click: "right",
+  scroll_down: "scrollDown",
+  scroll_up: "scrollUp",
+} as const satisfies Record<string, CursorCommand>;
+
+/** A name the spotter reports. Icon mode can only ever report `open_it` (KEYWORD). */
+export type KeywordName = keyof typeof CURSOR_KEYWORDS;
+
+export function isKeywordName(value: unknown): value is KeywordName {
+  return typeof value === "string" && Object.hasOwn(CURSOR_KEYWORDS, value);
+}
+
+/**
+ * Cursor mode's six phrases, one per line. Each line has the BPE tokens from the model's own bpe.model (checked
+ * 2026-09-29: "open it" gives v1's tokens), then `:boost` and `#threshold` for that phrase (tuned on synthetic
+ * speech in the spike, 2026-11-09: boost 0.25, threshold 0.4 passed >=24/30 onsets with no false hits), then
+ * `@name`, what the spotter reports. Two words each: a lone "open" misfired 9 times in an hour of the user's
+ * normal life.
+ */
+const CURSOR_KEYWORD_LINES = [
+  "▁C LI CK ▁IT :0.25 #0.4 @click_it",
+  "▁DO U B LE ▁C LI CK :0.25 #0.4 @double_click",
+  "▁O P EN ▁IT :0.25 #0.4 @open_it",
+  "▁RIGHT ▁C LI CK :0.25 #0.4 @right_click",
+  "▁S C RO LL ▁DOWN :0.25 #0.4 @scroll_down",
+  "▁S C RO LL ▁UP :0.25 #0.4 @scroll_up",
+] as const;
+
+/** The keyword buffer for a set: v1's line for icon mode, the six lines for cursor mode. */
+export function keywordsLine(set: KeywordSet): string {
+  return set === "icons" ? KEYWORDS_LINE : CURSOR_KEYWORD_LINES.join("\n");
+}
 /**
  * Bonus per keyword token, below sherpa-onnx's default 1.0 on purpose. For "open it" on synthetic speech
  * (2 voices × 30 start offsets) 0.1–0.5 all heard it at 27/30 with no false hits in 300 negative trials
@@ -42,8 +89,9 @@ const modelFile = (dir: string, prefix: string): string => {
   return path.join(dir, f.name);
 };
 
-/** sherpa-onnx `KeywordSpotter` config for KWS_MODEL in `dir`. The keyword list is passed in memory, so nothing is written to the model folder. */
-export function spotterConfig(dir: string) {
+/** sherpa-onnx `KeywordSpotter` config for KWS_MODEL in `dir`, listening for `set`. The keywords are passed in memory, so nothing is written to the model folder. */
+export function spotterConfig(dir: string, set: KeywordSet = "icons") {
+  const keywords = keywordsLine(set);
   return {
     featConfig: { sampleRate: SAMPLE_RATE, featureDim: FEATURE_DIM },
     modelConfig: {
@@ -53,8 +101,8 @@ export function spotterConfig(dir: string) {
       provider: "cpu",
       debug: 0,
     },
-    keywordsBuf: KEYWORDS_LINE,
-    keywordsBufSize: Buffer.byteLength(KEYWORDS_LINE, "utf8"),
+    keywordsBuf: keywords,
+    keywordsBufSize: Buffer.byteLength(keywords, "utf8"),
     keywordsScore: KEYWORDS_SCORE,
     keywordsThreshold: KEYWORDS_THRESHOLD,
     numTrailingBlanks: NUM_TRAILING_BLANKS,
@@ -105,7 +153,7 @@ export interface KwsRequest {
   samples: Float32Array;
 }
 
-export type KwsReply = { type: "ready" } | { type: "keyword"; keyword: typeof KEYWORD } | { type: "error"; error: string };
+export type KwsReply = { type: "ready" } | { type: "keyword"; keyword: KeywordName } | { type: "error"; error: string };
 
 /** The keyword worker as main sees it; `utilityProcess` in the app, a fake in tests. */
 export interface KwsWorkerHandle {
@@ -118,7 +166,8 @@ export interface KwsWorkerHandle {
 export interface KeywordEvents {
   /** The model loaded; "open it" can be heard from now on. */
   onReady(): void;
-  onKeyword(keyword: typeof KEYWORD): void;
+  /** A phrase was heard: always "open it" (open_it) in icon mode. */
+  onKeyword(keyword: KeywordName): void;
   /** The worker could not load the model; it exits next. */
   onError(error: string): void;
   /** The worker ended without being stopped. Not restarted: gaze mode decides what to do. */
