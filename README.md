@@ -130,6 +130,35 @@ then on, any phrase with "brightspace" only looks at that site's pages, so "engl
 one to see the word and its site, and press **Delete** to forget it. Learned words live in
 `words.json` next to `config.json`; Tray → Forget all corrections clears them too.
 
+### Gaze (Windows)
+
+**Ctrl+Alt+G** (or the tray) turns gaze on and off. It is off by default and never starts at login; the camera and
+microphone are on only while it is on. The first time, it downloads two pinned models (face landmarks, keyword
+spotter), each checked against its published SHA-256.
+
+**Cursor mode** (the default): the real mouse pointer follows your head across both monitors and snaps to the nearest
+button, link, tab, menu item, list item or desktop icon that Windows UI Automation reports (within 76 px). Say:
+
+| Say | Does |
+|---|---|
+| "click it" | left click (after a 0.5 s "clicking…" ring; move your head off the target to cancel) |
+| "double click" or "open it" | double click (same ring) |
+| "right click" | right click (same ring) |
+| "scroll down" / "scroll up" | scroll the window under the pointer |
+
+Moving the physical mouse always wins: gaze lets go and takes the pointer back 1.5 s after the mouse is still. Gaze
+turns off after 2 minutes without a command, when the PC locks, or when the screens change. Windows does not let a
+normal app click in admin windows; the pill says so instead. Calibration: point your nose at 5 dots on each screen,
+once; each start then re-centres on one dot for 1 s. Tray > Recalibrate gaze redoes it. UI Automation is read for
+rectangles and control types only; no names, titles or text are read into logs.
+
+**Icon mode** (`"gazeMode": "icons"` in `config.json`): the first version, which highlights the desktop icon you point at;
+say "open it". Turns off after 30 s without a command.
+
+Settings: `gazeHotkey` (default `Control+Alt+G`), `gazeMode` (`cursor` or `icons`), `gazeIdleMs` (optional; overrides both
+modes' idle time). Aim test: start the app with `--gaze-aim-test` (two windows with buttons of three sizes; Space
+selects; each run is saved as `logs\gaze-aim2-<time>.json`). Ubuntu: not available.
+
 ## Settings — `config.json`
 
 In `%APPDATA%\jev-launcher\` on Windows, `~/.config/jev-launcher/` on Ubuntu. A new device starts
