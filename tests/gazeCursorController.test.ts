@@ -416,6 +416,66 @@ describe("CursorController", () => {
     expect(t.helper.acts).toEqual([]);
   });
 
+  it("forgets what it snapped to once an action has changed the screen, even with a still head", async () => {
+    const t = await live();
+    t.helper.items = [BUTTON];
+    await look(t, { x: -990, y: 90 });
+    await look(t, { x: -991, y: 91 });
+    expect(t.secondary.drawn?.ring).not.toBeNull();
+    t.helper.items = []; // the page scrolled: the button is gone
+    await say(t, "scroll_down");
+    t.advance(200);
+    await look(t, { x: -991, y: 91 }); // the head has not moved
+    await look(t, { x: -991, y: 91 });
+    expect(t.secondary.drawn?.ring).toBeNull();
+    expect(t.helper.pointer).toEqual({ x: -991, y: 91 });
+  });
+
+  it("looks the screen up again after a while even if the head is still", async () => {
+    const t = await live();
+    t.helper.items = [];
+    await look(t, { x: -990, y: 90 });
+    await look(t, { x: -990, y: 90 });
+    expect(t.secondary.drawn?.ring).toBeNull();
+    t.helper.items = [BUTTON]; // a dialog opened under the gaze
+    t.clock.t += 1000;
+    await look(t, { x: -990, y: 90 });
+    await look(t, { x: -990, y: 90 });
+    expect(t.secondary.drawn?.ring).toEqual({ x: 920, y: 97, w: 24, h: 24 });
+  });
+
+  it("sends the pointer to the nearest display point when a snapped button is half off the screen", async () => {
+    const t = await live();
+    t.helper.items = [{ t: "Button", x: 1910, y: 300, w: 40, h: 24 }]; // centre x = 1930, right of the primary
+    await look(t, { x: 1915, y: 310 });
+    await look(t, { x: 1915, y: 311 });
+    expect(t.helper.pointer.x).toBeLessThan(1920);
+  });
+
+  it("does not click where the hand left the mouse when the face is lost during the cue", async () => {
+    const t = await live();
+    t.helper.items = [BUTTON];
+    await look(t, { x: -990, y: 90 });
+    await look(t, { x: -991, y: 91 });
+    await say(t, "click_it");
+    t.helper.pointer = { x: 300, y: 300 }; // the user looked away and grabbed the mouse: no face frames arrive
+    t.advance(500);
+    await flush();
+    expect(t.helper.acts).toEqual([]);
+    expect(t.events).toContainEqual({ level: "info", event: "gaze_action", data: { command: "click", ok: false, reason: "cancelled" } });
+  });
+
+  it("still clicks after the pointer check when the hand did not move", async () => {
+    const t = await live();
+    t.helper.items = [BUTTON];
+    await look(t, { x: -990, y: 90 });
+    await look(t, { x: -991, y: 91 });
+    await say(t, "click_it");
+    t.advance(500);
+    await flush();
+    expect(t.helper.acts).toEqual(["click"]);
+  });
+
   it("scrolls at once, by the configured notches", async () => {
     const t = await live();
     await look(t, { x: 100, y: 100 });

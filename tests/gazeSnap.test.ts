@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { distanceToRect, pointerTarget, sameRect, snapTarget, type Clickable } from "../src/core/gaze/snap";
+import { distanceToRect, pointerTarget, sameRect, SnapDwell, snapTarget, type Clickable } from "../src/core/gaze/snap";
 
 const R = 76;
 const H = 0.2;
@@ -80,5 +80,44 @@ describe("pointerTarget and sameRect", () => {
   it("compares rectangles by value", () => {
     expect(sameRect({ x: 1, y: 2, w: 3, h: 4 }, { x: 1, y: 2, w: 3, h: 4 })).toBe(true);
     expect(sameRect({ x: 1, y: 2, w: 3, h: 4 }, { x: 1, y: 2, w: 4, h: 4 })).toBe(false);
+  });
+});
+
+describe("snapTarget holdPx", () => {
+  const a = item(0, 0);
+  const b = item(32, 0);
+  it("keeps the current item while the point is within holdPx of it, even inside a neighbour", () => {
+    expect(snapTarget([a, b], { x: 40, y: 12 }, a, R, H)?.rect).toEqual(b.rect); // no hold: 16 vs 0
+    expect(snapTarget([a, b], { x: 40, y: 12 }, a, R, H, 20)?.rect).toEqual(a.rect);
+    expect(snapTarget([a, b], { x: 50, y: 12 }, a, R, H, 20)?.rect).toEqual(b.rect); // 26 px outside a
+  });
+});
+
+describe("SnapDwell", () => {
+  const a = item(0, 0);
+  const b = item(32, 0);
+  const choose = (d: SnapDwell, at: number, current: Clickable | null, x: number): Clickable | null => d.choose([a, b], { x, y: 12 }, current, at, R, H, 0, 200);
+  it("moves to another item only after it has been the choice for the dwell time", () => {
+    const d = new SnapDwell();
+    expect(choose(d, 0, a, 50)?.rect).toEqual(a.rect);
+    expect(choose(d, 100, a, 50)?.rect).toEqual(a.rect);
+    expect(choose(d, 200, a, 50)?.rect).toEqual(b.rect);
+  });
+  it("a frame that goes back to the current item restarts the wait", () => {
+    const d = new SnapDwell();
+    choose(d, 0, a, 50);
+    choose(d, 150, a, 10);
+    expect(choose(d, 250, a, 50)?.rect).toEqual(a.rect);
+    expect(choose(d, 450, a, 50)?.rect).toEqual(b.rect);
+  });
+  it("replaces an item the lookup no longer has at once, and snaps from nothing at once", () => {
+    const d = new SnapDwell();
+    expect(d.choose([b], { x: 40, y: 12 }, a, 0, R, H, 0, 200)?.rect).toEqual(b.rect);
+    expect(d.choose([a, b], { x: 10, y: 12 }, null, 0, R, H, 0, 200)?.rect).toEqual(a.rect);
+  });
+  it("narrows from a container to the item inside it at once", () => {
+    const row = item(0, 0, 260, 40, "ListItem");
+    const inner = item(230, 8);
+    expect(new SnapDwell().choose([row, inner], { x: 240, y: 20 }, row, 0, R, H, 0, 200)?.rect).toEqual(inner.rect);
   });
 });

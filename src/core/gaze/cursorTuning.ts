@@ -10,6 +10,12 @@ export const SNAP_HYSTERESIS = 0.2;
 export const UIA_RATE_HZ = 10;
 /** A lookup is repeated only once the gaze point has moved this far from the last one (physical px). */
 export const NEAR_MOVE_PX = 8;
+/** A still head repeats the lookup after this long anyway, so a changed screen (a dialog, a scroll) is noticed. */
+export const LOOKUP_REFRESH_MS = 800;
+/** The gaze point must be this far outside the snapped item before another may take the snap (physical px): head wobble must not flip it. */
+export const SNAP_HOLD_PX = 14;
+/** Another item must stay the choice this long before the snap moves to it (ms): one noisy frame must not move the pointer. */
+export const SNAP_DWELL_MS = 200;
 /** The physical mouse must be still this long before gaze takes the pointer back. [[HAND_RELEASE_MS]] */
 export const HAND_RELEASE_MS = 1500;
 /** How long the "clicking…" cue shows before a click happens. [[CLICK_CUE_MS]] */

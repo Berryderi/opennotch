@@ -16,8 +16,11 @@ import {
   HAND_RELEASE_MS,
   HELPER_START_TIMEOUT_MS,
   HELPER_TIMEOUT_MS,
+  LOOKUP_REFRESH_MS,
   NEAR_MOVE_PX,
   SCROLL_NOTCHES,
+  SNAP_DWELL_MS,
+  SNAP_HOLD_PX,
   SNAP_HYSTERESIS,
   SNAP_RADIUS_PX,
   UIA_RATE_HZ,
@@ -31,7 +34,7 @@ import { FACE_MODEL, KWS_MODEL } from "../core/gaze/models";
 import type { Point } from "../core/gaze/pointer";
 import { parseAudio, parseCalibrateFailed, parseGazeError, parseRecentred, type GazeErrorStage } from "../core/gaze/protocol";
 import { scrubError } from "../core/gaze/scrub";
-import { pointerTarget, snapTarget, type Clickable } from "../core/gaze/snap";
+import { pointerTarget, SnapDwell, type Clickable } from "../core/gaze/snap";
 import type { OverlayPort } from "./controller";
 import { CursorAim, type Aim2Record, type AimWindowPort } from "./cursorAim";
 import { ModelDownloads, type ModelDeps } from "./modelDownloads";
@@ -126,8 +129,9 @@ interface Session {
   items: Clickable[];
   lookup: { busy: boolean; at: Point | null; lastAt: number };
   snapped: Clickable | null;
+  dwell: SnapDwell;
   hand: HandGuard;
-  move: { busy: boolean; pending: Point | null };
+  move: { busy: boolean; pending: Point | null; after: (() => void)[] };
   /** The last picture sent to each display, so an unchanged one isn't sent again (the point comes ~30 times a second). */
   drawn: Map<number, string>;
   stats: { lookups: number; lookupMsTotal: number; lookupMsMax: number; lookupFailures: number; blockedMoves: number; handTakeovers: number };
@@ -309,8 +313,9 @@ export class CursorController {
       items: [],
       lookup: { busy: false, at: null, lastAt: Number.NEGATIVE_INFINITY },
       snapped: null,
+      dwell: new SnapDwell(),
       hand: new HandGuard(HAND_RELEASE_MS),
-      move: { busy: false, pending: null },
+      move: { busy: false, pending: null, after: [] },
       drawn: new Map(),
       stats: { lookups: 0, lookupMsTotal: 0, lookupMsMax: 0, lookupFailures: 0, blockedMoves: 0, handTakeovers: 0 },
     };
@@ -468,6 +473,8 @@ export class CursorController {
     if (this.state.mode !== "on") return;
     if (at === null) {
       s.noFace = true;
+      // No face frames means no moves, so nothing would notice the hand take the mouse: look for it.
+      this.watchHand(s);
       this.redraw(s);
       return;
     }
@@ -475,18 +482,20 @@ export class CursorController {
     const p = clampToLayout(s.layout, at);
     s.gaze = p;
     this.lookUp(s, p);
-    s.snapped = snapTarget(s.items, p, s.snapped, SNAP_RADIUS_PX, SNAP_HYSTERESIS);
-    const target = roundPoint(pointerTarget(s.snapped, p));
+    s.snapped = s.dwell.choose(s.items, p, s.snapped, this.deps.now(), SNAP_RADIUS_PX, SNAP_HYSTERESIS, SNAP_HOLD_PX, SNAP_DWELL_MS);
+    // UI Automation reports a button's whole rectangle, even the part off the screen: its centre may be off every display.
+    const target = roundPoint(clampToLayout(s.layout, pointerTarget(s.snapped, p)));
     this.moveTo(s, target);
     // A waiting click holds while the pointer stays on its target: gaze's target, or the hand's position while it holds the mouse.
     this.dispatch({ type: "pointer", at: s.hand.holding ? (s.hand.pointer() ?? target) : target });
   }
 
-  /** At most UIA_RATE_HZ lookups a second, one at a time, and only once the gaze point has moved. */
+  /** At most UIA_RATE_HZ lookups a second, one at a time, and only once the gaze point has moved (or LOOKUP_REFRESH_MS has passed). */
   private lookUp(s: Session, p: Point): void {
     const now = this.deps.now();
     if (!s.helperReady || s.lookup.busy || now - s.lookup.lastAt < MS_PER_SECOND / UIA_RATE_HZ) return;
-    if (s.lookup.at && Math.hypot(p.x - s.lookup.at.x, p.y - s.lookup.at.y) < NEAR_MOVE_PX) return;
+    // A still gaze repeats the lookup after LOOKUP_REFRESH_MS, since the screen under it may have changed.
+    if (s.lookup.at && now - s.lookup.lastAt < LOOKUP_REFRESH_MS && Math.hypot(p.x - s.lookup.at.x, p.y - s.lookup.at.y) < NEAR_MOVE_PX) return;
     const at = roundPoint(p);
     s.lookup.busy = true;
     s.lookup.lastAt = now;
@@ -510,8 +519,12 @@ export class CursorController {
   }
 
   /** One move in flight at a time; a newer target waits and replaces any older one still waiting. */
-  private moveTo(s: Session, target: Point): void {
-    if (!s.helperReady) return;
+  private moveTo(s: Session, target: Point, done?: () => void): void {
+    if (!s.helperReady) {
+      done?.();
+      return;
+    }
+    if (done) s.move.after.push(done);
     if (s.move.busy) {
       s.move.pending = target;
       return;
@@ -525,6 +538,7 @@ export class CursorController {
         this.whenCurrent(s, () => {
           s.move.busy = false;
           s.move.pending = null;
+          this.flushAfter(s);
           // A UAC prompt or another secure desktop: nothing can move the pointer there for now. Not fatal.
           if (err instanceof HelperError && err.reason === "blocked") {
             if (s.stats.blockedMoves++ === 0) this.deps.log.warn("gaze_move_blocked", {});
@@ -549,6 +563,26 @@ export class CursorController {
     const next = s.move.pending;
     s.move.pending = null;
     if (next && this.session === s) this.moveTo(s, next);
+    else this.flushAfter(s);
+  }
+
+  private flushAfter(s: Session): void {
+    const waiting = s.move.after;
+    s.move.after = [];
+    for (const fn of waiting) fn();
+  }
+
+  /**
+   * Asks the helper where the pointer is, through a guarded move to where gaze last put it: if the hand has moved it, the helper
+   * refuses, the guard sees the takeover and a waiting click is cancelled. (`pos` alone would always read as the hand holding.)
+   */
+  private watchHand(s: Session, done?: () => void): void {
+    const at = s.hand.pointer();
+    if (!at) {
+      done?.();
+      return;
+    }
+    this.moveTo(s, at, done);
   }
 
   private onKeyword(s: Session, keyword: KeywordName): void {
@@ -576,7 +610,8 @@ export class CursorController {
     if (!s) return;
     s.cancelCueTimer?.();
     s.cue = { anchor, ms, id: ++this.cueIds };
-    s.cancelCueTimer = this.deps.after(ms, () => this.whenCurrent(s, () => this.dispatch({ type: "cueDue" })));
+    // Before the click, make sure the hand has not taken the mouse while no face frames were arriving.
+    s.cancelCueTimer = this.deps.after(ms, () => this.whenCurrent(s, () => this.watchHand(s, () => this.whenCurrent(s, () => this.dispatch({ type: "cueDue" })))));
   }
 
   private hideCue(): void {
@@ -593,9 +628,14 @@ export class CursorController {
     s.aim?.acted();
     s.helper.act(helperAction(command)).then(
       (reply) =>
-        this.whenCurrent(s, () =>
-          this.dispatch(reply.ok ? { type: "actionResult", ok: true } : { type: "actionResult", ok: false, reason: reply.reason === "elevated" ? "elevated" : "failed" }),
-        ),
+        this.whenCurrent(s, () => {
+          // The screen has probably changed (a scroll, a dialog): what was found under the gaze is stale.
+          s.lookup.at = null;
+          s.items = [];
+          s.snapped = null;
+          s.dwell.reset();
+          this.dispatch(reply.ok ? { type: "actionResult", ok: true } : { type: "actionResult", ok: false, reason: reply.reason === "elevated" ? "elevated" : "failed" });
+        }),
       (err: unknown) =>
         this.whenCurrent(s, () => {
           this.deps.log.error("gaze_helper_failed", { stage: "act", error: this.scrub(err) });
@@ -622,6 +662,7 @@ export class CursorController {
 
   private onTick(s: Session): void {
     if (s.message && this.deps.now() >= s.message.until) s.message = null;
+    this.watchHand(s);
     this.dispatch({ type: "tick" });
   }
 
