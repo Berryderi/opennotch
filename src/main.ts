@@ -34,6 +34,7 @@ import { MAX_LISTEN_MS, MODEL_LOAD_FAILED, SAMPLE_RATE, VoiceEngine, type Worker
 import { downloadModel, modelReady, removeCorruptFiles, voiceModelDir, type VoiceModel } from "./core/voiceModel";
 import { GazeController, type GazeControllerDeps } from "./gaze/controller";
 import { CursorController, type CursorControllerDeps } from "./gaze/cursorController";
+import { aimWindowPort } from "./gaze/aimWindow";
 import { spawnHelperProcess } from "./gaze/helperProcess";
 import { overlayPort, registerGazeScheme } from "./gaze/overlay";
 
@@ -166,7 +167,7 @@ function currentLayout(): Layout {
 }
 
 /** Cursor mode's real parts: an overlay per display, the pointer helper, the keyword worker (six phrases), pinned downloads. */
-function cursorController(dataDir: string, config: Config, netFetch: typeof fetch, log: Logger, ui: Pick<CursorControllerDeps, "onChange" | "notify" | "barVisible">): CursorController {
+function cursorController(dataDir: string, config: Config, netFetch: typeof fetch, log: Logger, aimTest: boolean, ui: Pick<CursorControllerDeps, "onChange" | "notify" | "barVisible">): CursorController {
   const roots = gazeRoots(dataDir);
   const calibration = cursorCalibrationFile(dataDir);
   const profileDir = os.homedir();
@@ -188,7 +189,7 @@ function cursorController(dataDir: string, config: Config, netFetch: typeof fetc
       return () => clearTimeout(timer);
     },
     layout: currentLayout,
-    // Always click-through (aimTest false); the tracker alone gets the camera and the microphone.
+    // Always click-through (aimTest false: the aim windows are separate); the tracker alone gets the camera, and the microphone unless this is the aim test.
     createOverlay: (display, role, onFailed) =>
       overlayPort<CursorMainToPage, CursorPageToMain>({
         log,
@@ -200,8 +201,11 @@ function cursorController(dataDir: string, config: Config, netFetch: typeof fetc
         page: `cursor.html?role=${role}`,
         preload: "gazeCursorPreload.js",
         tracker: role === "tracker",
-        audio: true,
+        audio: !aimTest,
       }),
+    aimTest,
+    createAimWindow: (display, onFailed) => aimWindowPort({ log, roots, profileDir, bounds: display.dip, onFailed }),
+    saveAimResult: (fileName, record) => writeFileSync(path.join(dataDir, "logs", fileName), JSON.stringify(record, null, 2)),
     spawnKeywordWorker: () => spawnKeywordWorker(kwsModelDir(dataDir), "cursor"),
     // The helper leaves the launcher's own windows out of its lookups by this process id.
     spawnHelper: () => spawnHelperProcess(cursorHelperScript(app.getAppPath()), process.pid, log, profileDir),
@@ -462,7 +466,7 @@ async function start(): Promise<void> {
     barVisible: () => !win.isDestroyed() && win.isVisible(),
   };
   // Read once here: switching gazeMode takes a restart.
-  const gaze: GazeMode = config.gazeMode === "icons" ? gazeController(dataDir, config, netFetch, log, aimTest, gazeUi) : cursorController(dataDir, config, netFetch, log, gazeUi);
+  const gaze: GazeMode = config.gazeMode === "icons" ? gazeController(dataDir, config, netFetch, log, aimTest, gazeUi) : cursorController(dataDir, config, netFetch, log, aimTest, gazeUi);
   // Both modes turn off on lock (the user's decision, 2026-09-29): the camera never runs behind the lock screen. Only
   // cursor mode reacts to the screens changing: a new layout would leave its calibration and overlays wrong.
   powerMonitor.on("lock-screen", () => gaze.locked());

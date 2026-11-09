@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { AimMainToPage, AimPageToMain } from "../src/core/gaze/aim2";
 import { CURSOR_CALIBRATION_VERSION, type CursorCalibration } from "../src/core/gaze/cursorCalibration";
 import type { HelperProcess } from "../src/core/gaze/cursorHelper";
 import type { CursorMainToPage, CursorPageToMain, DrawPayload, OverlayRole } from "../src/core/gaze/cursorProtocol";
@@ -8,6 +9,7 @@ import { FEATURE_COUNT } from "../src/core/gaze/features";
 import type { KwsReply, KwsRequest, KwsWorkerHandle } from "../src/core/gaze/keyword";
 import type { Point } from "../src/core/gaze/pointer";
 import type { Logger } from "../src/core/log";
+import type { Aim2Record, AimWindowPort } from "../src/gaze/cursorAim";
 import { CursorController, type CursorControllerDeps, type CursorOverlayPort } from "../src/gaze/cursorController";
 
 const identity = (r: Rectangle): Rectangle => r;
@@ -28,6 +30,28 @@ const PROFILE = "C:\\Users\\casey";
 /** A 24 px button on the secondary display. */
 const BUTTON = { t: "Button", x: -1000, y: 100, w: 24, h: 24 };
 const ON_PILL = "Gaze on · say click it · Ctrl+Alt+G to stop";
+
+class FakeAimWindow implements AimWindowPort {
+  sent: [keyof AimMainToPage, unknown][] = [];
+  closed = false;
+  private listeners = new Map<string, (raw: unknown) => void>();
+  constructor(
+    readonly display: LayoutDisplay,
+    readonly onFailed: (error: string) => void,
+  ) {}
+  send<K extends keyof AimMainToPage>(channel: K, payload: AimMainToPage[K]): void {
+    this.sent.push([channel, payload]);
+  }
+  on(channel: keyof AimPageToMain, listener: (raw: unknown) => void): void {
+    this.listeners.set(channel, listener);
+  }
+  close(): void {
+    this.closed = true;
+  }
+  emit(channel: keyof AimPageToMain, raw: unknown): void {
+    this.listeners.get(channel)?.(raw);
+  }
+}
 
 class FakeOverlay implements CursorOverlayPort {
   sent: [keyof CursorMainToPage, unknown][] = [];
@@ -146,6 +170,7 @@ class FakeHelper implements HelperProcess {
 interface Setup {
   calibration?: CursorCalibration | null;
   barVisible?: () => boolean;
+  aimTest?: boolean;
 }
 
 function setup(opts: Setup = {}) {
@@ -161,6 +186,8 @@ function setup(opts: Setup = {}) {
   const overlays: FakeOverlay[] = [];
   const workers: FakeWorker[] = [];
   const helpers: FakeHelper[] = [];
+  const aimWindows: FakeAimWindow[] = [];
+  const aimSaves: Aim2Record[] = [];
   const saved: CursorCalibration[] = [];
   const changes: boolean[] = [];
   const notices: string[] = [];
@@ -204,6 +231,13 @@ function setup(opts: Setup = {}) {
     onChange: (on) => void changes.push(on),
     notify: (text) => void notices.push(text),
     barVisible: opts.barVisible ?? (() => false),
+    aimTest: opts.aimTest ?? false,
+    createAimWindow: (display, onFailed) => {
+      const window = new FakeAimWindow(display, onFailed);
+      aimWindows.push(window);
+      return window;
+    },
+    saveAimResult: (_fileName, record) => void aimSaves.push(record),
   };
   const controller = new CursorController(deps);
   /** Moves the clock on by `ms`, firing each `after` timer that comes due, in order. */
@@ -224,7 +258,7 @@ function setup(opts: Setup = {}) {
   const setLayout = (next: () => Layout): void => {
     layout = next;
   };
-  return { controller, events, clock, overlays, workers, helpers, saved, changes, notices, advance, tick, setLayout };
+  return { controller, events, clock, overlays, workers, helpers, aimWindows, aimSaves, saved, changes, notices, advance, tick, setLayout };
 }
 
 const flush = async (): Promise<void> => {
@@ -535,5 +569,27 @@ describe("CursorController", () => {
     t.controller.toggle();
     expect(t.events.find((e) => e.event === "gaze_cursor_stats")?.data).toMatchObject({ lookups: 1, lookupMsMax: 5 });
     expect(JSON.stringify(t.events)).not.toContain("Button");
+  });
+
+  it("aim test: no microphone or keyword worker, no idle timeout, and Space clicks through the cue", async () => {
+    const t = await live({ aimTest: true });
+    expect(t.workers).toEqual([]);
+    expect(t.tracker.last("cursor:init")).toEqual({ calibration: FIT, mic: false });
+    expect(t.aimWindows).toHaveLength(2);
+    for (const w of t.aimWindows) w.emit("aim:ready", {});
+    const primary = t.aimWindows.find((w) => w.display.primary)!;
+    await look(t, { x: 100, y: 100 });
+    // The first Space starts the run; the second asks for a click.
+    primary.emit("aim:key", { key: "space" });
+    primary.emit("aim:key", { key: "space" });
+    await flush();
+    expect(t.tracker.drawn?.cue).not.toBeNull();
+    t.advance(500);
+    await flush();
+    expect(t.helper.acts).toEqual(["click"]);
+    t.clock.t += IDLE_MS * 10;
+    t.tick();
+    expect(t.controller.on).toBe(true);
+    expect(t.tracker.drawn?.pill).toBe("Aim test · Esc or Ctrl+Alt+G to end");
   });
 });

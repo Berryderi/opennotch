@@ -33,6 +33,7 @@ import { parseAudio, parseCalibrateFailed, parseGazeError, parseRecentred, type 
 import { scrubError } from "../core/gaze/scrub";
 import { pointerTarget, snapTarget, type Clickable } from "../core/gaze/snap";
 import type { OverlayPort } from "./controller";
+import { CursorAim, type Aim2Record, type AimWindowPort } from "./cursorAim";
 import { ModelDownloads, type ModelDeps } from "./modelDownloads";
 
 /** How often the idle timeout and the pill's message expiry are checked while gaze is on. */
@@ -88,6 +89,14 @@ export interface CursorControllerDeps extends ModelDeps {
   notify(text: string): void;
   /** The launcher bar is showing: what the user says is meant for it. */
   barVisible(): boolean;
+  /**
+   * `--gaze-aim-test`: every activation is aim test v2. Space stands in for "click it", so there is no microphone and
+   * no keyword worker, no idle timeout, and each run's numbers are saved.
+   */
+  aimTest: boolean;
+  createAimWindow(display: LayoutDisplay, onFailed: (error: string) => void): AimWindowPort;
+  /** Writes one aim-test run to the logs folder as `fileName`. May throw. */
+  saveAimResult(fileName: string, record: Aim2Record): void;
 }
 
 /** One gaze session, from startSensors to stopSensors. Late callbacks from an ended one are ignored. */
@@ -96,7 +105,8 @@ interface Session {
   overlays: Map<number, CursorOverlayPort>;
   /** Displays whose page has said it is ready. */
   ready: Set<number>;
-  worker: KeywordWorker;
+  worker: KeywordWorker | null;
+  aim: CursorAim | null;
   helper: CursorHelper;
   helperReady: boolean;
   /** The keyword model is in and the worker started: gaze's idle clock waits for this. */
@@ -195,11 +205,12 @@ export class CursorController {
     // Only turning on reads it (a file and a display lookup), so not every frame pays for it.
     const hasCalibration = event.type === "toggle" && before.mode === "off" && this.savedFit(this.deps.layout()) !== null;
     const listening = this.session?.listening ?? false;
-    const { state, effects } = cursorStep(before, event, this.deps.now(), { idleMs: this.deps.idleMs, cueMs: CLICK_CUE_MS, cueMarginPx: CUE_MARGIN_PX, hasCalibration, listening });
+    const { state, effects } = cursorStep(before, event, this.deps.now(), { idleMs: this.deps.aimTest ? Number.POSITIVE_INFINITY : this.deps.idleMs, cueMs: CLICK_CUE_MS, cueMarginPx: CUE_MARGIN_PX, hasCalibration, listening });
     this.state = state;
     for (const effect of effects) this.perform(effect);
     const s = this.session;
     if (s) {
+      if (before.mode !== "on" && state.mode === "on") s.aim?.start();
       if (state.mode !== before.mode) this.commandPage(s);
       this.redraw(s);
     }
@@ -219,6 +230,7 @@ export class CursorController {
       case "act":
         return this.act(effect.command);
       case "showPill":
+        if (effect.kind === "cancelled") this.session?.aim?.cancelled();
         return this.showMessage(effect.kind === "error" ? effect.message : PILLS[effect.kind]);
       case "log":
         return this.deps.log.info(effect.event, effect.fields);
@@ -235,22 +247,24 @@ export class CursorController {
   }
 
   private startSensors(): void {
-    const worker = new KeywordWorker(
-      () => this.deps.spawnKeywordWorker(),
-      this.deps.log,
-      {
-        onReady: () => this.deps.log.info("gaze_kws_ready", {}),
-        onKeyword: (keyword) => this.whenCurrent(s, () => this.onKeyword(s, keyword)),
-        // KeywordWorker has logged the cause (kws_failed / kws_worker_exit).
-        onError: (error) =>
-          this.whenCurrent(s, () => {
-            if (error.includes(KWS_LOAD_FAILED)) this.models.removeCorrupt(KWS_MODEL);
-            this.dispatch({ type: "fatalError", error: KWS_FAILED });
-          }),
-        onExit: () => this.whenCurrent(s, () => this.dispatch({ type: "fatalError", error: KWS_FAILED })),
-      },
-      this.deps.profileDir,
-    );
+    const worker = this.deps.aimTest
+      ? null
+      : new KeywordWorker(
+          () => this.deps.spawnKeywordWorker(),
+          this.deps.log,
+          {
+            onReady: () => this.deps.log.info("gaze_kws_ready", {}),
+            onKeyword: (keyword) => this.whenCurrent(s, () => this.onKeyword(s, keyword)),
+            // KeywordWorker has logged the cause (kws_failed / kws_worker_exit).
+            onError: (error) =>
+              this.whenCurrent(s, () => {
+                if (error.includes(KWS_LOAD_FAILED)) this.models.removeCorrupt(KWS_MODEL);
+                this.dispatch({ type: "fatalError", error: KWS_FAILED });
+              }),
+            onExit: () => this.whenCurrent(s, () => this.dispatch({ type: "fatalError", error: KWS_FAILED })),
+          },
+          this.deps.profileDir,
+        );
     const helper = new CursorHelper(
       () => this.deps.spawnHelper(),
       this.deps.log,
@@ -259,11 +273,29 @@ export class CursorController {
       HELPER_TIMEOUT_MS,
       HELPER_START_TIMEOUT_MS,
     );
+    const layout = this.deps.layout();
     const s: Session = {
-      layout: this.deps.layout(),
+      layout,
       overlays: new Map(),
       ready: new Set(),
       worker,
+      aim: this.deps.aimTest
+        ? new CursorAim(
+            {
+              log: this.deps.log,
+              now: () => this.deps.now(),
+              after: (ms, fn) => this.deps.after(ms, () => this.whenCurrent(s, fn)),
+              profileDir: this.deps.profileDir,
+              createAimWindow: (display, onFailed) => this.deps.createAimWindow(display, (error) => this.whenCurrent(s, () => onFailed(error))),
+              saveResult: (fileName, record) => this.deps.saveAimResult(fileName, record),
+              click: () => this.whenCurrent(s, () => this.command(s, "click")),
+              end: () => this.whenCurrent(s, () => this.dispatch({ type: "toggle" })),
+              recalibrate: () => this.whenCurrent(s, () => this.dispatch({ type: "recalibrate" })),
+              failed: (error) => this.whenCurrent(s, () => this.dispatch({ type: "fatalError", error })),
+            },
+            layout,
+          )
+        : null,
       helper,
       helperReady: false,
       listening: false,
@@ -302,18 +334,22 @@ export class CursorController {
     // The page loads the face model as soon as it opens, so the overlays wait for that one; the keyword model only gates the worker.
     const face = this.models.ensure(FACE_MODEL);
     face.then(() => this.startPart(s, "overlay", () => this.openOverlays(s)), () => {});
-    const kws = this.models.ensure(KWS_MODEL);
-    kws.then(
-      () =>
-        this.startPart(s, "keyword", () => {
-          s.listening = true;
-          worker.start();
-          // The idle clock starts here, not at the worker's "ready": a worker stuck loading must still let gaze time out.
-          this.dispatch({ type: "listening" });
-        }),
-      () => {},
-    );
-    Promise.all([face, kws]).catch((err: unknown) =>
+    const parts: Promise<unknown>[] = [face];
+    if (worker) {
+      const kws = this.models.ensure(KWS_MODEL);
+      kws.then(
+        () =>
+          this.startPart(s, "keyword", () => {
+            s.listening = true;
+            worker.start();
+            // The idle clock starts here, not at the worker's "ready": a worker stuck loading must still let gaze time out.
+            this.dispatch({ type: "listening" });
+          }),
+        () => {},
+      );
+      parts.push(kws);
+    }
+    Promise.all(parts).catch((err: unknown) =>
       this.whenCurrent(s, () => {
         // A disk error names the model file, which sits under the profile folder.
         this.deps.log.error("gaze_models_failed", { error: this.scrub(err) });
@@ -341,7 +377,8 @@ export class CursorController {
     s.stopTick();
     s.cancelCueTimer?.();
     for (const overlay of s.overlays.values()) overlay.close();
-    s.worker.stop();
+    s.aim?.close();
+    s.worker?.stop();
     s.helper.stop();
     // Counts and timings only: never what the lookups found.
     const { lookups, lookupMsTotal, lookupMsMax, lookupFailures, blockedMoves, handTakeovers } = s.stats;
@@ -402,7 +439,7 @@ export class CursorController {
     listen("cursor:audio", (raw) => {
       const samples = parseAudio(raw);
       if (!samples) return invalid("cursor:audio");
-      s.worker.feed(samples);
+      s.worker?.feed(samples);
     });
   }
 
@@ -412,7 +449,7 @@ export class CursorController {
     s.drawn.delete(d.id);
     this.deps.log.info("gaze_page_ready", { role });
     if (role === "tracker") {
-      s.overlays.get(d.id)?.send("cursor:init", { calibration: this.savedFit(s.layout)?.fit ?? null, mic: true });
+      s.overlays.get(d.id)?.send("cursor:init", { calibration: this.savedFit(s.layout)?.fit ?? null, mic: !this.deps.aimTest });
       this.commandPage(s);
     }
     this.redraw(s);
@@ -553,6 +590,7 @@ export class CursorController {
   private act(command: CursorCommand): void {
     const s = this.session;
     if (!s) return;
+    s.aim?.acted();
     s.helper.act(helperAction(command)).then(
       (reply) =>
         this.whenCurrent(s, () =>
@@ -595,7 +633,9 @@ export class CursorController {
       case "recentring":
         return RECENTRE_PILL;
       case "on":
-        return s.noFace ? NO_FACE_PILL : s.listening ? onPill(this.deps.hotkey) : DOWNLOADING_PILL;
+        if (s.noFace) return NO_FACE_PILL;
+        if (this.deps.aimTest) return `Aim test · Esc or ${prettyHotkey(this.deps.hotkey)} to end`;
+        return s.listening ? onPill(this.deps.hotkey) : DOWNLOADING_PILL;
       case "off":
         return null;
     }
