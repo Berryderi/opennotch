@@ -62,10 +62,10 @@ export interface AimRecord {
 }
 
 /** The overlay window as the controller sees it; src/gaze/overlay.ts in the app, a fake in tests. */
-export interface OverlayPort {
-  send<K extends keyof MainToPage>(channel: K, payload: MainToPage[K]): void;
+export interface OverlayPort<Out extends object = MainToPage, In extends object = PageToMain> {
+  send<K extends keyof Out>(channel: K, payload: Out[K]): void;
   /** Messages from this overlay's own page only. The payload is untrusted until validated. */
-  on(channel: keyof PageToMain, listener: (raw: unknown) => void): void;
+  on(channel: keyof In, listener: (raw: unknown) => void): void;
   /** Destroys the window, which releases the camera and microphone. */
   close(): void;
 }

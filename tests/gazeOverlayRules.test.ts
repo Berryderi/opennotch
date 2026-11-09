@@ -34,6 +34,11 @@ describe("gazeFileFor", () => {
     expect(fileFor("gaze://app/capture-worklet.js")).toBe(path.join(roots.page, "capture-worklet.js"));
   });
 
+  it("serves the cursor page whatever its role query", () => {
+    expect(fileFor("gaze://app/cursor.html?role=tracker")).toBe(path.join(roots.page, "cursor.html"));
+    expect(fileFor("gaze://app/cursor.html?role=draw")).toBe(path.join(roots.page, "cursor.html"));
+  });
+
   it("maps wasm/ into MediaPipe's wasm folder", () => {
     expect(fileFor("gaze://app/wasm/vision_wasm_internal.wasm")).toBe(path.join(roots.wasm, "vision_wasm_internal.wasm"));
   });
