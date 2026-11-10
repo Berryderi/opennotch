@@ -417,6 +417,35 @@ describe("what is said", () => {
     expect(r.opened).toEqual(["chrome"]);
   });
 
+  it("reads 'left screen' from where the screens are: here screen 2 is the left one", async () => {
+    const r = rig();
+    await r.start();
+    await r.say("move this to the left screen");
+    // Screen 2's work area, not screen 1's (the main display, which is on the right).
+    expect(r.written().some((l) => /^\d+ movewin 100 -1920 3 1920 1040$/.test(l))).toBe(true);
+    expect(r.written().some((l) => /^\d+ movewin 100 0 0 /.test(l))).toBe(false);
+  });
+
+  it("'the other screen' is the one the front window is not on", async () => {
+    const r = rig();
+    await r.start();
+    await r.say("move this to the other screen");
+    await settle();
+    // The front window is on screen 1, so it goes to screen 2.
+    expect(r.written().some((l) => /^\d+ movewin 100 -1920 3 1920 1040$/.test(l))).toBe(true);
+    expect(r.overlays[0]!.pill()).toBe("Done");
+    expect(r.events).toContainEqual({ level: "info", event: "control_understood", data: { via: "grammar", steps: 1 } });
+  });
+
+  it("'the other screen' with one screen is not a command", async () => {
+    const r = rig({ screens: ONE_SCREEN });
+    await r.start();
+    await r.say("move this to the other screen");
+    await settle();
+    expect(r.written().some((l) => / movewin /.test(l))).toBe(false);
+    expect(r.overlays[0]!.pill()).toBe("I didn't understand that");
+  });
+
   it("gives head mode's pointer phrases to the head pointer", async () => {
     const r = rig({ head: true });
     await r.start();

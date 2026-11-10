@@ -1,10 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { parseCommand } from "../src/core/control/grammar";
+import { needsCurrentScreen, parseCommand } from "../src/core/control/grammar";
 import type { GrammarContext } from "../src/core/control/grammar";
 import { parseSteps } from "../src/core/control/steps";
-import type { Parsed } from "../src/core/control/steps";
+import type { Parsed, Step } from "../src/core/control/steps";
 
 const DEFAULT_CTX: GrammarContext = { screens: 2, head: false, numbersShown: false, awaitingConfirm: false };
 
@@ -79,7 +79,7 @@ describe("parseCommand", () => {
     expect(parseCommand("press screen two", ctx)).toEqual({ kind: "steps", steps: [{ op: "click", what: "screen two", button: "left" }] });
   });
 
-  it("does not resolve 'the other screen' (a step cannot name it)", () => {
+  it("does not resolve 'the other screen' without knowing which screen the user is on", () => {
     expect(parseCommand("move this to the other screen", ctx)).toBeNull();
   });
 
@@ -119,6 +119,63 @@ describe("parseCommand", () => {
     for (const say of ["what time is it", "search youtube for lofi beats", "tell me a joke", "   "]) {
       expect(parseCommand(say, ctx), say).toBeNull();
     }
+  });
+});
+
+describe("parseCommand with the real screen layout", () => {
+  // The main display (screen 1) is on the right; screen 2 is to its left.
+  const layout = [
+    { number: 1, bounds: { x: 0, y: 0, w: 1920, h: 1080 } },
+    { number: 2, bounds: { x: -1920, y: 3, w: 1920, h: 1080 } },
+  ];
+  const ctx: GrammarContext = { ...DEFAULT_CTX, layout };
+  const steps = (...list: Step[]): Parsed => ({ kind: "steps", steps: list });
+
+  it("reads left and right from where the screens are, not from their numbers", () => {
+    expect(parseCommand("open notepad on the left screen", ctx)).toEqual(steps({ op: "open", what: "notepad", screen: 2 }));
+    expect(parseCommand("right screen, open chrome", ctx)).toEqual(steps({ op: "open", what: "chrome", screen: 1 }));
+    expect(parseCommand("move this to the left monitor", ctx)).toEqual(steps({ op: "window", action: "move", screen: 2 }));
+    expect(parseCommand("left screen", ctx)).toEqual(steps({ op: "focusScreen", screen: 2 }));
+  });
+
+  it("without a layout takes screen 1 to be the left-most, as before", () => {
+    expect(parseCommand("open notepad on the left screen", DEFAULT_CTX)).toEqual(steps({ op: "open", what: "notepad", screen: 1 }));
+  });
+
+  it("resolves 'the other screen' against the screen the user is on", () => {
+    expect(parseCommand("move this to the other screen", { ...ctx, currentScreen: 1 })).toEqual(steps({ op: "window", action: "move", screen: 2 }));
+    expect(parseCommand("move this to the other screen", { ...ctx, currentScreen: 2 })).toEqual(steps({ op: "window", action: "move", screen: 1 }));
+    expect(parseCommand("open spotify on the other monitor", { ...ctx, currentScreen: 1 })).toEqual(steps({ op: "open", what: "spotify", screen: 2 }));
+    expect(parseCommand("the other screen", { ...ctx, currentScreen: 2 })).toEqual(steps({ op: "focusScreen", screen: 1 }));
+    expect(parseCommand("switch to the other screen", { ...ctx, currentScreen: 1 })).toEqual(steps({ op: "focusScreen", screen: 2 }));
+  });
+
+  it("leaves 'the other screen' alone with one screen", () => {
+    expect(parseCommand("move this to the other screen", { ...ctx, screens: 1, currentScreen: 1 })).toBeNull();
+  });
+});
+
+describe("needsCurrentScreen", () => {
+  const ctx = DEFAULT_CTX;
+
+  it("is true for an 'other screen' phrase the context cannot resolve yet", () => {
+    expect(needsCurrentScreen("move this to the other screen", ctx)).toBe(true);
+    expect(needsCurrentScreen("Open Spotify on another monitor.", ctx)).toBe(true);
+    expect(needsCurrentScreen("the other screen", ctx)).toBe(true);
+    expect(needsCurrentScreen("um, switch to the other display please", ctx)).toBe(true);
+  });
+
+  it("is false when the screen is already known, named by number, or there is only one", () => {
+    expect(needsCurrentScreen("move this to the other screen", { ...ctx, currentScreen: 1 })).toBe(false);
+    expect(needsCurrentScreen("move this to screen two", ctx)).toBe(false);
+    expect(needsCurrentScreen("move this to the other screen", { ...ctx, screens: 1 })).toBe(false);
+    expect(needsCurrentScreen("open chrome", ctx)).toBe(false);
+    expect(needsCurrentScreen("", ctx)).toBe(false);
+  });
+
+  it("is false for typed text and for the words inside a longer name", () => {
+    expect(needsCurrentScreen("type move this to the other screen", ctx)).toBe(false);
+    expect(needsCurrentScreen("open the other screen recorder", ctx)).toBe(false);
   });
 });
 

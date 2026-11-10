@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { numberScreens, parseScreenRef } from "../src/core/control/screens";
+import { numberScreens, otherScreen, parseScreenRef } from "../src/core/control/screens";
 
 function display(id: number, primary: boolean, x: number, y: number, w = 1920, h = 1080) {
   const bounds = { x, y, w, h };
@@ -40,6 +40,27 @@ describe("numberScreens", () => {
 
   it("still numbers by position if no display is flagged primary", () => {
     expect(numberScreens([display(2, false, 1920, 0), display(1, false, 0, 0)]).map((s) => s.id)).toEqual([1, 2]);
+  });
+});
+
+describe("otherScreen", () => {
+  it("with two screens, is the one the user is not on", () => {
+    expect(otherScreen(1, 2)).toBe(2);
+    expect(otherScreen(2, 2)).toBe(1);
+  });
+
+  it("with more, is the next one, back to 1 after the last", () => {
+    expect(otherScreen(1, 3)).toBe(2);
+    expect(otherScreen(2, 3)).toBe(3);
+    expect(otherScreen(3, 3)).toBe(1);
+  });
+
+  it("is null with one screen, or when the current screen is unknown or not a screen", () => {
+    expect(otherScreen(1, 1)).toBeNull();
+    expect(otherScreen(undefined, 2)).toBeNull();
+    expect(otherScreen(0, 2)).toBeNull();
+    expect(otherScreen(3, 2)).toBeNull();
+    expect(otherScreen(1.5, 2)).toBeNull();
   });
 });
 

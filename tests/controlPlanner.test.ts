@@ -163,6 +163,26 @@ describe("screens (the model invents 'screen 1')", () => {
     ]);
   });
 
+  it("reads 'left screen' from the real layout when it is given: a guess of the wrong screen is dropped", async () => {
+    // The main display (screen 1) is on the right; screen 2 is to its left.
+    const layout = [
+      { number: 1, bounds: { x: 0, y: 0, w: 1920, h: 1080 } },
+      { number: 2, bounds: { x: -1920, y: 3, w: 1920, h: 1080 } },
+    ];
+    const ctx: PlanContext = { ...TWO, layout };
+    expect(await plan("put spotify on the left screen", { steps: [{ op: "open", what: "spotify", screen: 2 }] }, ctx)).toEqual([
+      { op: "open", what: "spotify", screen: 2 },
+    ]);
+    expect(await plan("put spotify on the left screen", { steps: [{ op: "open", what: "spotify", screen: 1 }] }, ctx)).toEqual([
+      { op: "open", what: "spotify" },
+    ]);
+    // A move takes the one screen the user named, as laid out.
+    expect(await plan("send this over to the left screen and maximize it", { steps: [{ op: "window", action: "move", screen: 1 }, { op: "window", action: "maximize" }] }, ctx)).toEqual([
+      { op: "window", action: "move", screen: 2 },
+      { op: "window", action: "maximize" },
+    ]);
+  });
+
   it("finds a screen named in the middle of the request, not only at the ends", async () => {
     const steps = await plan("move this to screen two and maximize it", {
       steps: [
