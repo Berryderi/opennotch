@@ -1,0 +1,623 @@
+import { describe, expect, it } from "vitest";
+import {
+  ANSWER_WAIT_MS,
+  CUE_MS,
+  Executor,
+  OPEN_WINDOW_WAIT_MS,
+  PLAN_PREVIEW_MS,
+  STEP_SETTLE_MS,
+  type ExecutorPorts,
+  type OpenResult,
+  type Outcome,
+} from "../src/core/control/executor";
+import type { GroundResult } from "../src/core/control/ground";
+import type { ControlHelperPort, InputReply, ScanReply, UiElement, WindowInfo } from "../src/core/control/helper";
+import { REFUSALS } from "../src/core/control/safety";
+import type { ScreenInfo } from "../src/core/control/screens";
+import type { Step } from "../src/core/control/steps";
+import type { CursorCommand } from "../src/core/gaze/commands";
+import type { Rect } from "../src/core/gaze/displays";
+import type { Point } from "../src/core/gaze/pointer";
+import type { Logger } from "../src/core/log";
+
+const OK: InputReply = { ok: true };
+const SCREEN_1: ScreenInfo = { number: 1, id: 1, primary: true, bounds: { x: 0, y: 0, w: 1920, h: 1080 }, work: { x: 0, y: 0, w: 1920, h: 1040 } };
+const SCREEN_2: ScreenInfo = { number: 2, id: 2, primary: false, bounds: { x: -1920, y: 0, w: 1920, h: 1080 }, work: { x: -1920, y: 0, w: 1920, h: 1040 } };
+
+function win(hwnd: number, rect: Rect, extra: Partial<WindowInfo> = {}): WindowInfo {
+  return { hwnd, pid: hwnd, process: `app${hwnd}.exe`, title: `Title ${hwnd}`, rect, minimized: false, maximized: false, elevated: false, foreground: false, ...extra };
+}
+function el(name: string, x = 100, y = 100): UiElement {
+  return { type: "Button", name, rect: { x, y, w: 40, h: 20 }, enabled: true, editable: false, password: false };
+}
+
+/** A desktop: windows front to back, the elements inside each, the pointer, and a record of every call. */
+class FakeHelper implements ControlHelperPort {
+  wins: WindowInfo[] = [win(1, { x: 0, y: 0, w: 800, h: 600 }, { foreground: true })];
+  elements = new Map<number, UiElement[]>();
+  pointerAt: Point = { x: 500, y: 500 };
+  calls: string[] = [];
+  replies: Partial<Record<string, InputReply>> = {};
+  moved: { hwnd: number; to: Rect }[] = [];
+  clicks: { at: Point; button: string }[] = [];
+  typed: { text: string; hwnd: number }[] = [];
+  keyed: { chord: string; hwnd: number | null }[] = [];
+  scrolls: { at: Point | null; notches: number }[] = [];
+  fail = false;
+  /** Runs when windows() is called the nth time (to make a window appear later). */
+  onWindows: ((n: number) => void) | null = null;
+  private windowCalls = 0;
+  async windows(): Promise<WindowInfo[]> {
+    if (this.fail) throw new Error("boom");
+    this.windowCalls += 1;
+    this.onWindows?.(this.windowCalls);
+    return this.wins.map((w) => ({ ...w }));
+  }
+  async scan(hwnd: number): Promise<ScanReply> {
+    this.calls.push("scan");
+    return { window: this.wins.find((w) => w.hwnd === hwnd)!, elements: this.elements.get(hwnd) ?? [], truncated: false, ms: 1 };
+  }
+  async pointer(): Promise<Point> {
+    return { ...this.pointerAt };
+  }
+  async click(at: Point, button: string): Promise<InputReply> {
+    this.clicks.push({ at, button });
+    this.pointerAt = at;
+    return this.replies.click ?? OK;
+  }
+  async clickHere(button: string): Promise<InputReply> {
+    this.calls.push(`clickHere ${button}`);
+    return this.replies.clickHere ?? OK;
+  }
+  async scroll(at: Point | null, notches: number): Promise<InputReply> {
+    this.scrolls.push({ at, notches });
+    return OK;
+  }
+  async type(text: string, hwnd: number): Promise<InputReply> {
+    this.typed.push({ text, hwnd });
+    return this.replies.type ?? OK;
+  }
+  async keys(chord: string, hwnd: number | null): Promise<InputReply> {
+    this.keyed.push({ chord, hwnd });
+    return OK;
+  }
+  async focus(hwnd: number): Promise<InputReply> {
+    this.calls.push(`focus ${hwnd}`);
+    return OK;
+  }
+  async windowOp(hwnd: number, op: string): Promise<InputReply> {
+    this.calls.push(`${op} ${hwnd}`);
+    return OK;
+  }
+  async moveWindow(hwnd: number, to: Rect): Promise<InputReply> {
+    this.moved.push({ hwnd, to });
+    return this.replies.moveWindow ?? OK;
+  }
+}
+
+interface Said {
+  text: string;
+  tone: string;
+}
+
+function rig(options: { head?: boolean } = {}) {
+  const helper = new FakeHelper();
+  let clock = 0;
+  const timers: { at: number; fn: () => void; live: boolean }[] = [];
+  const said: Said[] = [];
+  const cues: { rect: Rect; ms: number }[] = [];
+  const badges: ({ n: number; rect: Rect }[] | null)[] = [];
+  const logs: string[] = [];
+  const pointerCommands: { command: CursorCommand; heardAt: number }[] = [];
+  const state = {
+    open: { status: "launched", count: 1 } as OpenResult,
+    ground: ((_t: string, els: UiElement[]) => ({ kind: "one", index: els.length > 0 ? 0 : 0, by: "name" })) as (t: string, e: UiElement[]) => GroundResult,
+    pointerReady: true,
+    helps: 0,
+    opened: [] as string[],
+  };
+  const log: Logger = {
+    info: (e, d) => logs.push(JSON.stringify([e, d])),
+    warn: (e, d) => logs.push(JSON.stringify([e, d])),
+    error: (e, d) => logs.push(JSON.stringify([e, d])),
+  };
+  const ports: ExecutorPorts = {
+    helper,
+    screens: () => [SCREEN_1, SCREEN_2],
+    open: async (what) => {
+      state.opened.push(what);
+      return state.open;
+    },
+    ground: async (t, els) => state.ground(t, els),
+    ui: {
+      say: (text, tone) => said.push({ text, tone }),
+      cue: (rect, ms) => cues.push({ rect, ms }),
+      hideCue: () => undefined,
+      badges: (items) => badges.push(items),
+    },
+    showHelp: () => {
+      state.helps += 1;
+    },
+    after: (ms, fn) => {
+      const t = { at: clock + ms, fn, live: true };
+      timers.push(t);
+      return () => {
+        t.live = false;
+      };
+    },
+    now: () => clock,
+    log,
+  };
+  if (options.head) {
+    ports.pointerCommand = (command, heardAt) => {
+      pointerCommands.push({ command, heardAt });
+      return state.pointerReady;
+    };
+  }
+  const exec = new Executor(ports);
+  const flush = () => new Promise<void>((r) => setImmediate(r));
+  /** Moves the clock forward, firing timers in order and letting the run react between them. */
+  async function tick(ms: number): Promise<void> {
+    await flush();
+    const end = clock + ms;
+    for (;;) {
+      const due = timers.filter((t) => t.live && t.at <= end).sort((a, b) => a.at - b.at)[0];
+      if (!due) break;
+      clock = Math.max(clock, due.at);
+      due.live = false;
+      due.fn();
+      await flush();
+    }
+    clock = end;
+    await flush();
+  }
+  function start(steps: Step[], source: "grammar" | "ai" = "grammar") {
+    const box: { outcome?: Outcome } = {};
+    const promise = exec.run(steps, { source, heardAt: 1234 }).then((o) => {
+      box.outcome = o;
+      return o;
+    });
+    return { promise, box };
+  }
+  return { exec, helper, state, said, cues, badges, logs, pointerCommands, tick, flush, start };
+}
+
+describe("typing, keys and the target window", () => {
+  it("types into the foreground window, naming it", async () => {
+    const r = rig();
+    const { promise } = r.start([{ op: "type", text: "hello world" }]);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.helper.typed).toEqual([{ text: "hello world", hwnd: 1 }]);
+  });
+
+  it("refuses with the fixed pill text when the helper says a password box has focus", async () => {
+    const r = rig();
+    r.helper.replies.type = { ok: false, reason: "password" };
+    expect(await r.start([{ op: "type", text: "secret" }]).promise).toEqual({ ok: false, reason: "password" });
+    expect(r.said.at(-1)).toEqual({ text: REFUSALS.password, tone: "warn" });
+  });
+
+  it("does not act on an administrator window", async () => {
+    const r = rig();
+    r.helper.wins[0]!.elevated = true;
+    expect(await r.start([{ op: "type", text: "x" }]).promise).toEqual({ ok: false, reason: "elevated" });
+    expect(r.helper.typed).toEqual([]);
+  });
+
+  it("presses a key chord against the target window", async () => {
+    const r = rig();
+    await r.start([{ op: "press", keys: "ctrl+c" }]).promise;
+    expect(r.helper.keyed).toEqual([{ chord: "ctrl+c", hwnd: 1 }]);
+  });
+
+  it("maps a helper that throws to the helper code", async () => {
+    const r = rig();
+    r.helper.fail = true;
+    expect(await r.start([{ op: "type", text: "x" }]).promise).toEqual({ ok: false, reason: "helper" });
+  });
+
+  it("after 'screen two' the next step goes to the front-most window on that screen", async () => {
+    const r = rig();
+    r.helper.wins = [
+      win(1, { x: 0, y: 0, w: 800, h: 600 }, { foreground: true }),
+      win(2, { x: -1500, y: 100, w: 800, h: 600 }, { minimized: true }),
+      win(3, { x: -1500, y: 100, w: 800, h: 600 }),
+      win(4, { x: -1600, y: 200, w: 800, h: 600 }),
+    ];
+    const { promise } = r.start([{ op: "focusScreen", screen: 2 }, { op: "type", text: "hi" }]);
+    await r.tick(STEP_SETTLE_MS);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.helper.calls).toContain("focus 3");
+    expect(r.helper.typed).toEqual([{ text: "hi", hwnd: 3 }]);
+  });
+
+  it("fails with no_window when the screen has none", async () => {
+    const r = rig();
+    expect(await r.start([{ op: "focusScreen", screen: 2 }]).promise).toEqual({ ok: false, reason: "no_window" });
+  });
+
+  it("switches to a window by name", async () => {
+    const r = rig();
+    r.helper.wins.push(win(7, { x: 0, y: 0, w: 10, h: 10 }, { process: "discord.exe", title: "General" }));
+    expect(await r.start([{ op: "focus", what: "discord" }]).promise).toEqual({ ok: true });
+    expect(r.helper.calls).toContain("focus 7");
+    expect(await r.start([{ op: "focus", what: "slack" }]).promise).toEqual({ ok: false, reason: "not_found" });
+  });
+});
+
+describe("open", () => {
+  it("without a screen launches, then settles", async () => {
+    const r = rig();
+    const { promise, box } = r.start([{ op: "open", what: "chrome" }]);
+    await r.tick(0);
+    expect(box.outcome).toBeUndefined();
+    await r.tick(1000);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.state.opened).toEqual(["chrome"]);
+    expect(r.helper.moved).toEqual([]);
+  });
+
+  it("maps the launcher's answers to fixed codes", async () => {
+    const r = rig();
+    for (const [status, reason] of [["unsure", "unsure_open"], ["none", "none_open"], ["failed", "launch_failed"]] as const) {
+      r.state.open = { status };
+      expect(await r.start([{ op: "open", what: "x" }]).promise).toEqual({ ok: false, reason });
+    }
+  });
+
+  it("with a screen waits for the new window and moves it onto the screen's work area", async () => {
+    const r = rig();
+    r.helper.onWindows = (n) => {
+      if (n === 4) r.helper.wins.unshift(win(9, { x: 10, y: 10, w: 500, h: 400 }));
+    };
+    const { promise } = r.start([{ op: "open", what: "notepad", screen: 2 }]);
+    await r.tick(2000);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.helper.moved).toEqual([{ hwnd: 9, to: SCREEN_2.work }]);
+  });
+
+  it("moves the window that took the foreground when no new window shows up", async () => {
+    const r = rig();
+    // Existing window 5 comes to the front (an app that reused its window).
+    r.helper.wins.push(win(5, { x: 0, y: 0, w: 100, h: 100 }));
+    const { promise } = r.start([{ op: "open", what: "spotify", screen: 2 }]);
+    r.helper.onWindows = (n) => {
+      if (n >= 3) {
+        for (const w of r.helper.wins) w.foreground = w.hwnd === 5;
+      }
+    };
+    await r.tick(OPEN_WINDOW_WAIT_MS + 1000);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.helper.moved.map((m) => m.hwnd)).toEqual([5]);
+  });
+
+  it("is ok with a note when no window can be found to move", async () => {
+    const r = rig();
+    const { promise } = r.start([{ op: "open", what: "x", screen: 2 }]);
+    await r.tick(OPEN_WINDOW_WAIT_MS + 1000);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.said.at(-1)).toEqual({ text: "Opened, but couldn't find its window to move", tone: "ok" });
+    expect(r.helper.moved).toEqual([]);
+  });
+
+  it("an unknown screen is not_found", async () => {
+    const r = rig();
+    expect(await r.start([{ op: "open", what: "x", screen: 5 }]).promise).toEqual({ ok: false, reason: "not_found" });
+    expect(r.state.opened).toEqual([]);
+  });
+});
+
+describe("click", () => {
+  function withButtons(r: ReturnType<typeof rig>, names: string[]) {
+    r.helper.elements.set(1, names.map((n, i) => el(n, 100 + i * 100, 100)));
+  }
+
+  it("shows the ring for 600 ms, then clicks the middle of the element", async () => {
+    const r = rig();
+    withButtons(r, ["Sign in"]);
+    const { promise, box } = r.start([{ op: "click", what: "sign in", button: "left" }]);
+    await r.tick(CUE_MS - 1);
+    expect(r.helper.clicks).toEqual([]);
+    expect(r.cues).toEqual([{ rect: { x: 100, y: 100, w: 40, h: 20 }, ms: CUE_MS }]);
+    await r.tick(2);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.helper.clicks).toEqual([{ at: { x: 120, y: 110 }, button: "left" }]);
+    expect(box.outcome).toEqual({ ok: true });
+  });
+
+  it("not found when grounding finds nothing or points outside the list", async () => {
+    const r = rig();
+    withButtons(r, ["Sign in"]);
+    r.state.ground = () => ({ kind: "none" });
+    expect(await r.start([{ op: "click", what: "x", button: "left" }]).promise).toEqual({ ok: false, reason: "not_found" });
+    r.state.ground = () => ({ kind: "one", index: 7, by: "ai" });
+    expect(await r.start([{ op: "click", what: "x", button: "left" }]).promise).toEqual({ ok: false, reason: "not_found" });
+    expect(r.helper.clicks).toEqual([]);
+  });
+
+  it("cancels when the mouse moves while the ring shows", async () => {
+    const r = rig();
+    withButtons(r, ["Sign in"]);
+    const { promise } = r.start([{ op: "click", what: "sign in", button: "left" }]);
+    await r.tick(100);
+    r.helper.pointerAt = { x: 900, y: 900 };
+    await r.tick(CUE_MS);
+    expect(await promise).toEqual({ ok: false, reason: "mouse" });
+    expect(r.helper.clicks).toEqual([]);
+  });
+
+  it("a risky name waits for confirm before the ring", async () => {
+    const r = rig();
+    withButtons(r, ["Delete account"]);
+    const { promise } = r.start([{ op: "click", what: "delete", button: "left" }]);
+    await r.tick(5000);
+    expect(r.exec.awaitingConfirm).toBe(true);
+    expect(r.helper.clicks).toEqual([]);
+    expect(r.exec.confirm()).toBe(true);
+    await r.tick(CUE_MS + 1);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.helper.clicks).toHaveLength(1);
+    expect(r.exec.awaitingConfirm).toBe(false);
+  });
+
+  it("a risky click that is not confirmed in 10 s times out and does not click", async () => {
+    const r = rig();
+    withButtons(r, ["Send"]);
+    const { promise } = r.start([{ op: "click", what: "send", button: "left" }]);
+    await r.tick(ANSWER_WAIT_MS + 1);
+    expect(await promise).toEqual({ ok: false, reason: "timeout" });
+    expect(r.helper.clicks).toEqual([]);
+    expect(r.exec.confirm()).toBe(false);
+  });
+
+  it("cancel while a confirm waits stops it", async () => {
+    const r = rig();
+    withButtons(r, ["Buy now"]);
+    const { promise } = r.start([{ op: "click", what: "buy", button: "left" }]);
+    await r.tick(100);
+    r.exec.cancel("voice");
+    expect(await promise).toEqual({ ok: false, reason: "cancelled" });
+    expect(r.exec.busy).toBe(false);
+    expect(r.said.at(-1)).toEqual({ text: REFUSALS.cancelled, tone: "info" });
+  });
+
+  it("several matches get badges; saying a number while the run waits clicks that one", async () => {
+    const r = rig();
+    withButtons(r, ["Download a", "Download b", "Download c"]);
+    r.state.ground = () => ({ kind: "many", indexes: [0, 2] });
+    const { promise } = r.start([{ op: "click", what: "download", button: "double" }]);
+    await r.tick(50);
+    expect(r.badges.at(-1)).toEqual([
+      { n: 1, rect: { x: 100, y: 100, w: 40, h: 20 } },
+      { n: 2, rect: { x: 300, y: 100, w: 40, h: 20 } },
+    ]);
+    expect(r.exec.numbersShown).toBe(true);
+    expect(await r.exec.run([{ op: "clickNumber", n: 2, button: "left" }], { source: "grammar", heardAt: 1 })).toEqual({ ok: true });
+    await r.tick(CUE_MS + 1);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.helper.clicks).toEqual([{ at: { x: 320, y: 110 }, button: "double" }]);
+    expect(r.badges.at(-1)).toBeNull();
+    expect(r.exec.numbersShown).toBe(false);
+  });
+
+  it("no number in 10 s ends with timeout and removes the badges", async () => {
+    const r = rig();
+    withButtons(r, ["a", "b"]);
+    r.state.ground = () => ({ kind: "many", indexes: [0, 1] });
+    const { promise } = r.start([{ op: "click", what: "x", button: "left" }]);
+    await r.tick(ANSWER_WAIT_MS + 1);
+    expect(await promise).toEqual({ ok: false, reason: "timeout" });
+    expect(r.badges.at(-1)).toBeNull();
+  });
+});
+
+describe("show numbers", () => {
+  it("numbers the elements, then a click-number step clicks one and removes the badges", async () => {
+    const r = rig();
+    r.helper.elements.set(1, [el("One", 10, 10), el("Two", 200, 10)]);
+    await r.start([{ op: "showNumbers" }]).promise;
+    expect(r.exec.numbersShown).toBe(true);
+    expect(r.badges.at(-1)).toEqual([
+      { n: 1, rect: { x: 10, y: 10, w: 40, h: 20 } },
+      { n: 2, rect: { x: 200, y: 10, w: 40, h: 20 } },
+    ]);
+    const { promise } = r.start([{ op: "clickNumber", n: 2, button: "right" }]);
+    await r.tick(CUE_MS + 1);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.helper.clicks).toEqual([{ at: { x: 220, y: 20 }, button: "right" }]);
+    expect(r.exec.numbersShown).toBe(false);
+  });
+
+  it("numbers at most 99 things", async () => {
+    const r = rig();
+    r.helper.elements.set(1, Array.from({ length: 150 }, (_, i) => el(`e${i}`, i, 0)));
+    await r.start([{ op: "showNumbers" }]).promise;
+    expect(r.badges.at(-1)).toHaveLength(99);
+  });
+
+  it("hideNumbers and cancel remove them; a number that is not shown is not_found", async () => {
+    const r = rig();
+    r.helper.elements.set(1, [el("One")]);
+    await r.start([{ op: "showNumbers" }]).promise;
+    await r.start([{ op: "hideNumbers" }]).promise;
+    expect(r.exec.numbersShown).toBe(false);
+    expect(await r.start([{ op: "clickNumber", n: 1, button: "left" }]).promise).toEqual({ ok: false, reason: "not_found" });
+    await r.start([{ op: "showNumbers" }]).promise;
+    r.exec.cancel("voice");
+    expect(r.exec.numbersShown).toBe(false);
+    expect(r.badges.at(-1)).toBeNull();
+  });
+
+  it("a new showNumbers replaces the old badges, on a named screen", async () => {
+    const r = rig();
+    r.helper.wins.push(win(2, { x: -1500, y: 100, w: 800, h: 600 }));
+    r.helper.elements.set(2, [el("Far", -1400, 150)]);
+    await r.start([{ op: "showNumbers", screen: 2 }]).promise;
+    expect(r.badges.at(-1)).toEqual([{ n: 1, rect: { x: -1400, y: 150, w: 40, h: 20 } }]);
+  });
+
+  it("a risky numbered element still needs confirm", async () => {
+    const r = rig();
+    r.helper.elements.set(1, [el("Delete all")]);
+    await r.start([{ op: "showNumbers" }]).promise;
+    const { promise } = r.start([{ op: "clickNumber", n: 1, button: "left" }]);
+    await r.tick(100);
+    expect(r.exec.awaitingConfirm).toBe(true);
+    r.exec.cancel("voice");
+    expect(await promise).toEqual({ ok: false, reason: "cancelled" });
+    expect(r.helper.clicks).toEqual([]);
+  });
+});
+
+describe("runs", () => {
+  it("waits STEP_SETTLE_MS between steps", async () => {
+    const r = rig();
+    const { promise, box } = r.start([{ op: "press", keys: "ctrl+a" }, { op: "press", keys: "ctrl+c" }]);
+    await r.tick(STEP_SETTLE_MS - 1);
+    expect(r.helper.keyed).toHaveLength(1);
+    await r.tick(2);
+    await promise;
+    expect(box.outcome).toEqual({ ok: true });
+    expect(r.helper.keyed).toHaveLength(2);
+  });
+
+  it("stops a multi-step run when the mouse is moved", async () => {
+    const r = rig();
+    const { promise } = r.start([{ op: "press", keys: "ctrl+a" }, { op: "press", keys: "ctrl+c" }]);
+    await r.tick(100);
+    r.helper.pointerAt = { x: 5, y: 5 };
+    await r.tick(STEP_SETTLE_MS);
+    expect(await promise).toEqual({ ok: false, reason: "mouse" });
+    expect(r.helper.keyed).toHaveLength(1);
+    expect(r.said.at(-1)?.text).toBe(REFUSALS.mouse);
+  });
+
+  it("an AI plan is shown, then waits 1.2 s before the first step", async () => {
+    const r = rig();
+    const { promise } = r.start([{ op: "open", what: "youtube" }, { op: "type", text: "lofi" }], "ai");
+    await r.tick(PLAN_PREVIEW_MS - 1);
+    expect(r.said[0]).toEqual({ text: "Open youtube, Type \"lofi\"", tone: "info" });
+    expect(r.state.opened).toEqual([]);
+    await r.tick(2);
+    expect(r.state.opened).toEqual(["youtube"]);
+    await r.tick(5000);
+    expect(await promise).toEqual({ ok: true });
+  });
+
+  it("cancel during the AI preview runs nothing", async () => {
+    const r = rig();
+    const { promise } = r.start([{ op: "type", text: "lofi" }], "ai");
+    await r.tick(300);
+    r.exec.cancel("voice");
+    expect(await promise).toEqual({ ok: false, reason: "cancelled" });
+    expect(r.helper.typed).toEqual([]);
+  });
+
+  it("a grammar plan has no preview", async () => {
+    const r = rig();
+    await r.start([{ op: "type", text: "a" }]).promise;
+    expect(r.helper.typed).toHaveLength(1);
+  });
+
+  it("a new run while busy cancels the old one", async () => {
+    const r = rig();
+    r.helper.elements.set(1, [el("Delete")]);
+    const first = r.start([{ op: "click", what: "delete", button: "left" }]);
+    await r.tick(100);
+    expect(r.exec.busy).toBe(true);
+    const second = r.start([{ op: "type", text: "hi" }]);
+    expect(await first.promise).toEqual({ ok: false, reason: "cancelled" });
+    expect(await second.promise).toEqual({ ok: true });
+    expect(r.exec.busy).toBe(false);
+    expect(r.exec.awaitingConfirm).toBe(false);
+    expect(r.helper.clicks).toEqual([]);
+  });
+
+  it("help calls the port", async () => {
+    const r = rig();
+    await r.start([{ op: "help" }]).promise;
+    expect(r.state.helps).toBe(1);
+  });
+
+  it("logs step kinds and codes, never names, titles or text", async () => {
+    const r = rig();
+    r.helper.wins[0]!.title = "SecretTitle";
+    r.helper.elements.set(1, [el("SecretButton")]);
+    const { promise } = r.start([{ op: "click", what: "secretbutton", button: "left" }, { op: "type", text: "secretwords" }]);
+    await r.tick(3000);
+    await promise;
+    const all = r.logs.join("\n").toLowerCase();
+    expect(all).not.toContain("secret");
+    expect(all).toContain("control.run");
+    expect(all).toContain("\"op\":\"click\"");
+  });
+});
+
+describe("scrolling", () => {
+  it("in voice mode moves to the window centre and turns the wheel", async () => {
+    const r = rig();
+    await r.start([{ op: "scroll", direction: "down", amount: "normal" }]).promise;
+    expect(r.helper.scrolls).toEqual([{ at: { x: 400, y: 300 }, notches: -10 }]);
+    await r.start([{ op: "scroll", direction: "up", amount: "lot" }]).promise;
+    expect(r.helper.scrolls[1]).toEqual({ at: { x: 400, y: 300 }, notches: 30 });
+  });
+
+  it("top and bottom press ctrl+home and ctrl+end", async () => {
+    const r = rig();
+    await r.start([{ op: "scroll", direction: "up", amount: "top" }]).promise;
+    await r.start([{ op: "scroll", direction: "down", amount: "bottom" }]).promise;
+    expect(r.helper.keyed.map((k) => k.chord)).toEqual(["ctrl+home", "ctrl+end"]);
+  });
+
+  it("in head mode the pointer scrolls", async () => {
+    const r = rig({ head: true });
+    await r.start([{ op: "scroll", direction: "down", amount: "normal" }]).promise;
+    expect(r.pointerCommands).toEqual([{ command: "scrollDown", heardAt: 1234 }]);
+    expect(r.helper.scrolls).toEqual([]);
+  });
+});
+
+describe("click here", () => {
+  it("in voice mode rings a box around the pointer and clicks there", async () => {
+    const r = rig();
+    const { promise } = r.start([{ op: "clickHere", button: "right" }]);
+    await r.tick(CUE_MS + 1);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.cues[0]!.rect).toMatchObject({ x: 472, y: 472 });
+    expect(r.helper.calls).toContain("clickHere right");
+  });
+
+  it("in head mode goes to the head pointer with the time it was heard", async () => {
+    const r = rig({ head: true });
+    expect(await r.start([{ op: "clickHere", button: "double" }]).promise).toEqual({ ok: true });
+    expect(r.pointerCommands).toEqual([{ command: "double", heardAt: 1234 }]);
+    r.state.pointerReady = false;
+    expect(await r.start([{ op: "clickHere", button: "left" }]).promise).toEqual({ ok: false, reason: "no_pointer" });
+  });
+});
+
+describe("window steps", () => {
+  it("close, minimize, maximize and restore go to the helper", async () => {
+    const r = rig();
+    await r.start([{ op: "window", action: "close" }]).promise;
+    await r.start([{ op: "window", action: "maximize" }]).promise;
+    expect(r.helper.calls).toEqual(["close 1", "maximize 1"]);
+  });
+
+  it("move goes to the named screen, or to the next one", async () => {
+    const r = rig();
+    await r.start([{ op: "window", action: "move", screen: 2 }]).promise;
+    await r.start([{ op: "window", action: "move" }]).promise;
+    expect(r.helper.moved).toEqual([
+      { hwnd: 1, to: SCREEN_2.work },
+      { hwnd: 1, to: SCREEN_2.work },
+    ]);
+  });
+
+  it("snap uses the Windows snap keys", async () => {
+    const r = rig();
+    await r.start([{ op: "window", action: "snapLeft" }]).promise;
+    await r.start([{ op: "window", action: "snapRight" }]).promise;
+    expect(r.helper.keyed).toEqual([{ chord: "win+left", hwnd: 1 }, { chord: "win+right", hwnd: 1 }]);
+  });
+});

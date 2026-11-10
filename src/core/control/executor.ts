@@ -1,0 +1,592 @@
+// The executor: runs a step list one step at a time against the control helper, with the guardrails of the design
+// ("Guardrails"): risky clicks wait for "confirm", every wait can be cancelled, a multi-step run stops when the mouse
+// is moved, typing and keys go only to the window the command targeted, and every failure is a fixed code.
+// Everything that touches time, the desktop or the launcher comes in through `ExecutorPorts`, so this file has no
+// node, electron or DOM imports. Nothing read from the screen (names, titles) is ever logged or put in the pill.
+import type { Rect } from "../gaze/displays";
+import type { CursorCommand } from "../gaze/commands";
+import type { Point } from "../gaze/pointer";
+import { SCROLL_NOTCHES } from "../gaze/cursorTuning";
+import type { Logger } from "../log";
+import type { GroundResult } from "./ground";
+import type { ControlHelperPort, InputReply, UiElement, WindowInfo } from "./helper";
+import { isRiskyName, refusalText, type RefusalCode } from "./safety";
+import type { ScreenInfo } from "./screens";
+import { describeStep, type MouseButton, type ScrollAmount, type Step } from "./steps";
+import { normalise } from "./text";
+
+export interface ControlUi {
+  say(text: string, tone: "info" | "doing" | "ok" | "warn"): void;
+  cue(rect: Rect, ms: number): void; // the "clicking…" ring
+  hideCue(): void;
+  badges(items: { n: number; rect: Rect }[] | null): void;
+}
+export type Outcome = { ok: true } | { ok: false; reason: string }; // reason: a fixed code, never screen text
+
+export type OpenResult = { status: "launched"; count: number } | { status: "unsure" } | { status: "none" } | { status: "failed" };
+
+export interface ExecutorPorts {
+  helper: ControlHelperPort;
+  screens(): ScreenInfo[];
+  open(what: string): Promise<OpenResult>;
+  /** Name match, then the AI, composed by the controller. */
+  ground(target: string, elements: UiElement[]): Promise<GroundResult>;
+  ui: ControlUi;
+  /** Head mode: hands a click or scroll to the head pointer; false when it is not ready. */
+  pointerCommand?(command: CursorCommand, heardAt: number): boolean;
+  showHelp(): void;
+  /** Calls `fn` once after `ms`, unless the returned function is called first. */
+  after(ms: number, fn: () => void): () => void;
+  now(): number;
+  log: Logger;
+}
+
+export interface RunOptions {
+  source: "grammar" | "ai";
+  heardAt: number;
+}
+export type CancelReason = "voice" | "mouse" | "off";
+
+/** Pause between steps, so the previous one has taken effect (a window opened, a page changed). */
+export const STEP_SETTLE_MS = 400;
+/** The AI's plan is shown this long before its first step, so the user can say "stop". */
+export const PLAN_PREVIEW_MS = 1200;
+/** The "clicking…" ring shows this long before a click. */
+export const CUE_MS = 600;
+/** How long a number choice or a "confirm" is waited for. */
+export const ANSWER_WAIT_MS = 10_000;
+/** A launched app's window is looked for this often, up to OPEN_WINDOW_WAIT_MS. */
+export const OPEN_POLL_MS = 300;
+export const OPEN_WINDOW_WAIT_MS = 8000;
+/** After launching without a screen, the next step waits this long for the window to appear. */
+export const OPEN_SETTLE_MS = 600;
+/** The mouse counts as moved when it is farther than this from where the run left it (physical px). */
+export const MOUSE_MOVED_PX = 12;
+/** Side of the ring drawn around the pointer for "click here" in voice mode (physical px). */
+export const HERE_BOX_PX = 56;
+/** Most numbered badges (matches the overlay page). */
+export const MAX_NUMBERED = 99;
+/** Wheel notches for "a little" and "a lot"; "normal" is the head pointer's SCROLL_NOTCHES. */
+export const SCROLL_LITTLE_NOTCHES = 3;
+export const SCROLL_LOT_NOTCHES = 30;
+
+const NOTCHES: Record<Exclude<ScrollAmount, "top" | "bottom">, number> = {
+  little: SCROLL_LITTLE_NOTCHES,
+  normal: SCROLL_NOTCHES,
+  lot: SCROLL_LOT_NOTCHES,
+};
+
+/** Ends a run with a fixed code. Never carries screen text. */
+class Stop extends Error {
+  constructor(readonly code: RefusalCode) {
+    super(code);
+  }
+}
+
+const TIMEOUT = Symbol("timeout");
+type Delivered = { n: number; button: MouseButton } | "confirm";
+
+interface Waiting {
+  deliver(value: Delivered): void;
+  abort(): void;
+  kind: "sleep" | "number" | "confirm";
+}
+
+interface Session {
+  cancelled: RefusalCode | null;
+  waiting: Waiting | null;
+  /** The window later steps act on, once a step has chosen one (null: the foreground window). */
+  target: number | null;
+  /** Where the run last put the pointer; moving it away ends a multi-step run. */
+  lastPointer: Point | null;
+  /** Badges shown only to pick one of several matches; removed when the run ends. */
+  choiceBadges: boolean;
+  note: string | null;
+}
+
+interface Numbered {
+  n: number;
+  rect: Rect;
+  name: string;
+}
+
+function centre(rect: Rect): Point {
+  return { x: Math.round(rect.x + rect.w / 2), y: Math.round(rect.y + rect.h / 2) };
+}
+
+function inside(rect: Rect, p: Point): boolean {
+  return p.x >= rect.x && p.x < rect.x + rect.w && p.y >= rect.y && p.y < rect.y + rect.h;
+}
+
+function farther(a: Point, b: Point, px: number): boolean {
+  return Math.hypot(a.x - b.x, a.y - b.y) > px;
+}
+
+function buttonCommand(button: MouseButton): CursorCommand {
+  return button === "double" ? "double" : button === "right" ? "right" : "click";
+}
+
+export class Executor {
+  private session: Session | null = null;
+  private numbered: Numbered[] = [];
+  private confirming = false;
+
+  constructor(private readonly ports: ExecutorPorts) {}
+
+  get busy(): boolean {
+    return this.session !== null;
+  }
+  get awaitingConfirm(): boolean {
+    return this.confirming;
+  }
+  get numbersShown(): boolean {
+    return this.numbered.length > 0;
+  }
+
+  /** Stops the run, hides the ring and the number badges. Safe with nothing running. */
+  cancel(reason: CancelReason): void {
+    this.abort(reason === "mouse" ? "mouse" : "cancelled");
+    this.clearNumbers();
+    this.ports.ui.hideCue();
+  }
+
+  /** "confirm": goes ahead with the risky click that is waiting. False when nothing was waiting. */
+  confirm(): boolean {
+    const w = this.session?.waiting;
+    if (!w || w.kind !== "confirm") return false;
+    w.deliver("confirm");
+    return true;
+  }
+
+  async run(steps: Step[], opts: RunOptions): Promise<Outcome> {
+    const only = steps.length === 1 ? steps[0] : undefined;
+    // While a run waits for a badge number, "twelve" arrives as a one-step run: it answers the wait.
+    if (only?.op === "clickNumber" && this.session?.waiting?.kind === "number") {
+      this.session.waiting.deliver({ n: only.n, button: only.button });
+      return { ok: true };
+    }
+    this.abort("cancelled");
+    const s: Session = { cancelled: null, waiting: null, target: null, lastPointer: null, choiceBadges: false, note: null };
+    this.session = s;
+    const started = this.ports.now();
+    let outcome: Outcome;
+    try {
+      outcome = await this.runSteps(s, steps, opts);
+    } catch (err) {
+      const code: RefusalCode = err instanceof Stop ? err.code : "helper";
+      outcome = { ok: false, reason: code };
+    } finally {
+      this.finish(s);
+    }
+    this.report(s, outcome);
+    this.ports.log.info("control.run", {
+      source: opts.source,
+      steps: steps.length,
+      ok: outcome.ok,
+      reason: outcome.ok ? undefined : outcome.reason,
+      ms: this.ports.now() - started,
+    });
+    return outcome;
+  }
+
+  // ---------- run plumbing ----------
+
+  private abort(code: RefusalCode): void {
+    const s = this.session;
+    if (!s || s.cancelled) return;
+    s.cancelled = code;
+    s.waiting?.abort();
+  }
+
+  private finish(s: Session): void {
+    if (s.choiceBadges) this.clearNumbers();
+    if (this.session === s) {
+      this.session = null;
+      this.confirming = false;
+      this.ports.ui.hideCue();
+    }
+  }
+
+  private report(s: Session, outcome: Outcome): void {
+    if (this.session !== null) return; // a newer run owns the pill now
+    if (outcome.ok) {
+      this.ports.ui.say(s.note ?? "Done", "ok");
+    } else {
+      this.ports.ui.say(refusalText(outcome.reason), outcome.reason === "cancelled" ? "info" : "warn");
+    }
+  }
+
+  private alive(s: Session): void {
+    if (s.cancelled) throw new Stop(s.cancelled);
+  }
+
+  /** Waits `ms`, or for a delivered answer; throws if the run is cancelled meanwhile. */
+  private async wait(s: Session, ms: number, kind: Waiting["kind"]): Promise<Delivered | typeof TIMEOUT> {
+    this.alive(s);
+    const result = await new Promise<Delivered | typeof TIMEOUT | "aborted">((resolve) => {
+      const stopTimer = this.ports.after(ms, () => finish(TIMEOUT));
+      const finish = (value: Delivered | typeof TIMEOUT | "aborted"): void => {
+        stopTimer();
+        if (s.waiting === waiting) s.waiting = null;
+        resolve(value);
+      };
+      const waiting: Waiting = { kind, deliver: (v) => finish(v), abort: () => finish("aborted") };
+      s.waiting = waiting;
+    });
+    this.alive(s);
+    return result === "aborted" ? TIMEOUT : result;
+  }
+
+  private async sleep(s: Session, ms: number): Promise<void> {
+    await this.wait(s, ms, "sleep");
+  }
+
+  /** A helper call: a rejection is "helper"; the run is checked again after the await. */
+  private async call<T>(s: Session, fn: () => Promise<T>): Promise<T> {
+    this.alive(s);
+    let value: T;
+    try {
+      value = await fn();
+    } catch {
+      this.alive(s);
+      throw new Stop("helper");
+    }
+    this.alive(s);
+    return value;
+  }
+
+  private async input(s: Session, fn: () => Promise<InputReply>): Promise<void> {
+    const reply = await this.call(s, fn);
+    if (!reply.ok) throw new Stop(reply.reason);
+  }
+
+  private clearNumbers(): void {
+    if (this.numbered.length === 0) return;
+    this.numbered = [];
+    this.ports.ui.badges(null);
+  }
+
+  // ---------- the steps ----------
+
+  private async runSteps(s: Session, steps: Step[], opts: RunOptions): Promise<Outcome> {
+    if (opts.source === "ai" && steps.length > 0) {
+      this.ports.ui.say(steps.map(describeStep).join(", "), "info");
+      await this.sleep(s, PLAN_PREVIEW_MS);
+    }
+    const multi = steps.length > 1;
+    if (multi) s.lastPointer = await this.call(s, () => this.ports.helper.pointer());
+    for (let i = 0; i < steps.length; i += 1) {
+      const step = steps[i]!;
+      if (i > 0) {
+        await this.sleep(s, STEP_SETTLE_MS);
+        if (multi) await this.checkMouse(s);
+      }
+      if (multi) this.ports.ui.say(describeStep(step), "doing");
+      const began = this.ports.now();
+      await this.step(s, step, opts);
+      this.ports.log.info("control.step", { op: step.op, ms: this.ports.now() - began });
+    }
+    return { ok: true };
+  }
+
+  private async checkMouse(s: Session): Promise<void> {
+    if (!s.lastPointer) return;
+    const now = await this.call(s, () => this.ports.helper.pointer());
+    if (farther(now, s.lastPointer, MOUSE_MOVED_PX)) throw new Stop("mouse");
+  }
+
+  private async step(s: Session, step: Step, opts: RunOptions): Promise<void> {
+    switch (step.op) {
+      case "open":
+        return this.open(s, step.what, step.screen);
+      case "focus":
+        return this.focus(s, step.what);
+      case "focusScreen":
+        return this.focusScreen(s, step.screen);
+      case "click":
+        return this.clickNamed(s, step.what, step.button);
+      case "clickHere":
+        return this.clickHere(s, step.button, opts.heardAt);
+      case "clickNumber":
+        return this.clickNumber(s, step.n, step.button);
+      case "showNumbers":
+        return this.showNumbers(s, step.screen);
+      case "hideNumbers":
+        this.clearNumbers();
+        return;
+      case "type": {
+        const win = await this.targetWindow(s);
+        return this.input(s, () => this.ports.helper.type(step.text, win.hwnd));
+      }
+      case "press": {
+        const win = await this.optionalTarget(s);
+        return this.input(s, () => this.ports.helper.keys(step.keys, win ? win.hwnd : null));
+      }
+      case "scroll":
+        return this.scroll(s, step.direction, step.amount, opts.heardAt);
+      case "window":
+        return this.windowStep(s, step.action, step.screen);
+      case "help":
+        this.ports.showHelp();
+        return;
+    }
+  }
+
+  private screenNumbered(n: number): ScreenInfo {
+    const screen = this.ports.screens().find((sc) => sc.number === n);
+    if (!screen) throw new Stop("not_found");
+    return screen;
+  }
+
+  private screenOf(win: WindowInfo): ScreenInfo | undefined {
+    const c = centre(win.rect);
+    return this.ports.screens().find((sc) => inside(sc.bounds, c));
+  }
+
+  /** Front-most non-minimised window whose centre is on the screen. */
+  private async windowOnScreen(s: Session, n: number): Promise<WindowInfo> {
+    const screen = this.screenNumbered(n);
+    const wins = await this.call(s, () => this.ports.helper.windows());
+    const win = wins.find((w) => !w.minimized && inside(screen.bounds, centre(w.rect)));
+    if (!win) throw new Stop("no_window");
+    return win;
+  }
+
+  /** The window the step acts on: the one an earlier step chose, else the foreground window. */
+  private async targetWindow(s: Session): Promise<WindowInfo> {
+    const win = await this.optionalTarget(s);
+    if (!win) throw new Stop("no_window");
+    return win;
+  }
+
+  /** Same, but no window at all is fine (a key press can go to whatever has focus). */
+  private async optionalTarget(s: Session): Promise<WindowInfo | null> {
+    const wins = await this.call(s, () => this.ports.helper.windows());
+    const win = s.target !== null ? wins.find((w) => w.hwnd === s.target) : wins.find((w) => w.foreground);
+    if (!win) {
+      if (s.target !== null) throw new Stop("gone");
+      return null;
+    }
+    if (win.elevated) throw new Stop("elevated");
+    return win;
+  }
+
+  private async open(s: Session, what: string, screenNumber: number | undefined): Promise<void> {
+    const screen = screenNumber === undefined ? null : this.screenNumbered(screenNumber);
+    const before = screen ? await this.call(s, () => this.ports.helper.windows()) : [];
+    const knownHwnds = new Set(before.map((w) => w.hwnd));
+    const frontBefore = before.find((w) => w.foreground)?.hwnd ?? null;
+    const result = await this.call(s, () => this.ports.open(what));
+    if (result.status === "unsure") throw new Stop("unsure_open");
+    if (result.status === "none") throw new Stop("none_open");
+    if (result.status === "failed") throw new Stop("launch_failed");
+    s.target = null;
+    if (!screen) {
+      await this.sleep(s, OPEN_SETTLE_MS);
+      return;
+    }
+    for (let waited = 0; waited <= OPEN_WINDOW_WAIT_MS; waited += OPEN_POLL_MS) {
+      const wins = await this.call(s, () => this.ports.helper.windows());
+      const fresh = wins.find((w) => !knownHwnds.has(w.hwnd) && !w.minimized);
+      if (fresh) {
+        await this.moveTo(s, fresh, screen);
+        return;
+      }
+      await this.sleep(s, OPEN_POLL_MS);
+    }
+    const wins = await this.call(s, () => this.ports.helper.windows());
+    const front = wins.find((w) => w.foreground);
+    if (front && front.hwnd !== frontBefore) {
+      await this.moveTo(s, front, screen);
+      return;
+    }
+    s.note = "Opened, but couldn't find its window to move";
+  }
+
+  private async moveTo(s: Session, win: WindowInfo, screen: ScreenInfo): Promise<void> {
+    if (win.elevated) throw new Stop("elevated");
+    await this.input(s, () => this.ports.helper.moveWindow(win.hwnd, screen.work));
+    s.target = win.hwnd;
+  }
+
+  private async focus(s: Session, what: string): Promise<void> {
+    const words = normalise(what).split(" ").filter((w) => w !== "");
+    const wins = await this.call(s, () => this.ports.helper.windows());
+    const win = wins.find((w) => {
+      const hay = normalise(`${w.process} ${w.title}`);
+      return words.length > 0 && words.every((word) => hay.includes(word));
+    });
+    if (!win) throw new Stop("not_found");
+    if (win.elevated) throw new Stop("elevated");
+    await this.input(s, () => this.ports.helper.focus(win.hwnd));
+    s.target = win.hwnd;
+  }
+
+  private async focusScreen(s: Session, n: number): Promise<void> {
+    const win = await this.windowOnScreen(s, n);
+    if (win.elevated) throw new Stop("elevated");
+    await this.input(s, () => this.ports.helper.focus(win.hwnd));
+    s.target = win.hwnd;
+  }
+
+  // ---------- clicking ----------
+
+  private async scanTarget(s: Session, screen?: number): Promise<UiElement[]> {
+    const win = screen === undefined ? await this.targetWindow(s) : await this.windowOnScreen(s, screen);
+    if (win.elevated) throw new Stop("elevated");
+    const reply = await this.call(s, () => this.ports.helper.scan(win.hwnd));
+    return reply.elements;
+  }
+
+  private async clickNamed(s: Session, what: string, button: MouseButton): Promise<void> {
+    const elements = await this.scanTarget(s);
+    let found: GroundResult;
+    try {
+      found = await this.call(s, () => this.ports.ground(what, elements));
+    } catch (err) {
+      if (err instanceof Stop && err.code === "cancelled") throw err;
+      found = { kind: "none" };
+    }
+    let index: number;
+    if (found.kind === "one") {
+      index = found.index;
+    } else if (found.kind === "many" && found.indexes.length > 0) {
+      index = await this.chooseAmong(s, elements, found.indexes);
+    } else {
+      throw new Stop("not_found");
+    }
+    const el = elements[index];
+    if (!el) throw new Stop("not_found");
+    await this.clickElement(s, el.rect, el.name, button);
+  }
+
+  /** Numbers the candidates, waits for the user to say one, and returns the chosen element's index. */
+  private async chooseAmong(s: Session, elements: UiElement[], indexes: number[]): Promise<number> {
+    const picks = indexes.filter((i) => elements[i] !== undefined).slice(0, MAX_NUMBERED);
+    this.numbered = picks.map((i, k) => ({ n: k + 1, rect: elements[i]!.rect, name: elements[i]!.name }));
+    s.choiceBadges = true;
+    this.ports.ui.badges(this.numbered.map(({ n, rect }) => ({ n, rect })));
+    this.ports.ui.say("Say the number of the one you want", "info");
+    const answer = await this.wait(s, ANSWER_WAIT_MS, "number");
+    if (answer === TIMEOUT) throw new Stop("timeout");
+    if (answer === "confirm") throw new Stop("not_found");
+    const chosen = picks[answer.n - 1];
+    if (chosen === undefined) throw new Stop("not_found");
+    this.clearNumbers();
+    s.choiceBadges = false;
+    return chosen;
+  }
+
+  private async clickNumber(s: Session, n: number, button: MouseButton): Promise<void> {
+    const item = this.numbered.find((b) => b.n === n);
+    if (!item) throw new Stop("not_found");
+    this.clearNumbers();
+    await this.clickElement(s, item.rect, item.name, button);
+  }
+
+  /** Risky-name confirm, the cue, the mouse check, then the click. */
+  private async clickElement(s: Session, rect: Rect, name: string, button: MouseButton): Promise<void> {
+    if (isRiskyName(name)) {
+      this.confirming = true;
+      this.ports.ui.cue(rect, ANSWER_WAIT_MS);
+      this.ports.ui.say("Say confirm to click it, or stop", "warn");
+      try {
+        const answer = await this.wait(s, ANSWER_WAIT_MS, "confirm");
+        if (answer === TIMEOUT) throw new Stop("timeout");
+      } finally {
+        this.confirming = false;
+        this.ports.ui.hideCue();
+      }
+    }
+    const at = centre(rect);
+    await this.cueThenClick(s, rect, (p) => this.ports.helper.click(p, button), at);
+    this.clearNumbers();
+    s.lastPointer = at;
+  }
+
+  /** Shows the ring on `rect`, and cancels if the mouse moved while it showed. */
+  private async cueThenClick(
+    s: Session,
+    rect: Rect,
+    send: (at: Point) => Promise<InputReply>,
+    at: Point,
+  ): Promise<void> {
+    const before = await this.call(s, () => this.ports.helper.pointer());
+    this.ports.ui.cue(rect, CUE_MS);
+    try {
+      await this.sleep(s, CUE_MS);
+    } finally {
+      this.ports.ui.hideCue();
+    }
+    const after = await this.call(s, () => this.ports.helper.pointer());
+    if (farther(after, before, MOUSE_MOVED_PX)) throw new Stop("mouse");
+    await this.input(s, () => send(at));
+  }
+
+  private async clickHere(s: Session, button: MouseButton, heardAt: number): Promise<void> {
+    if (this.ports.pointerCommand) {
+      if (!this.ports.pointerCommand(buttonCommand(button), heardAt)) throw new Stop("no_pointer");
+      return;
+    }
+    const at = await this.call(s, () => this.ports.helper.pointer());
+    const half = HERE_BOX_PX / 2;
+    const box: Rect = { x: at.x - half, y: at.y - half, w: HERE_BOX_PX, h: HERE_BOX_PX };
+    await this.cueThenClick(s, box, () => this.ports.helper.clickHere(button), at);
+    s.lastPointer = at;
+  }
+
+  private async showNumbers(s: Session, screen: number | undefined): Promise<void> {
+    const elements = (await this.scanTarget(s, screen)).slice(0, MAX_NUMBERED);
+    this.numbered = elements.map((e, i) => ({ n: i + 1, rect: e.rect, name: e.name }));
+    this.ports.ui.badges(this.numbered.map(({ n, rect }) => ({ n, rect })));
+    this.ports.ui.say(this.numbered.length > 0 ? "Say a number" : "Nothing to click here", "info");
+  }
+
+  // ---------- scrolling and windows ----------
+
+  private async scroll(s: Session, direction: "up" | "down", amount: ScrollAmount, heardAt: number): Promise<void> {
+    if (amount === "top" || amount === "bottom") {
+      const win = await this.optionalTarget(s);
+      const chord = amount === "top" ? "ctrl+home" : "ctrl+end";
+      return this.input(s, () => this.ports.helper.keys(chord, win ? win.hwnd : null));
+    }
+    if (this.ports.pointerCommand) {
+      if (!this.ports.pointerCommand(direction === "down" ? "scrollDown" : "scrollUp", heardAt)) throw new Stop("no_pointer");
+      return;
+    }
+    const win = await this.targetWindow(s);
+    const at = centre(win.rect);
+    const notches = NOTCHES[amount] * (direction === "up" ? 1 : -1);
+    await this.input(s, () => this.ports.helper.scroll(at, notches));
+    s.lastPointer = at;
+  }
+
+  private async windowStep(s: Session, action: string, screenNumber: number | undefined): Promise<void> {
+    const win = await this.targetWindow(s);
+    switch (action) {
+      case "close":
+      case "minimize":
+      case "maximize":
+      case "restore":
+        return this.input(s, () => this.ports.helper.windowOp(win.hwnd, action));
+      case "snapLeft":
+        return this.input(s, () => this.ports.helper.keys("win+left", win.hwnd));
+      case "snapRight":
+        return this.input(s, () => this.ports.helper.keys("win+right", win.hwnd));
+      default: {
+        // "move": to the named screen, else to the next one.
+        const screens = this.ports.screens();
+        let dest: ScreenInfo | undefined;
+        if (screenNumber !== undefined) {
+          dest = this.screenNumbered(screenNumber);
+        } else {
+          const here = this.screenOf(win);
+          const at = here ? screens.indexOf(here) : -1;
+          dest = screens[(at + 1) % screens.length];
+        }
+        if (!dest) throw new Stop("not_found");
+        return this.moveTo(s, win, dest);
+      }
+    }
+  }
+}
