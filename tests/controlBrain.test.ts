@@ -11,6 +11,7 @@ interface Call {
   method: string;
   body: Record<string, unknown> | null;
   signal: AbortSignal | undefined;
+  redirect: RequestRedirect | undefined;
 }
 
 type Handler = (call: Call) => Response | Promise<Response>;
@@ -34,6 +35,7 @@ function rig(handler: Handler, opts: { model?: string; timeoutMs?: number; port?
       method: init?.method ?? "GET",
       body: typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : null,
       signal: init?.signal ?? undefined,
+      redirect: init?.redirect,
     };
     calls.push(call);
     return handler(call);
@@ -67,6 +69,18 @@ function ollama(over: { tags?: unknown; chat?: unknown; tagsStatus?: number; cha
     return json({}, 404);
   };
 }
+
+describe("OllamaBrain: redirects", () => {
+  it("never follows one: a listener on the port must not be able to send what was said somewhere else", async () => {
+    const { brain, calls } = rig(ollama());
+    await brain.status();
+    await brain.warm();
+    await brain.ask({ system: "s", user: "u", schema: SCHEMA, maxTokens: 10 });
+    await brain.unload();
+    expect(calls.length).toBeGreaterThanOrEqual(4);
+    for (const call of calls) expect(call.redirect, call.url).toBe("error");
+  });
+});
 
 describe("OllamaBrain.status", () => {
   it("is ok when the model is installed", async () => {

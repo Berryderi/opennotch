@@ -157,6 +157,9 @@ export class OllamaBrain implements Brain {
       const res = await this.deps.fetch(this.url(endpoint), {
         method,
         signal: controller.signal,
+        // The URL check covers only the first address: a redirect would re-send the body (what was said, or the
+        // names on screen) wherever the listener on this port points. Nothing leaves the PC, so none is followed.
+        redirect: "error",
         ...(body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}),
       });
       if (!res.ok) throw new BrainError("http");
