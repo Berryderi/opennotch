@@ -1,0 +1,614 @@
+// Runs one voice control session in main: overlays (microphone page on screen 1, draw pages on the others), the control
+// helper, the utterance listener, grammar -> local AI planner -> executor, idle / lock / display changes. Everything with
+// a side effect is injected (main.ts builds the real ones), so this file imports neither electron nor the network.
+//
+// Privacy: what was said, window titles and element names are shown in the pill (on the user's own screen) and never
+// logged. Logs carry fixed event names, counts, timings and outcome codes.
+import type { Brain, BrainStatus } from "../core/control/brain";
+import { Executor, type ControlUi, type OpenResult } from "../core/control/executor";
+import { parseCommand, type GrammarContext } from "../core/control/grammar";
+import { groundWithBrain, matchByName, type GroundResult } from "../core/control/ground";
+import { ControlHelper, type HelperProcess, type UiElement } from "../core/control/helper";
+import { UtteranceListener, type Utterance } from "../core/control/listener";
+import { MAX_BANNER_CHARS, MAX_PILL_CHARS, parseControlAudio, parseControlError, type ControlDrawPayload, type ControlMainToPage, type ControlPageToMain, type PillTone } from "../core/control/pageProtocol";
+import { planWithBrain } from "../core/control/planner";
+import { REFUSALS } from "../core/control/safety";
+import type { ScreenInfo } from "../core/control/screens";
+import type { Meta, Step } from "../core/control/steps";
+import { normalise } from "../core/control/text";
+import type { CursorCommand } from "../core/gaze/commands";
+import { contains, sameRects, type Rect } from "../core/gaze/displays";
+import type { Point } from "../core/gaze/pointer";
+import { scrubError } from "../core/gaze/scrub";
+import type { Logger } from "../core/log";
+import type { OverlayPort } from "../gaze/controller";
+
+/** How often the idle timeout and the pill's message expiry are checked while voice control is on. */
+const TICK_MS = 1000;
+/** A message in the pill (what was heard, a result) goes back to the usual line after this, unless a run is going. */
+const MESSAGE_MS = 5000;
+/** Each screen shows its number this long when voice control starts. */
+const BANNER_MS = 2000;
+/** What was heard is shown cut to this many characters. */
+const HEARD_CHARS = 100;
+
+const LISTENING_PILL = "Listening · say help";
+const DOWNLOADING_PILL = "Downloading the speech model (124 MB)…";
+const STARTING_PILL = "Starting up, one moment";
+const WORKING_PILL = "Working it out…";
+const NOTHING_TO_CONFIRM = "Nothing is waiting for a yes";
+const SPEECH_FAILED = "Couldn't download the speech model. Check the internet connection, then try again.";
+const OVERLAY_FAILED = "The voice control overlay stopped.";
+const HELPER_FAILED = "The control helper stopped.";
+const MIC_FAILED = "Couldn't start the microphone.";
+
+export type VoiceOverlayRole = "audio" | "draw";
+
+/** One overlay window. `scale`: physical px per DIP on its display (the page draws in DIP); 1 when absent. */
+export type VoiceOverlayPort = OverlayPort<ControlMainToPage, ControlPageToMain> & { readonly scale?: number };
+
+export type VoiceBrain = Brain & { status(): Promise<BrainStatus>; warm(): Promise<void>; unload(): Promise<void> };
+
+export interface VoiceControllerDeps {
+  log: Logger;
+  /** The user's profile folder: never shown or logged in an error. */
+  profileDir: string;
+  now(): number;
+  /** Calls `fn` every `ms` until the returned function is called. */
+  every(ms: number, fn: () => void): () => void;
+  /** Calls `fn` once after `ms`, unless the returned function is called first. */
+  after(ms: number, fn: () => void): () => void;
+  /** `gazeHotkey`, for messages. */
+  hotkey: string;
+  /** `controlIdleMs(config)`. */
+  idleMs: number;
+  /** Head mode: the head pointer is on too, so grammar knows pointer phrases ("click it") go to it. */
+  head: boolean;
+  /** Every display now, numbered (screen 1 is the main one), in physical px. */
+  screens(): ScreenInfo[];
+  /** The audio page is always created first, on screen 1: its window sets the shared session's rules. `onFailed`: the page did not load or its renderer died. */
+  createOverlay(screen: ScreenInfo, role: VoiceOverlayRole, onFailed: (error: string) => void): VoiceOverlayPort;
+  spawnHelper(): HelperProcess;
+  transcribe(samples: Float32Array): Promise<string>;
+  speechModel: { ready(): boolean; download(): Promise<void> };
+  /** The local AI; null when the user switched it off. */
+  brain: VoiceBrain | null;
+  open(what: string): Promise<OpenResult>;
+  /** Head mode: acts where the head pointer was before the phrase began; false when it is not ready. */
+  pointerCommand?(command: CursorCommand, heardAt: number): boolean;
+  /** Head mode: a spoken "stop" also drops a click that is waiting on its cue. */
+  cancelPointerCue?(): void;
+  showHelp(): void;
+  /** The launcher bar is showing: what the user says is meant for it. */
+  barVisible(): boolean;
+  /** Voice control went from off to on or back (the tray's check mark). */
+  onChange(on: boolean): void;
+  /** Says why voice control turned off with an error, somewhere that outlives the overlays (the tray's balloon). */
+  notify(text: string): void;
+  /** Optional: commands must start with this word. Null: every phrase is a command. */
+  wakeWord: string | null;
+}
+
+interface Overlay {
+  port: VoiceOverlayPort;
+  screen: ScreenInfo;
+  ready: boolean;
+}
+
+/** One session, from turning on to turning off. Late callbacks from an ended one are ignored. */
+interface Session {
+  screens: ScreenInfo[];
+  overlays: Map<number, Overlay>;
+  helper: ControlHelper;
+  helperReady: boolean;
+  executor: Executor;
+  listener: UtteranceListener | null;
+  /** The speech model is in and the microphone may open. */
+  listening: boolean;
+  brainReady: boolean;
+  /** The brain was asked to load, so it is asked to unload. */
+  brainTouched: boolean;
+  stopTick: () => void;
+  stopTimers: Set<() => void>;
+  message: { text: string; tone: PillTone; until: number } | null;
+  speaking: boolean;
+  cue: { rect: Rect; ms: number; id: number } | null;
+  badges: { n: number; rect: Rect }[];
+  /** Screen numbers whose banner is showing. */
+  banners: Set<number>;
+  /** Counts utterances: a plan from the AI that comes back after a newer utterance (or a "stop") is dropped. */
+  seq: number;
+  planning: boolean;
+  lastCommandAt: number;
+  /** The last picture sent to each screen, so an unchanged one isn't sent again. */
+  drawn: Map<number, string>;
+}
+
+const clip = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
+
+export class VoiceController {
+  private session: Session | null = null;
+  private cueIds = 0;
+
+  constructor(private readonly deps: VoiceControllerDeps) {}
+
+  get on(): boolean {
+    return this.session !== null;
+  }
+
+  toggle(): void {
+    if (this.session) this.turnOff("toggle");
+    else this.turnOn();
+  }
+
+  /** On quit: everything off without telling the user why. */
+  stop(): void {
+    this.turnOff("quit");
+  }
+
+  /** The session locked (Win+L): Windows won't let the helper see or drive anything there. */
+  locked(): void {
+    this.turnOff("locked");
+  }
+
+  /** A display was added, removed or changed: the screen numbers the user was told are no longer the real ones. */
+  displaysChanged(): void {
+    const s = this.session;
+    if (!s) return;
+    const now = this.deps.screens();
+    if (now.length === s.screens.length && sameRects(s.screens.map((sc) => sc.bounds), now.map((sc) => sc.bounds))) return;
+    this.turnOff("displays");
+  }
+
+  // ---------- on and off ----------
+
+  private whenCurrent(s: Session, fn: () => void): void {
+    if (this.session === s) fn();
+  }
+
+  private scrub(err: unknown): string {
+    return scrubError(String(err), "", this.deps.profileDir);
+  }
+
+  private turnOn(): void {
+    const screens = this.deps.screens();
+    if (screens.length === 0) {
+      this.deps.log.error("control_start_failed", { reason: "no_screens" });
+      this.deps.notify(OVERLAY_FAILED);
+      return;
+    }
+    const s: Session = {
+      screens,
+      overlays: new Map(),
+      helper: new ControlHelper(
+        () => this.deps.spawnHelper(),
+        this.deps.log,
+        { onExit: () => this.whenCurrent(s, () => this.fail(s, "helper_exit", HELPER_FAILED)) },
+        { after: (ms, fn) => this.deps.after(ms, fn) },
+      ),
+      helperReady: false,
+      executor: undefined as unknown as Executor,
+      listener: null,
+      listening: false,
+      brainReady: false,
+      brainTouched: false,
+      stopTick: () => {},
+      stopTimers: new Set(),
+      message: null,
+      speaking: false,
+      cue: null,
+      badges: [],
+      banners: new Set(),
+      seq: 0,
+      planning: false,
+      lastCommandAt: this.deps.now(),
+      drawn: new Map(),
+    };
+    s.executor = new Executor({
+      helper: s.helper,
+      screens: () => s.screens,
+      open: (what) => this.deps.open(what),
+      ground: (target, elements) => this.ground(s, target, elements),
+      ui: this.uiFor(s),
+      pointerCommand: this.deps.pointerCommand ? (command, heardAt) => this.deps.pointerCommand!(command, heardAt) : undefined,
+      showHelp: () => this.deps.showHelp(),
+      after: (ms, fn) => this.deps.after(ms, fn),
+      now: () => this.deps.now(),
+      log: this.deps.log,
+    });
+    this.session = s;
+    s.stopTick = this.deps.every(TICK_MS, () => this.whenCurrent(s, () => this.onTick(s)));
+    this.deps.log.info("control_on", { head: this.deps.head, screens: screens.length, ai: this.deps.brain !== null });
+
+    try {
+      this.openOverlays(s);
+    } catch (err) {
+      this.deps.log.error("control_start_failed", { part: "overlay", error: this.scrub(err) });
+      this.fail(s, "overlay_failed", OVERLAY_FAILED);
+      return;
+    }
+    this.startHelper(s);
+    this.startBrain(s);
+    this.startSpeech(s);
+    this.deps.onChange(true);
+    this.redraw(s);
+  }
+
+  /** Ends the session for `reason` (a fixed code, logged). Safe when already off. */
+  private turnOff(reason: string): void {
+    const s = this.session;
+    if (!s) return;
+    s.executor.cancel("off");
+    this.session = null;
+    s.stopTick();
+    for (const stop of s.stopTimers) stop();
+    s.stopTimers.clear();
+    s.listener?.stop();
+    s.helper.stop();
+    // Closing the windows releases the microphone.
+    for (const overlay of s.overlays.values()) overlay.port.close();
+    if (s.brainTouched && this.deps.brain) {
+      this.deps.brain.unload().catch(() => this.deps.log.warn("control_brain_unload_failed", {}));
+    }
+    this.deps.log.info("control_off", { reason });
+    this.deps.onChange(false);
+  }
+
+  /** Turns off because something broke, and says so where it outlives the overlays. */
+  private fail(s: Session, reason: string, message: string): void {
+    if (this.session !== s) return;
+    this.turnOff(reason);
+    this.deps.notify(message);
+  }
+
+  // ---------- parts ----------
+
+  private openOverlays(s: Session): void {
+    // Screen 1 first: its page has the microphone and sets the shared session's rules.
+    for (const screen of [...s.screens].sort((a, b) => a.number - b.number)) {
+      const role: VoiceOverlayRole = screen.number === 1 ? "audio" : "draw";
+      const port = this.deps.createOverlay(screen, role, () => this.whenCurrent(s, () => this.fail(s, "overlay_failed", OVERLAY_FAILED)));
+      const overlay: Overlay = { port, screen, ready: false };
+      s.overlays.set(screen.number, overlay);
+      port.on("control:ready", () => this.whenCurrent(s, () => this.onPageReady(s, overlay, role)));
+      // A draw page only draws: nothing else it might send is listened to.
+      if (role === "draw") continue;
+      port.on("control:error", (raw) =>
+        this.whenCurrent(s, () => {
+          const e = parseControlError(raw);
+          if (!e) return this.deps.log.warn("control_message_invalid", { channel: "control:error" });
+          this.deps.log.error("control_page_error", { stage: e.stage, error: this.scrub(e.error) });
+          this.fail(s, "mic_failed", MIC_FAILED);
+        }),
+      );
+      port.on("control:audio", (raw) =>
+        this.whenCurrent(s, () => {
+          const samples = parseControlAudio(raw);
+          if (!samples) return this.deps.log.warn("control_message_invalid", { channel: "control:audio" });
+          s.listener?.feed(samples);
+        }),
+      );
+    }
+  }
+
+  private onPageReady(s: Session, overlay: Overlay, role: VoiceOverlayRole): void {
+    overlay.ready = true;
+    s.drawn.delete(overlay.screen.number);
+    this.deps.log.info("control_page_ready", { role });
+    overlay.port.send("control:init", { mic: role === "audio" && s.listening });
+    this.showBanner(s, overlay.screen.number);
+    this.redraw(s);
+  }
+
+  /** The screen's number, large in the middle, for BANNER_MS. */
+  private showBanner(s: Session, screenNumber: number): void {
+    s.banners.add(screenNumber);
+    this.later(s, BANNER_MS, () => {
+      s.banners.delete(screenNumber);
+      this.redraw(s);
+    });
+  }
+
+  /** A timer that is cancelled with the session. */
+  private later(s: Session, ms: number, fn: () => void): void {
+    let stop: () => void = () => {};
+    stop = this.deps.after(ms, () => {
+      s.stopTimers.delete(stop);
+      this.whenCurrent(s, fn);
+    });
+    s.stopTimers.add(stop);
+  }
+
+  private startHelper(s: Session): void {
+    const began = this.deps.now();
+    s.helper.start().then(
+      () =>
+        this.whenCurrent(s, () => {
+          s.helperReady = true;
+          this.deps.log.info("control_helper_ready", { ms: this.deps.now() - began });
+        }),
+      (err: unknown) =>
+        this.whenCurrent(s, () => {
+          this.deps.log.error("control_helper_failed", { stage: "start", error: this.scrub(err) });
+          this.fail(s, "helper_failed", HELPER_FAILED);
+        }),
+    );
+  }
+
+  /** Looks the local AI up and loads it, in the background: grammar commands never wait for it. */
+  private startBrain(s: Session): void {
+    const brain = this.deps.brain;
+    if (!brain) return;
+    brain.status().then(
+      (status) => {
+        this.whenCurrent(s, () => {
+          s.brainReady = status.ok;
+          this.deps.log.info("control_brain", status.ok ? { ok: true } : { ok: false, reason: status.reason });
+          if (!status.ok) return;
+          s.brainTouched = true;
+          brain.warm().catch(() => this.deps.log.warn("control_brain_warm_failed", {}));
+        });
+      },
+      () => this.deps.log.warn("control_brain", { ok: false, reason: "unreachable" }),
+    );
+  }
+
+  /** The microphone opens once the speech model is in; a missing one is downloaded first. */
+  private startSpeech(s: Session): void {
+    if (this.deps.speechModel.ready()) {
+      this.beginListening(s);
+      return;
+    }
+    this.say(s, DOWNLOADING_PILL, "info", true);
+    const began = this.deps.now();
+    this.deps.log.info("control_speech_download_started", {});
+    this.deps.speechModel.download().then(
+      () =>
+        this.whenCurrent(s, () => {
+          this.deps.log.info("control_speech_download_finished", { ms: this.deps.now() - began });
+          s.message = null;
+          this.beginListening(s);
+        }),
+      (err: unknown) =>
+        this.whenCurrent(s, () => {
+          this.deps.log.error("control_speech_download_failed", { error: this.scrub(err) });
+          this.fail(s, "speech_download_failed", SPEECH_FAILED);
+        }),
+    );
+  }
+
+  private beginListening(s: Session): void {
+    s.listening = true;
+    s.lastCommandAt = this.deps.now();
+    s.listener = new UtteranceListener({
+      transcribe: (samples) => this.deps.transcribe(samples),
+      now: () => this.deps.now(),
+      onUtterance: (u) => this.whenCurrent(s, () => this.onUtterance(s, u)),
+      onSpeaking: (speaking) =>
+        this.whenCurrent(s, () => {
+          s.speaking = speaking;
+          this.redraw(s);
+        }),
+      log: this.deps.log,
+    });
+    // A page that is already up opens its microphone now; one still loading is told when it is ready.
+    for (const overlay of s.overlays.values()) {
+      if (overlay.ready && overlay.screen.number === 1) overlay.port.send("control:init", { mic: true });
+    }
+    this.redraw(s);
+  }
+
+  // ---------- what was said ----------
+
+  private grammarContext(s: Session): GrammarContext {
+    return { screens: s.screens.length, head: this.deps.head, numbersShown: s.executor.numbersShown, awaitingConfirm: s.executor.awaitingConfirm };
+  }
+
+  /** The text after the wake word, or null when it does not start with it. */
+  private afterWakeWord(text: string): string | null {
+    const wake = this.deps.wakeWord === null ? "" : normalise(this.deps.wakeWord);
+    if (wake === "") return text;
+    const count = wake.split(" ").length;
+    const words = text.split(/\s+/).filter((w) => w !== "");
+    if (normalise(words.slice(0, count).join(" ")) !== wake) return null;
+    return words.slice(count).join(" ");
+  }
+
+  private onUtterance(s: Session, utterance: Utterance): void {
+    if (this.deps.barVisible()) {
+      this.deps.log.info("control_ignored", { reason: "bar" });
+      return;
+    }
+    const seq = ++s.seq;
+    const woken = this.afterWakeWord(utterance.text);
+    const text = woken ?? utterance.text;
+    if (woken !== null && text.trim() === "") return; // only the wake word was said
+    const parsed = parseCommand(text, this.grammarContext(s));
+    if (woken === null) {
+      // No wake word: only an answer to something already going on is taken ("stop", "confirm", a badge number).
+      const answer = parsed !== null && (parsed.kind === "meta" || (parsed.steps.length === 1 && parsed.steps[0]!.op === "clickNumber"));
+      if (!answer || !(s.executor.busy || s.planning)) {
+        this.deps.log.info("control_ignored", { reason: "wake" });
+        return;
+      }
+    }
+    this.say(s, `“${clip(text, HEARD_CHARS)}”`, "info");
+    if (parsed?.kind === "meta") {
+      this.onMeta(s, parsed.meta);
+      return;
+    }
+    if (parsed?.kind === "steps") {
+      this.touch(s);
+      this.deps.log.info("control_understood", { via: "grammar", steps: parsed.steps.length });
+      this.execute(s, parsed.steps, "grammar", utterance.startedAt);
+      return;
+    }
+    this.askBrain(s, text, seq, utterance.startedAt);
+  }
+
+  private onMeta(s: Session, meta: Meta): void {
+    this.touch(s);
+    this.deps.log.info("control_understood", { via: "grammar", meta });
+    switch (meta) {
+      case "off":
+        this.turnOff("voice");
+        return;
+      case "cancel": {
+        s.seq++;
+        s.planning = false;
+        const wasBusy = s.executor.busy;
+        s.executor.cancel("voice");
+        this.deps.cancelPointerCue?.();
+        // A run that was stopped reports "Stopped" itself; with nothing running, say it here.
+        if (!wasBusy) this.say(s, REFUSALS.cancelled, "info");
+        return;
+      }
+      case "confirm":
+        if (!s.executor.confirm()) this.say(s, NOTHING_TO_CONFIRM, "info");
+        return;
+    }
+  }
+
+  /** Not a grammar command: the local AI may turn it into steps. */
+  private askBrain(s: Session, text: string, seq: number, heardAt: number): void {
+    const brain = this.deps.brain;
+    if (!brain || !s.brainReady) {
+      this.deps.log.info("control_understood", { via: "none", ai: false });
+      this.say(s, REFUSALS.not_understood, "warn");
+      return;
+    }
+    s.planning = true;
+    this.say(s, WORKING_PILL, "doing", true);
+    const began = this.deps.now();
+    planWithBrain(text, { screens: s.screens.length, head: this.deps.head }, brain).then(
+      (steps) =>
+        this.whenCurrent(s, () => {
+          // A newer utterance, or "stop", came while the AI was thinking: this plan is stale.
+          if (s.seq !== seq) return;
+          s.planning = false;
+          this.deps.log.info("control_understood", { via: "ai", steps: steps?.length ?? 0, ms: this.deps.now() - began });
+          if (!steps || steps.length === 0) {
+            this.say(s, REFUSALS.not_understood, "warn");
+            return;
+          }
+          this.touch(s);
+          this.execute(s, steps, "ai", heardAt);
+        }),
+      () =>
+        this.whenCurrent(s, () => {
+          if (s.seq !== seq) return;
+          s.planning = false;
+          this.say(s, REFUSALS.not_understood, "warn");
+        }),
+    );
+  }
+
+  private execute(s: Session, steps: Step[], source: "grammar" | "ai", heardAt: number): void {
+    // Everything but the head pointer's own commands needs the helper; "Starting up" beats a confusing failure.
+    if (!s.helperReady) {
+      this.say(s, STARTING_PILL, "info");
+      return;
+    }
+    s.executor.run(steps, { source, heardAt }).catch((err: unknown) => {
+      // run() reports its own failures as outcomes; this only catches a bug.
+      this.deps.log.error("control_run_threw", { error: this.scrub(err) });
+    });
+  }
+
+  /** Name matching first, then the AI as an index picker; the executor decides what to do with the result. */
+  private async ground(s: Session, target: string, elements: UiElement[]): Promise<GroundResult> {
+    const byName = matchByName(target, elements);
+    const brain = this.deps.brain;
+    if (byName.kind !== "none" || !brain || !s.brainReady) return byName;
+    try {
+      return await groundWithBrain(target, elements, brain);
+    } catch {
+      return { kind: "none" };
+    }
+  }
+
+  /** An understood command: the idle clock starts again. */
+  private touch(s: Session): void {
+    s.lastCommandAt = this.deps.now();
+  }
+
+  // ---------- the screen ----------
+
+  private uiFor(s: Session): ControlUi {
+    return {
+      say: (text, tone) => this.say(s, text, tone),
+      cue: (rect, ms) =>
+        this.whenCurrent(s, () => {
+          s.cue = { rect, ms, id: ++this.cueIds };
+          this.redraw(s);
+        }),
+      hideCue: () =>
+        this.whenCurrent(s, () => {
+          if (s.cue === null) return;
+          s.cue = null;
+          this.redraw(s);
+        }),
+      badges: (items) =>
+        this.whenCurrent(s, () => {
+          s.badges = items ?? [];
+          this.redraw(s);
+        }),
+    };
+  }
+
+  /** `sticky`: stays until something replaces it (a download, the AI thinking), not for MESSAGE_MS only. */
+  private say(s: Session, text: string, tone: PillTone, sticky = false): void {
+    if (this.session !== s) return;
+    s.message = { text: clip(text, MAX_PILL_CHARS), tone, until: sticky ? Number.POSITIVE_INFINITY : this.deps.now() + MESSAGE_MS };
+    this.redraw(s);
+  }
+
+  private onTick(s: Session): void {
+    if (s.message && this.deps.now() >= s.message.until && !s.executor.busy) s.message = null;
+    // Idle counts from the last understood command, and not while something is running or the AI is working.
+    if (s.listening && !s.executor.busy && !s.planning && this.deps.now() - s.lastCommandAt >= this.deps.idleMs) {
+      this.turnOff("idle");
+      return;
+    }
+    this.redraw(s);
+  }
+
+  private pill(s: Session): { text: string; tone: PillTone } {
+    if (s.message) return { text: s.message.text, tone: s.message.tone };
+    return { text: s.listening ? LISTENING_PILL : DOWNLOADING_PILL, tone: "idle" };
+  }
+
+  /** Where `r` goes in a screen's page: DIP px from the screen's own corner. */
+  private toPage(overlay: Overlay, r: Rect): Rect {
+    const scale = overlay.port.scale && overlay.port.scale > 0 ? overlay.port.scale : 1;
+    const { x, y } = overlay.screen.bounds;
+    return { x: (r.x - x) / scale, y: (r.y - y) / scale, w: r.w / scale, h: r.h / scale };
+  }
+
+  /** Sends each ready screen its picture when it changed: the pill (main screen), the cue, the badges, the banner. */
+  private redraw(s: Session): void {
+    if (this.session !== s) return;
+    const pill = this.pill(s);
+    for (const overlay of s.overlays.values()) {
+      if (!overlay.ready) continue;
+      const n = overlay.screen.number;
+      const here = (r: Rect): boolean => contains(overlay.screen.bounds, centreOf(r));
+      const payload: ControlDrawPayload = {
+        pill: n === 1 ? pill : null,
+        speaking: n === 1 && s.speaking,
+        cue: s.cue && here(s.cue.rect) ? { rect: this.toPage(overlay, s.cue.rect), ms: s.cue.ms, id: s.cue.id } : null,
+        badges: s.badges.filter((b) => here(b.rect)).map((b) => ({ n: b.n, rect: this.toPage(overlay, b.rect) })),
+        banner: s.banners.has(n) ? clip(String(n), MAX_BANNER_CHARS) : null,
+      };
+      const key = JSON.stringify(payload);
+      if (s.drawn.get(n) === key) continue;
+      s.drawn.set(n, key);
+      overlay.port.send("control:draw", payload);
+    }
+  }
+}
+
+function centreOf(r: Rect): Point {
+  return { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+}
+
