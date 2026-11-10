@@ -59,6 +59,21 @@ describe("control helper: every input path is gated", () => {
     expect(body("Scan")).toMatch(/\\"cut\\":" \+ Bool\(name != null && name\.Length > MAX_TEXT\)/);
   });
 
+  it("a click is bound to the window the launcher chose: another window at the point is 'changed', before any input", () => {
+    const text = body("Click");
+    const bound = text.search(/if \(RootAt\(at\) != expect\) return Fail\(id, "changed"\);/);
+    expect(bound, "Click does not check the window at the point").toBeGreaterThanOrEqual(0);
+    expect(bound).toBeLessThan(text.search(ACTS));
+  });
+
+  it("the hit test only reads, refuses the launcher's own windows, and fails closed when it cannot read", () => {
+    const text = body("Hit");
+    expect(text).not.toMatch(ACTS);
+    expect(text).toMatch(/Refuse\(root, true\)/);
+    expect(text).toMatch(/info\.ProcessId == \(int\)ownerPid \|\| info\.ProcessId == \(int\)ownPid\) return Fail\(id, "blocked"\)/);
+    expect(text).toMatch(/catch \(Exception\) \{[^}]*return Fail\(id, "blocked"\);/);
+  });
+
   it("stays pure ASCII", () => {
     // eslint-disable-next-line no-control-regex
     expect(/[^\x00-\x7f]/.test(script)).toBe(false);

@@ -51,11 +51,20 @@ export interface ScanReply {
 export type InputFailure = "elevated" | "blocked" | "changed" | "password" | "gone";
 export type InputReply = { ok: true } | { ok: false; reason: InputFailure };
 
+/**
+ * What a click at a point would reach right now: the top-level window, and the names of the element there and of the
+ * clickable things it sits in (nearest first). `cut`: one of the names was longer than the helper sends.
+ */
+export type HitReply = { ok: true; hwnd: number; names: string[]; cut: boolean } | { ok: false; reason: InputFailure };
+
 export interface ControlHelperPort {
   windows(): Promise<WindowInfo[]>;
   scan(hwnd: number): Promise<ScanReply>;
   pointer(): Promise<Point>;
-  click(at: Point, button: MouseButton): Promise<InputReply>;
+  /** Reads only: asked right before a click, so the risky-name rule sees what is really there by then. */
+  hit(at: Point): Promise<HitReply>;
+  /** Moves the pointer there, then clicks, only while the window at the point is `expectHwnd` ("changed" otherwise). */
+  click(at: Point, button: MouseButton, expectHwnd: number): Promise<InputReply>;
   clickHere(button: MouseButton): Promise<InputReply>;
   scroll(at: Point | null, notches: number): Promise<InputReply>;
   type(text: string, expectHwnd: number): Promise<InputReply>;
@@ -71,6 +80,8 @@ export const MAX_TEXT_CHARS = 80;
 export const MAX_ELEMENTS = 200;
 /** Most windows in one reply. */
 export const MAX_WINDOWS = 100;
+/** Most names in one hit-test reply (the helper stops at the same number). */
+export const MAX_HIT_NAMES = 8;
 /** More wheel notches than this in one command is a bug, not a scroll. */
 export const MAX_NOTCHES = 100;
 /** A window handle is a positive 32-bit-significant number. */
@@ -175,6 +186,13 @@ export function parseScanReply(body: Record<string, unknown>): ScanReply | null 
   return { window, elements, truncated: body.truncated, ms: body.ms };
 }
 
+export function parseHit(body: Record<string, unknown>): Extract<HitReply, { ok: true }> | null {
+  const { hwnd, names, cut } = body;
+  if (!Number.isSafeInteger(hwnd) || (hwnd as number) <= 0 || (hwnd as number) > MAX_HWND) return null;
+  if (!Array.isArray(names) || names.length > MAX_HIT_NAMES || !names.every(text) || !flag(cut)) return null;
+  return { ok: true, hwnd: hwnd as number, names: names as string[], cut };
+}
+
 export function parsePoint(body: Record<string, unknown>): Point | null {
   return isCoord(body.x) && isCoord(body.y) ? { x: body.x, y: body.y } : null;
 }
@@ -201,7 +219,8 @@ export type ControlRequest =
   | { cmd: "wins" }
   | { cmd: "scan"; hwnd: number }
   | { cmd: "pos" }
-  | { cmd: "click"; at: Point; button: MouseButton }
+  | { cmd: "hit"; at: Point }
+  | { cmd: "click"; at: Point; button: MouseButton; hwnd: number }
   | { cmd: "clickhere"; button: MouseButton }
   | { cmd: "scroll"; at: Point | null; notches: number }
   | { cmd: "type"; text: string; hwnd: number }
@@ -218,8 +237,10 @@ export function controlRequestLine(id: number, req: ControlRequest): string {
       return `${id} ${req.cmd}`;
     case "scan":
       return `${id} scan ${hwndArg(req.hwnd)}`;
+    case "hit":
+      return `${id} hit ${int(req.at.x)} ${int(req.at.y)}`;
     case "click":
-      return `${id} click ${int(req.at.x)} ${int(req.at.y)} ${buttonArg(req.button)}`;
+      return `${id} click ${int(req.at.x)} ${int(req.at.y)} ${buttonArg(req.button)} ${hwndArg(req.hwnd)}`;
     case "clickhere":
       return `${id} clickhere ${buttonArg(req.button)}`;
     case "scroll": {
@@ -311,8 +332,15 @@ export class ControlHelper implements ControlHelperPort {
     return this.ask({ cmd: "pos" }).then((body) => parsePoint(body) ?? this.client.invalid());
   }
 
-  click(at: Point, button: MouseButton): Promise<InputReply> {
-    return this.input({ cmd: "click", at, button });
+  hit(at: Point): Promise<HitReply> {
+    return this.ask({ cmd: "hit", at }, this.timeouts.scanTimeoutMs).then(
+      (body): HitReply => parseHit(body) ?? this.client.invalid(),
+      (err: unknown): HitReply => this.refusal(err),
+    );
+  }
+
+  click(at: Point, button: MouseButton, expectHwnd: number): Promise<InputReply> {
+    return this.input({ cmd: "click", at, button, hwnd: expectHwnd });
   }
 
   clickHere(button: MouseButton): Promise<InputReply> {
@@ -351,11 +379,13 @@ export class ControlHelper implements ControlHelperPort {
   private input(req: ControlRequest): Promise<InputReply> {
     return this.ask(req).then(
       (): InputReply => ({ ok: true }),
-      (err: unknown): InputReply => {
-        const reason = (err as { reason?: unknown } | null)?.reason;
-        if (typeof reason === "string" && REFUSALS.includes(reason)) return { ok: false, reason: reason as InputFailure };
-        throw err;
-      },
+      (err: unknown): InputReply => this.refusal(err),
     );
+  }
+
+  private refusal(err: unknown): { ok: false; reason: InputFailure } {
+    const reason = (err as { reason?: unknown } | null)?.reason;
+    if (typeof reason === "string" && REFUSALS.includes(reason)) return { ok: false, reason: reason as InputFailure };
+    throw err;
   }
 }

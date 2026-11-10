@@ -3,6 +3,7 @@ import {
   ANSWER_WAIT_MS,
   CUE_MS,
   Executor,
+  NUMBERS_SHOWN_MS,
   OPEN_SAME_WINDOW_MS,
   OPEN_WINDOW_WAIT_MS,
   PLAN_PREVIEW_MS,
@@ -12,7 +13,7 @@ import {
   type Outcome,
 } from "../src/core/control/executor";
 import type { GroundResult } from "../src/core/control/ground";
-import type { ControlHelperPort, InputReply, ScanReply, UiElement, WindowInfo } from "../src/core/control/helper";
+import type { ControlHelperPort, HitReply, InputReply, ScanReply, UiElement, WindowInfo } from "../src/core/control/helper";
 import { REFUSALS } from "../src/core/control/safety";
 import type { ScreenInfo } from "../src/core/control/screens";
 import type { Step } from "../src/core/control/steps";
@@ -61,8 +62,22 @@ class FakeHelper implements ControlHelperPort {
   async pointer(): Promise<Point> {
     return { ...this.pointerAt };
   }
-  async click(at: Point, button: string): Promise<InputReply> {
+  /** What the executor is told is at a point right before a click. Null: the front-most window there and its elements' names. */
+  hitReply: ((at: Point) => HitReply) | null = null;
+  hits: Point[] = [];
+  /** The window each click was sent for. */
+  clickedIn: number[] = [];
+  async hit(at: Point): Promise<HitReply> {
+    this.hits.push(at);
+    if (this.hitReply) return this.hitReply(at);
+    const holds = (r: Rect): boolean => at.x >= r.x && at.x < r.x + r.w && at.y >= r.y && at.y < r.y + r.h;
+    const w = this.wins.find((x) => !x.minimized && holds(x.rect));
+    if (!w) return { ok: false, reason: "gone" };
+    return { ok: true, hwnd: w.hwnd, names: (this.elements.get(w.hwnd) ?? []).filter((e) => holds(e.rect)).map((e) => e.name), cut: false };
+  }
+  async click(at: Point, button: string, hwnd: number): Promise<InputReply> {
     this.clicks.push({ at, button });
+    this.clickedIn.push(hwnd);
     this.pointerAt = at;
     return this.replies.click ?? OK;
   }
@@ -484,6 +499,91 @@ describe("click", () => {
     expect(r.said.at(-1)).toEqual({ text: REFUSALS.cancelled, tone: "info" });
   });
 
+  it("sends the click for the window that was scanned, after asking what is at the point", async () => {
+    const r = rig();
+    withButtons(r, ["Sign in"]);
+    const { promise } = r.start([{ op: "click", what: "sign in", button: "left" }]);
+    await r.tick(CUE_MS + 1);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.helper.hits).toEqual([{ x: 120, y: 110 }]);
+    expect(r.helper.clickedIn).toEqual([1]);
+  });
+
+  it("does not click when another window is at the point by then", async () => {
+    const r = rig();
+    withButtons(r, ["Sign in"]);
+    r.helper.hitReply = () => ({ ok: true, hwnd: 2, names: ["Sign in"], cut: false });
+    const { promise } = r.start([{ op: "click", what: "sign in", button: "left" }]);
+    await r.tick(CUE_MS + 1);
+    expect(await promise).toEqual({ ok: false, reason: "changed" });
+    expect(r.helper.clicks).toEqual([]);
+  });
+
+  it("does not click when what is at the point cannot be read, or is an admin window", async () => {
+    for (const reason of ["blocked", "elevated", "gone"] as const) {
+      const r = rig();
+      withButtons(r, ["Sign in"]);
+      r.helper.hitReply = () => ({ ok: false, reason });
+      const { promise } = r.start([{ op: "click", what: "sign in", button: "left" }]);
+      await r.tick(CUE_MS + 1);
+      expect(await promise).toEqual({ ok: false, reason });
+      expect(r.helper.clicks).toEqual([]);
+    }
+  });
+
+  it("asks for confirm when the thing at the point has become risky since it was read (Next is now Pay now)", async () => {
+    const r = rig();
+    withButtons(r, ["Next"]);
+    r.helper.hitReply = () => ({ ok: true, hwnd: 1, names: ["Pay now"], cut: false });
+    const { promise } = r.start([{ op: "click", what: "next", button: "left" }]);
+    await r.tick(CUE_MS + 100);
+    expect(r.exec.awaitingConfirm).toBe(true);
+    expect(r.helper.clicks).toEqual([]);
+    expect(r.exec.confirm()).toBe(true);
+    await r.tick(10);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.helper.clicks).toHaveLength(1);
+
+    const again = rig();
+    withButtons(again, ["Next"]);
+    again.helper.hitReply = () => ({ ok: true, hwnd: 1, names: ["Next", "Delete everything"], cut: false });
+    const unanswered = again.start([{ op: "click", what: "next", button: "left" }]);
+    await again.tick(CUE_MS + ANSWER_WAIT_MS + 100);
+    expect(await unanswered.promise).toEqual({ ok: false, reason: "timeout" });
+    expect(again.helper.clicks).toEqual([]);
+  });
+
+  it("a name the helper had to cut needs confirm: a risky word may be past the cut", async () => {
+    const r = rig();
+    r.helper.elements.set(1, [{ ...el("A very long row label"), cut: true }]);
+    const { promise } = r.start([{ op: "click", what: "row", button: "left" }]);
+    await r.tick(100);
+    expect(r.exec.awaitingConfirm).toBe(true);
+    r.exec.cancel("voice");
+    expect(await promise).toEqual({ ok: false, reason: "cancelled" });
+
+    const late = rig();
+    withButtons(late, ["Next"]);
+    late.helper.hitReply = () => ({ ok: true, hwnd: 1, names: ["x"], cut: true });
+    const waiting = late.start([{ op: "click", what: "next", button: "left" }]);
+    await late.tick(CUE_MS + 100);
+    expect(late.exec.awaitingConfirm).toBe(true);
+    late.exec.cancel("voice");
+    await waiting.promise;
+    expect(late.helper.clicks).toEqual([]);
+  });
+
+  it("a confirmed risky click is not asked about twice", async () => {
+    const r = rig();
+    withButtons(r, ["Delete account"]);
+    const { promise } = r.start([{ op: "click", what: "delete", button: "left" }]);
+    await r.tick(1000);
+    r.exec.confirm();
+    await r.tick(CUE_MS + 10);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.helper.clickedIn).toEqual([1]);
+  });
+
   it("several matches get badges; saying a number while the run waits clicks that one", async () => {
     const r = rig();
     withButtons(r, ["Download a", "Download b", "Download c"]);
@@ -557,6 +657,42 @@ describe("show numbers", () => {
     r.helper.elements.set(2, [el("Far", -1400, 150)]);
     await r.start([{ op: "showNumbers", screen: 2 }]).promise;
     expect(r.badges.at(-1)).toEqual([{ n: 1, rect: { x: -1400, y: 150, w: 40, h: 20 } }]);
+  });
+
+  it("a numbered click is sent for the window that was numbered", async () => {
+    const r = rig();
+    r.helper.wins.push(win(2, { x: -1500, y: 100, w: 800, h: 600 }));
+    r.helper.elements.set(2, [el("Far", -1400, 150)]);
+    await r.start([{ op: "showNumbers", screen: 2 }]).promise;
+    const { promise } = r.start([{ op: "clickNumber", n: 1, button: "left" }]);
+    await r.tick(CUE_MS + 1);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.helper.clickedIn).toEqual([2]);
+  });
+
+  it("the badges go away by themselves after a minute", async () => {
+    const r = rig();
+    r.helper.elements.set(1, [el("One")]);
+    await r.start([{ op: "showNumbers" }]).promise;
+    await r.tick(NUMBERS_SHOWN_MS - 1000);
+    expect(r.exec.numbersShown).toBe(true);
+    await r.tick(2000);
+    expect(r.exec.numbersShown).toBe(false);
+    expect(r.badges.at(-1)).toBeNull();
+    expect(await r.start([{ op: "clickNumber", n: 1, button: "left" }]).promise).toEqual({ ok: false, reason: "not_found" });
+  });
+
+  it("switching window, opening an app or moving a window removes the badges: they point at the old place", async () => {
+    const steps: Step[] = [{ op: "focus", what: "title 1" }, { op: "open", what: "x" }, { op: "window", action: "maximize" }, { op: "focusScreen", screen: 1 }];
+    for (const step of steps) {
+      const r = rig();
+      r.helper.elements.set(1, [el("One")]);
+      await r.start([{ op: "showNumbers" }]).promise;
+      const { promise } = r.start([step]);
+      await r.tick(1000);
+      await promise;
+      expect(r.exec.numbersShown, step.op).toBe(false);
+    }
   });
 
   it("a risky numbered element still needs confirm", async () => {
@@ -680,6 +816,14 @@ describe("scrolling", () => {
     await r.start([{ op: "scroll", direction: "down", amount: "normal" }]).promise;
     expect(r.pointerCommands).toEqual([{ command: "scrollDown", heardAt: 1234 }]);
     expect(r.helper.scrolls).toEqual([]);
+  });
+
+  it("in head mode 'a little' and 'a lot' turn the wheel where the pointer is, by that amount", async () => {
+    const r = rig({ head: true });
+    await r.start([{ op: "scroll", direction: "up", amount: "lot" }]).promise;
+    await r.start([{ op: "scroll", direction: "down", amount: "little" }]).promise;
+    expect(r.helper.scrolls).toEqual([{ at: null, notches: 30 }, { at: null, notches: -3 }]);
+    expect(r.pointerCommands).toEqual([]);
   });
 });
 

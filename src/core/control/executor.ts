@@ -9,7 +9,7 @@ import type { Point } from "../gaze/pointer";
 import { SCROLL_NOTCHES } from "../gaze/cursorTuning";
 import type { Logger } from "../log";
 import type { GroundResult } from "./ground";
-import type { ControlHelperPort, InputReply, UiElement, WindowInfo } from "./helper";
+import type { ControlHelperPort, HitReply, InputReply, UiElement, WindowInfo } from "./helper";
 import { isRiskyName, refusalText, type RefusalCode } from "./safety";
 import type { ScreenInfo } from "./screens";
 import { describeStep, type MouseButton, type ScrollAmount, type Step } from "./steps";
@@ -65,6 +65,10 @@ export const OPEN_SETTLE_MS = 600;
  * taken as that window only after this long, so a real new window has had its chance to appear first.
  */
 export const OPEN_SAME_WINDOW_MS = 1500;
+/** "show numbers" badges are removed after this long without a choice: what they point at will have moved on. */
+export const NUMBERS_SHOWN_MS = 60_000;
+/** Steps that change which window is in front or where it is, so number badges no longer point at the right place. */
+const BADGE_ENDING_OPS: ReadonlySet<Step["op"]> = new Set(["open", "focus", "focusScreen", "window"]);
 /** Steps that need no window: after an `open`, the run does not wait for the app's window before one of these. */
 const NO_WINDOW_OPS: ReadonlySet<Step["op"]> = new Set(["open", "focus", "focusScreen", "help", "hideNumbers"]);
 /** The mouse counts as moved when it is farther than this from where the run left it (physical px). */
@@ -114,10 +118,23 @@ interface Session {
   note: string | null;
 }
 
-interface Numbered {
-  n: number;
+/** Something chosen to be clicked: where it is, the window it was read from, and whether it needs "confirm". */
+interface ClickTarget {
   rect: Rect;
-  name: string;
+  hwnd: number;
+  risky: boolean;
+}
+
+interface Numbered extends ClickTarget {
+  n: number;
+}
+
+/**
+ * Guardrail 6 on what the helper read: a risky word in the name, or a name the helper had to cut (the risky word
+ * may be past the cut, so the name proves nothing).
+ */
+function needsConfirm(element: Pick<UiElement, "name" | "cut">): boolean {
+  return element.cut === true || isRiskyName(element.name);
 }
 
 function centre(rect: Rect): Point {
@@ -139,6 +156,7 @@ function buttonCommand(button: MouseButton): CursorCommand {
 export class Executor {
   private session: Session | null = null;
   private numbered: Numbered[] = [];
+  private stopNumbersTimer: (() => void) | null = null;
   private confirming = false;
 
   constructor(private readonly ports: ExecutorPorts) {}
@@ -271,9 +289,22 @@ export class Executor {
   }
 
   private clearNumbers(): void {
+    this.stopNumbersTimer?.();
+    this.stopNumbersTimer = null;
     if (this.numbered.length === 0) return;
     this.numbered = [];
     this.ports.ui.badges(null);
+  }
+
+  private setNumbers(targets: ClickTarget[]): void {
+    this.stopNumbersTimer?.();
+    this.stopNumbersTimer = null;
+    this.numbered = targets.map((t, i) => ({ ...t, n: i + 1 }));
+    this.ports.ui.badges(this.numbered.map(({ n, rect }) => ({ n, rect })));
+  }
+
+  private target(hwnd: number, element: UiElement): ClickTarget {
+    return { rect: element.rect, hwnd, risky: needsConfirm(element) };
   }
 
   // ---------- the steps ----------
@@ -306,6 +337,8 @@ export class Executor {
   }
 
   private async step(s: Session, step: Step, opts: RunOptions, next: Step | undefined): Promise<void> {
+    // Number badges point at places in one window as it was: a step that changes windows makes them wrong.
+    if (BADGE_ENDING_OPS.has(step.op)) this.clearNumbers();
     switch (step.op) {
       case "open":
         return this.open(s, step.what, step.screen, next !== undefined && !NO_WINDOW_OPS.has(next.op));
@@ -474,15 +507,15 @@ export class Executor {
 
   // ---------- clicking ----------
 
-  private async scanTarget(s: Session, screen?: number): Promise<UiElement[]> {
+  private async scanTarget(s: Session, screen?: number): Promise<{ hwnd: number; elements: UiElement[] }> {
     const win = screen === undefined ? await this.targetWindow(s) : await this.windowOnScreen(s, screen);
     if (win.elevated) throw new Stop("elevated");
     const reply = await this.call(s, () => this.ports.helper.scan(win.hwnd));
-    return reply.elements;
+    return { hwnd: win.hwnd, elements: reply.elements };
   }
 
   private async clickNamed(s: Session, what: string, button: MouseButton): Promise<void> {
-    const elements = await this.scanTarget(s);
+    const { hwnd, elements } = await this.scanTarget(s);
     let found: GroundResult;
     try {
       found = await this.call(s, () => this.ports.ground(what, elements));
@@ -494,21 +527,20 @@ export class Executor {
     if (found.kind === "one") {
       index = found.index;
     } else if (found.kind === "many" && found.indexes.length > 0) {
-      index = await this.chooseAmong(s, elements, found.indexes);
+      index = await this.chooseAmong(s, hwnd, elements, found.indexes);
     } else {
       throw new Stop("not_found");
     }
     const el = elements[index];
     if (!el) throw new Stop("not_found");
-    await this.clickElement(s, el.rect, el.name, button);
+    await this.clickElement(s, this.target(hwnd, el), button);
   }
 
   /** Numbers the candidates, waits for the user to say one, and returns the chosen element's index. */
-  private async chooseAmong(s: Session, elements: UiElement[], indexes: number[]): Promise<number> {
+  private async chooseAmong(s: Session, hwnd: number, elements: UiElement[], indexes: number[]): Promise<number> {
     const picks = indexes.filter((i) => elements[i] !== undefined).slice(0, MAX_NUMBERED);
-    this.numbered = picks.map((i, k) => ({ n: k + 1, rect: elements[i]!.rect, name: elements[i]!.name }));
+    this.setNumbers(picks.map((i) => this.target(hwnd, elements[i]!)));
     s.choiceBadges = true;
-    this.ports.ui.badges(this.numbered.map(({ n, rect }) => ({ n, rect })));
     this.ports.ui.say("Say the number of the one you want", "info");
     const answer = await this.wait(s, ANSWER_WAIT_MS, "number");
     if (answer === TIMEOUT) throw new Stop("timeout");
@@ -524,36 +556,57 @@ export class Executor {
     const item = this.numbered.find((b) => b.n === n);
     if (!item) throw new Stop("not_found");
     this.clearNumbers();
-    await this.clickElement(s, item.rect, item.name, button);
+    await this.clickElement(s, item, button);
   }
 
-  /** Risky-name confirm, the cue, the mouse check, then the click. */
-  private async clickElement(s: Session, rect: Rect, name: string, button: MouseButton): Promise<void> {
-    if (isRiskyName(name)) {
-      this.confirming = true;
-      this.ports.ui.cue(rect, ANSWER_WAIT_MS);
-      this.ports.ui.say("Say confirm to click it, or stop", "warn");
-      try {
-        const answer = await this.wait(s, ANSWER_WAIT_MS, "confirm");
-        if (answer === TIMEOUT) throw new Stop("timeout");
-      } finally {
-        this.confirming = false;
-        this.ports.ui.hideCue();
-      }
+  /**
+   * Risky-name confirm, the ring, the mouse check, then the click. The confirm and the ring take time, and the
+   * target was read before them, so right before the click the helper is asked what is at the point now: another
+   * window there ends the run ("changed"), and something risky there that was not confirmed is asked about first.
+   * The click itself is sent for the window the target was read from, and the helper refuses it for any other.
+   */
+  private async clickElement(s: Session, target: ClickTarget, button: MouseButton): Promise<void> {
+    const at = centre(target.rect);
+    let confirmed = false;
+    if (target.risky) {
+      await this.askConfirm(s, target.rect);
+      confirmed = true;
     }
-    const at = centre(rect);
-    await this.cueThenClick(s, rect, (p) => this.ports.helper.click(p, button), at);
+    await this.ring(s, target.rect);
+    const there = await this.hitAt(s, at, target.hwnd);
+    if (!confirmed && (there.cut || there.names.some(isRiskyName))) {
+      await this.askConfirm(s, target.rect);
+      await this.hitAt(s, at, target.hwnd);
+    }
+    await this.input(s, () => this.ports.helper.click(at, button, target.hwnd));
     this.clearNumbers();
     s.lastPointer = at;
   }
 
-  /** Shows the ring on `rect`, and cancels if the mouse moved while it showed. */
-  private async cueThenClick(
-    s: Session,
-    rect: Rect,
-    send: (at: Point) => Promise<InputReply>,
-    at: Point,
-  ): Promise<void> {
+  /** Shows the ring and waits for "confirm"; no answer in time ends the run. */
+  private async askConfirm(s: Session, rect: Rect): Promise<void> {
+    this.confirming = true;
+    this.ports.ui.cue(rect, ANSWER_WAIT_MS);
+    this.ports.ui.say("Say confirm to click it, or stop", "warn");
+    try {
+      const answer = await this.wait(s, ANSWER_WAIT_MS, "confirm");
+      if (answer === TIMEOUT) throw new Stop("timeout");
+    } finally {
+      this.confirming = false;
+      this.ports.ui.hideCue();
+    }
+  }
+
+  /** What a click at `at` would reach now; the run ends unless it is still inside window `hwnd`. */
+  private async hitAt(s: Session, at: Point, hwnd: number): Promise<Extract<HitReply, { ok: true }>> {
+    const there = await this.call(s, () => this.ports.helper.hit(at));
+    if (!there.ok) throw new Stop(there.reason);
+    if (there.hwnd !== hwnd) throw new Stop("changed");
+    return there;
+  }
+
+  /** Shows the ring on `rect` for CUE_MS, and ends the run if the mouse moved while it showed. */
+  private async ring(s: Session, rect: Rect): Promise<void> {
     const before = await this.call(s, () => this.ports.helper.pointer());
     this.ports.ui.cue(rect, CUE_MS);
     try {
@@ -563,7 +616,6 @@ export class Executor {
     }
     const after = await this.call(s, () => this.ports.helper.pointer());
     if (farther(after, before, MOUSE_MOVED_PX)) throw new Stop("mouse");
-    await this.input(s, () => send(at));
   }
 
   private async clickHere(s: Session, button: MouseButton, heardAt: number): Promise<void> {
@@ -574,14 +626,15 @@ export class Executor {
     const at = await this.call(s, () => this.ports.helper.pointer());
     const half = HERE_BOX_PX / 2;
     const box: Rect = { x: at.x - half, y: at.y - half, w: HERE_BOX_PX, h: HERE_BOX_PX };
-    await this.cueThenClick(s, box, () => this.ports.helper.clickHere(button), at);
+    await this.ring(s, box);
+    await this.input(s, () => this.ports.helper.clickHere(button));
     s.lastPointer = at;
   }
 
   private async showNumbers(s: Session, screen: number | undefined): Promise<void> {
-    const elements = (await this.scanTarget(s, screen)).slice(0, MAX_NUMBERED);
-    this.numbered = elements.map((e, i) => ({ n: i + 1, rect: e.rect, name: e.name }));
-    this.ports.ui.badges(this.numbered.map(({ n, rect }) => ({ n, rect })));
+    const { hwnd, elements } = await this.scanTarget(s, screen);
+    this.setNumbers(elements.slice(0, MAX_NUMBERED).map((e) => this.target(hwnd, e)));
+    if (this.numbered.length > 0) this.stopNumbersTimer = this.ports.after(NUMBERS_SHOWN_MS, () => this.clearNumbers());
     this.ports.ui.say(this.numbered.length > 0 ? "Say a number" : "Nothing to click here", "info");
   }
 
@@ -593,13 +646,15 @@ export class Executor {
       const chord = amount === "top" ? "ctrl+home" : "ctrl+end";
       return this.input(s, () => this.ports.helper.keys(chord, win ? win.hwnd : null));
     }
+    const notches = NOTCHES[amount] * (direction === "up" ? 1 : -1);
     if (this.ports.pointerCommand) {
+      // The head pointer's own scroll is the normal amount; "a little" and "a lot" turn the wheel where the pointer is.
+      if (amount !== "normal") return this.input(s, () => this.ports.helper.scroll(null, notches));
       if (!this.ports.pointerCommand(direction === "down" ? "scrollDown" : "scrollUp", heardAt)) throw new Stop("no_pointer");
       return;
     }
     const win = await this.targetWindow(s);
     const at = centre(win.rect);
-    const notches = NOTCHES[amount] * (direction === "up" ? 1 : -1);
     await this.input(s, () => this.ports.helper.scroll(at, notches));
     s.lastPointer = at;
   }

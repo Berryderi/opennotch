@@ -3,7 +3,8 @@
 #   <id> wins                          visible top-level windows, front to back
 #   <id> scan <hwnd>                   named clickable and editable elements of a window, in reading order
 #   <id> pos                           where the pointer is
-#   <id> click <x> <y> left|right|double   move the pointer there, then press
+#   <id> hit <x> <y>                   what a click there would reach: its window and the names at the point (reads only)
+#   <id> click <x> <y> left|right|double <hwnd>   move the pointer there, then press, only while <hwnd> is at the point
 #   <id> clickhere left|right|double   press where the pointer is
 #   <id> scroll <x> <y> <notches>      or "scroll - <notches>": turn the wheel (+ is up), at (x, y) or where it is
 #   <id> type <base64-utf8> <hwnd>     type text into the window, only while <hwnd> is in front
@@ -113,6 +114,9 @@ public static class ControlHelper {
   const int FOCUS_SETTLE_MS = 60;
   const int FOCUS_READ_TRIES = 3;
   const int FOCUS_READ_RETRY_MS = 40;
+  // A hit test names the element at the point and the clickable things around it: this many, this far up.
+  const int MAX_HIT_NAMES = 8;
+  const int MAX_HIT_DEPTH = 12;
   const string CONTROL_TYPE_PREFIX = "ControlType.";
 
   // The only key chords this helper presses. The launcher checks the same list (KEY_CHORDS in steps.ts) and a
@@ -185,6 +189,7 @@ public static class ControlHelper {
     a[0] = ids;
     switch (a[1]) {
       case "wins":
+      case "hit":
       case "scan": Lookups.Add(a); return;
       case "type":
       case "keys":
@@ -236,7 +241,7 @@ public static class ControlHelper {
     Condition wanted = new OrCondition(any.ToArray());
     foreach (string[] a in Lookups.GetConsumingEnumerable()) {
       string ids = a[0];
-      Write(Guarded(ids, delegate { return a[1] == "wins" ? Windows(ids) : Scan(ids, a, cache, wanted); }));
+      Write(Guarded(ids, delegate { return a[1] == "wins" ? Windows(ids) : a[1] == "hit" ? Hit(ids, a) : Scan(ids, a, cache, wanted); }));
     }
   }
 
@@ -391,15 +396,73 @@ public static class ControlHelper {
     return "{\"id\":" + id + ",\"ok\":true,\"x\":" + now.X.ToString(CultureInfo.InvariantCulture) + ",\"y\":" + now.Y.ToString(CultureInfo.InvariantCulture) + "}";
   }
 
+  // "click <x> <y> <button> <hwnd>": only while the window at the point is still <hwnd>, the one the launcher looked
+  // at when it chose the target. If another window has come over that spot the click is refused with "changed".
   static string Click(string id, string[] a) {
     POINT at; at.X = Int(a[2]); at.Y = Int(a[3]);
     INPUT[] inputs = ButtonInputs(a[4]);
+    IntPtr expect = Handle64(a[5]);
     if (inputs == null) return Fail(id, "bad");
-    string refused = PointRefuse(at);
+    string refused = Refuse(expect, true) ?? PointRefuse(at);
     if (refused != null) return Fail(id, refused);
+    if (RootAt(at) != expect) return Fail(id, "changed");
     if (!SetCursorPos(at.X, at.Y)) return Fail(id, "blocked");
     return Send(id, inputs);
   }
+
+  // "hit <x> <y>": what a click at the point would reach right now. The launcher asks this just before it clicks
+  // and runs its risky-name rule again on the names, so a page that changed after it was read cannot get an
+  // unconfirmed click on something else. Names: the element at the point, then the clickable things it sits in.
+  static string Hit(string id, string[] a) {
+    POINT at; at.X = Int(a[2]); at.Y = Int(a[3]);
+    IntPtr root = RootAt(at);
+    string refused = Refuse(root, true);
+    if (refused != null) return Fail(id, refused);
+    StringBuilder names = new StringBuilder();
+    bool cut = false;
+    int count = 0;
+    try {
+      AutomationElement e = AutomationElement.FromPoint(new System.Windows.Point(at.X, at.Y));
+      TreeWalker walker = TreeWalker.ControlViewWalker;
+      for (int depth = 0; e != null && depth < MAX_HIT_DEPTH && count < MAX_HIT_NAMES; depth++) {
+        AutomationElement.AutomationElementInformation info = e.Current;
+        if (info.ProcessId == (int)ownerPid || info.ProcessId == (int)ownPid) return Fail(id, "blocked");
+        if (info.ControlType == ControlType.Window) break;
+        string name = info.Name;
+        if ((depth == 0 || ClickableTypes.Contains(info.ControlType)) && !String.IsNullOrWhiteSpace(name)) {
+          if (name.Length > MAX_TEXT) cut = true;
+          if (count > 0) names.Append(',');
+          names.Append(Quote(name));
+          count++;
+        }
+        e = walker.GetParent(e);
+      }
+    } catch (Exception) {
+      // What is there could not be read: the launcher must not click on a guess.
+      return Fail(id, "blocked");
+    }
+    return "{\"id\":" + id + ",\"ok\":true,\"hwnd\":" + root.ToInt64().ToString(CultureInfo.InvariantCulture) + ",\"names\":[" + names + "],\"cut\":" + Bool(cut) + "}";
+  }
+
+  // The top-level window a click at the point would reach. The launcher's click-through overlays cover every
+  // screen; if Windows reports a click-through window, the answer is the first visible window under it instead.
+  static IntPtr RootAt(POINT at) {
+    IntPtr window = GetAncestor(WindowFromPoint(at), GA_ROOT);
+    if (window == IntPtr.Zero || !ClickThrough(window)) return window;
+    IntPtr found = IntPtr.Zero;
+    EnumWindows(delegate (IntPtr w, IntPtr p) {
+      if (!IsWindowVisible(w) || IsIconic(w) || ClickThrough(w)) return true;
+      int cloaked;
+      if (DwmGetWindowAttribute(w, DWMWA_CLOAKED, out cloaked, 4) == 0 && cloaked != 0) return true;
+      RECT r;
+      if (!GetWindowRect(w, out r) || at.X < r.Left || at.X >= r.Right || at.Y < r.Top || at.Y >= r.Bottom) return true;
+      found = w;
+      return false;
+    }, IntPtr.Zero);
+    return found;
+  }
+
+  static bool ClickThrough(IntPtr w) { return (GetWindowLong(w, GWL_EXSTYLE) & WS_EX_TRANSPARENT) != 0; }
 
   static string ClickHere(string id, string[] a) {
     INPUT[] inputs = ButtonInputs(a[2]);

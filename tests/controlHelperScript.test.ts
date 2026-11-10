@@ -98,7 +98,22 @@ describe.skipIf(process.platform !== "win32")("resources/control-helper.ps1 on t
     expect(await raw(900_005, `type ${Buffer.from("x").toString("base64")} 1`)).toBe('{"id":900005,"ok":false,"reason":"gone"}');
     expect(await raw(900_006, "winop 1 close")).toBe('{"id":900006,"ok":false,"reason":"gone"}');
     expect(await raw(900_007, "movewin 1 0 0 100 100")).toBe('{"id":900007,"ok":false,"reason":"gone"}');
+    expect(await raw(900_008, "click 0 0 left 1")).toBe('{"id":900008,"ok":false,"reason":"gone"}');
+    expect(await raw(900_009, "click 0 0 left")).toBe('{"id":900009,"ok":false,"reason":"bad"}');
   });
+
+  it("hit-tests the point under the pointer without touching it: a window and a few short names, or a refusal", async () => {
+    const at = await helper.pointer();
+    const hit = await helper.hit(at);
+    if (hit.ok) {
+      expect(hit.hwnd).toBeGreaterThan(0);
+      expect(hit.names.length).toBeLessThanOrEqual(8);
+      for (const name of hit.names) expect(name.length).toBeLessThanOrEqual(80);
+    } else {
+      expect(["elevated", "blocked", "gone"]).toContain(hit.reason);
+    }
+    expect(await helper.pointer()).toEqual(at);
+  }, CONTROL_SCAN_TIMEOUT_MS + 5000);
 
   it("answers 'bad' to a chord outside the allowlist, bad text and unknown commands, sending nothing", async () => {
     expect(await raw(900_010, "keys ctrl+alt+delete -")).toBe('{"id":900010,"ok":false,"reason":"bad"}');

@@ -156,7 +156,8 @@ describe("controlRequestLine", () => {
     expect(controlRequestLine(1, { cmd: "wins" })).toBe("1 wins");
     expect(controlRequestLine(2, { cmd: "scan", hwnd: 197_000 })).toBe("2 scan 197000");
     expect(controlRequestLine(3, { cmd: "pos" })).toBe("3 pos");
-    expect(controlRequestLine(4, { cmd: "click", at: { x: -1919.6, y: 2.4 }, button: "double" })).toBe("4 click -1920 2 double");
+    expect(controlRequestLine(4, { cmd: "click", at: { x: -1919.6, y: 2.4 }, button: "double", hwnd: 55 })).toBe("4 click -1920 2 double 55");
+    expect(controlRequestLine(14, { cmd: "hit", at: { x: 10.4, y: -20 } })).toBe("14 hit 10 -20");
     expect(controlRequestLine(5, { cmd: "clickhere", button: "right" })).toBe("5 clickhere right");
     expect(controlRequestLine(6, { cmd: "scroll", at: { x: 10, y: 20 }, notches: -3 })).toBe("6 scroll 10 20 -3");
     expect(controlRequestLine(7, { cmd: "scroll", at: null, notches: 5 })).toBe("7 scroll - 5");
@@ -190,7 +191,9 @@ describe("controlRequestLine", () => {
     ["a handle past 32 bits", { cmd: "scan", hwnd: 2 ** 33 }],
     ["an unknown mouse button", { cmd: "clickhere", button: "middle" }],
     ["an unknown window operation", { cmd: "winop", hwnd: 1, op: "destroy" }],
-    ["a non-finite coordinate", { cmd: "click", at: { x: Number.NaN, y: 0 }, button: "left" }],
+    ["a non-finite coordinate", { cmd: "click", at: { x: Number.NaN, y: 0 }, button: "left", hwnd: 1 }],
+    ["a click with no window to land in", { cmd: "click", at: { x: 1, y: 1 }, button: "left", hwnd: 0 }],
+    ["a hit test at a non-finite point", { cmd: "hit", at: { x: 0, y: Number.POSITIVE_INFINITY } }],
     ["zero notches", { cmd: "scroll", at: null, notches: 0 }],
     ["too many notches", { cmd: "scroll", at: null, notches: 101 }],
     ["a window with no size", { cmd: "movewin", hwnd: 1, to: { x: 0, y: 0, w: 0, h: 10 } }],
@@ -259,7 +262,7 @@ describe("ControlHelper", () => {
   it("clicks, types, presses keys, scrolls and manages windows", async () => {
     const { helper, proc } = await started();
     const calls = [
-      helper.click({ x: 10, y: 20 }, "left"),
+      helper.click({ x: 10, y: 20 }, "left", 55),
       helper.clickHere("double"),
       helper.scroll(null, -3),
       helper.type("hi there", 55),
@@ -269,7 +272,7 @@ describe("ControlHelper", () => {
       helper.moveWindow(55, { x: 0, y: 0, w: 800, h: 600 }),
     ];
     expect(proc.written).toEqual([
-      "1 click 10 20 left",
+      "1 click 10 20 left 55",
       "2 clickhere double",
       "3 scroll - -3",
       `4 type ${Buffer.from("hi there").toString("base64")} 55`,
@@ -280,6 +283,33 @@ describe("ControlHelper", () => {
     ]);
     for (let id = 1; id <= 8; id++) proc.say(`{"id":${id},"ok":true}`);
     for (const reply of await Promise.all(calls)) expect(reply).toEqual({ ok: true });
+  });
+
+  it("hit-tests a point: the window a click would reach and the names there", async () => {
+    const { helper, proc } = await started();
+    const reply = helper.hit({ x: 10, y: 20 });
+    expect(proc.written).toEqual(["1 hit 10 20"]);
+    proc.say('{"id":1,"ok":true,"hwnd":197000,"names":["Pay now","Checkout"],"cut":false}');
+    await expect(reply).resolves.toEqual({ ok: true, hwnd: 197_000, names: ["Pay now", "Checkout"], cut: false });
+  });
+
+  it("a hit test the helper refuses is a refusal, and a malformed one is an error", async () => {
+    const { helper, proc } = await started();
+    const refused = helper.hit({ x: 1, y: 1 });
+    proc.say('{"id":1,"ok":false,"reason":"elevated"}');
+    await expect(refused).resolves.toEqual({ ok: false, reason: "elevated" });
+    const bad = [
+      '{"id":2,"ok":true,"hwnd":0,"names":[],"cut":false}',
+      `{"id":3,"ok":true,"hwnd":5,"names":["${"x".repeat(MAX_TEXT_CHARS + 1)}"],"cut":false}`,
+      '{"id":4,"ok":true,"hwnd":5,"names":"Pay","cut":false}',
+      '{"id":5,"ok":true,"hwnd":5,"names":[],"cut":"no"}',
+      `{"id":6,"ok":true,"hwnd":5,"names":[${Array.from({ length: 20 }, () => '"a"').join(",")}],"cut":false}`,
+    ];
+    for (const line of bad) {
+      const reply = helper.hit({ x: 1, y: 1 });
+      proc.say(line);
+      await expect(reply).rejects.toMatchObject({ reason: "invalid" });
+    }
   });
 
   it.each(["elevated", "blocked", "changed", "password", "gone"] as const)("returns %s as a refusal, not an error", async (reason) => {

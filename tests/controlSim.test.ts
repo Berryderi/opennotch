@@ -196,11 +196,24 @@ class Desktop {
     const { elements, ...info } = w;
     return { window: info, elements };
   }
-  click(at: Point, button: string): InputReply {
-    this.hook("click");
-    const target = this.windows.find((w) => !w.minimized && at.x >= w.rect.x && at.x < w.rect.x + w.rect.w && at.y >= w.rect.y && at.y < w.rect.y + w.rect.h);
+  private windowAt(at: Point): FakeWindow | undefined {
+    return this.windows.find((w) => !w.minimized && at.x >= w.rect.x && at.x < w.rect.x + w.rect.w && at.y >= w.rect.y && at.y < w.rect.y + w.rect.h);
+  }
+  /** What a click at the point would reach: the front-most window there and the names of its elements at the point. */
+  hit(at: Point): { ok: true; hwnd: number; names: string[]; cut: boolean } | { ok: false; reason: "gone" | "elevated" } {
+    this.hook("hit");
+    const target = this.windowAt(at);
     if (!target) return { ok: false, reason: "gone" };
     if (target.elevated) return { ok: false, reason: "elevated" };
+    const names = target.elements.filter((e) => e.rect.x <= at.x && at.x < e.rect.x + e.rect.w && e.rect.y <= at.y && at.y < e.rect.y + e.rect.h).map((e) => e.name);
+    return { ok: true, hwnd: target.hwnd, names, cut: false };
+  }
+  click(at: Point, button: string, expect: number): InputReply {
+    this.hook("click");
+    const target = this.windowAt(at);
+    if (!target) return { ok: false, reason: "gone" };
+    if (target.elevated) return { ok: false, reason: "elevated" };
+    if (target.hwnd !== expect) return { ok: false, reason: "changed" };
     this.pointerAt = at;
     const hit = target.elements.find((e) => e.rect.x <= at.x && at.x < e.rect.x + e.rect.w && e.rect.y <= at.y && at.y < e.rect.y + e.rect.h);
     this.drawsAtClick.push(this.drawCount());
@@ -304,8 +317,10 @@ class DesktopProc implements HelperProcess {
         const at = d.readPointer();
         return send({ ok: true, x: at.x, y: at.y });
       }
+      case "hit":
+        return send({ ...d.hit({ x: Number(args[0]), y: Number(args[1]) }) });
       case "click":
-        return input(d.click({ x: Number(args[0]), y: Number(args[1]) }, args[2]!));
+        return input(d.click({ x: Number(args[0]), y: Number(args[1]) }, args[2]!, Number(args[3])));
       case "clickhere":
         return input(d.clickHere(args[0]!));
       case "scroll":
