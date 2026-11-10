@@ -289,6 +289,20 @@ or a one-letter typo of a filler or profile word ("acount"): on the laptop, one 
 had taught "docs" and "school" as words for the Google Account page. How the matcher was chosen, and what else was
 tried: `docs/superpowers/plans/2026-09-26-local-matching.md`.
 
+### Voice control (2026-11-09, Windows PC, RTX 2080 SUPER)
+
+Speech here was synthetic (Windows text-to-speech fed in as the microphone), so these are best cases. Not yet
+measured with a real microphone or a real face.
+
+| What | Result |
+|---|---|
+| Grammar, 152 written commands (`eval/voice-commands.json`) | 152/152 exact |
+| Grammar on recorded speech-model output (92 commands x 3 noise levels) | 91, 89 and 91 of 92 |
+| Local AI planner (`qwen3:8b`), 70 requests (`eval/voice-plans.json`) | 70/70; 18/18 on the 18 it was not tuned on; 14/14 refused when no step fits; p50 261 ms, p95 495 ms (first call after load 6.1 s) |
+| Local AI grounding (which on-screen item a phrase means), 69 cases | 60/69: 6 misses find nothing (safe: "I couldn't find that"), 3 pick the wrong item; p50 139 ms, p95 150 ms; instruction-like names followed: 0 |
+| Real app, synthetic speech, 6 commands (type, click, risky click, open on screen two, close, stop) | 6/6 heard and done; recognition 19-35 ms per phrase; a click 0.75 s (0.6 s of it the ring); open and move 1.1 s |
+| Head filter (simulation) | resting jitter 11.56 to 2.76 px RMS; an 800 px move 90 % done in 396 ms (was 297 ms) |
+
 ## Development
 
 ```
@@ -319,3 +333,8 @@ Logs: `%APPDATA%\jev-launcher\logs\YYYY-MM-DD.jsonl` (one JSON object per line; 
 - A page you opened only once is not in the catalog unless you typed its address or bookmarked it.
 - The sure-enough threshold (0.90) and the no-match floor are set for bge-small-en-v1.5; re-run the eval before changing the model.
 - Abbreviations work for 2–5 letters typed on their own ("rl", "ppt"); two names with the same initials ("gd": Geometry Dash, Google Drive) stay unsure.
+- Voice control and the head pointer are Windows only and English only.
+- One-word commands ("copy", "undo", "help") are the ones the speech model misses most; say the two-word forms ("copy that").
+- Free-form requests need Ollama running with `qwen3:8b`; without it only the fixed commands work. The AI is weaker at long, many-part requests than at short ones.
+- The AI is not told which screen is on the left; if it names a screen you did not say, the app opens without being moved.
+- "open X" on its own does not wait for or focus the new window; it does when another step follows ("open notepad and type hi").
