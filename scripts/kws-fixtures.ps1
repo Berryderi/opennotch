@@ -1,6 +1,5 @@
 # Makes the keyword-spotter fixtures in tests/fixtures with Windows' built-in offline text-to-speech
-# (no recording of a person, nothing leaves the PC): "open it", which gaze mode must hear, and
-# phrases that must not trigger it (a lone "open" among them). 16 kHz mono 16-bit PCM, ~0.3 s of
+# (no recording of a person, nothing leaves the PC): gaze mode's phrases ("open it"; cursor mode's "click it", "double click", "right click", "scroll down", "scroll up") and phrases that must not trigger them. 16 kHz mono 16-bit PCM, ~0.3 s of
 # silence before and after.
 param(
   [string]$Out = (Join-Path $PSScriptRoot "..\tests\fixtures"),
@@ -15,6 +14,21 @@ $fixtures = [ordered]@{
   "happen.wav"        = "happen"
   "open-the-door.wav" = "open the door"
   "hope-it.wav"       = "hope it"
+  "click-it.wav"      = "click it"
+  "double-click.wav"  = "double click"
+  "right-click.wav"   = "right click"
+  "scroll-down.wav"   = "scroll down"
+  "scroll-up.wav"     = "scroll up"
+  "click.wav"         = "click"
+  "scroll.wav"        = "scroll"
+  "kick-it.wav"       = "kick it"
+  "trick-it.wav"      = "trick it"
+  "write-it.wav"      = "write it"
+  "right-quick.wav"   = "right quick"
+  "roll-down.wav"     = "roll down"
+  "double.wav"        = "double"
+  "sick-of-it.wav"    = "sick of it"
+  "quick-fit.wav"     = "quick fit"
 }
 
 Add-Type -AssemblyName System.Speech

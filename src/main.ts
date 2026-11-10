@@ -1,4 +1,4 @@
-import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, screen, session, shell, Tray, utilityProcess, type NativeImage } from "electron";
+import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, powerMonitor, screen, session, shell, Tray, utilityProcess, type NativeImage } from "electron";
 import { writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,16 +6,21 @@ import { autostartEntry, autostartFile, isAutostartEnabled, setAutostart } from 
 import { buildCatalog } from "./core/catalog";
 import { findBrowser } from "./core/catalog/chrome";
 import { CatalogIndex, toWire } from "./core/catalogIndex";
-import { appDataDir, loadConfig, type Config } from "./core/config";
+import { appDataDir, gazeIdleMs, loadConfig, type Config } from "./core/config";
 import { loadLlamaEmbedder } from "./core/llamaEmbedder";
 import { type Embedder, LocalJudge, VectorCache } from "./core/localJudge";
 import { MATCH_MODEL, matchModelDir, matchModelFile } from "./core/matchModel";
 import { guardedFetch, hostOf, localPageUrl, pinnedModelUrl } from "./core/netGuard";
 import { calibrationFile, loadCalibration, saveCalibration } from "./core/gaze/calibration";
+import { cursorCalibrationFile, loadCursorCalibration, saveCursorCalibration } from "./core/gaze/cursorCalibration";
+import { cursorHelperScript } from "./core/gaze/cursorHelper";
+import type { CursorMainToPage, CursorPageToMain } from "./core/gaze/cursorProtocol";
+import { layoutFrom, type Layout } from "./core/gaze/displays";
 import { desktopIconsScript, readDesktopIcons, toPrimaryWindow } from "./core/gaze/icons";
-import type { KwsWorkerHandle } from "./core/gaze/keyword";
+import type { KeywordSet, KwsWorkerHandle } from "./core/gaze/keyword";
 import { gazeMenuItems } from "./core/gaze/menu";
 import { FACE_MODEL, faceModelDir, kwsModelDir } from "./core/gaze/models";
+import type { GazeRoots } from "./core/gaze/overlayRules";
 import { launchAll, spawnDetached } from "./core/launch";
 import { createLogger, type Logger } from "./core/log";
 import { MemoryStore } from "./core/memory";
@@ -28,6 +33,9 @@ import type { LaunchOutcome, LaunchRequest, ResolveReply, VoiceStatus } from "./
 import { MAX_LISTEN_MS, MODEL_LOAD_FAILED, SAMPLE_RATE, VoiceEngine, type WorkerHandle } from "./core/voice";
 import { downloadModel, modelReady, removeCorruptFiles, voiceModelDir, type VoiceModel } from "./core/voiceModel";
 import { GazeController, type GazeControllerDeps } from "./gaze/controller";
+import { CursorController, type CursorControllerDeps } from "./gaze/cursorController";
+import { aimWindowPort } from "./gaze/aimWindow";
+import { spawnHelperProcess } from "./gaze/helperProcess";
 import { overlayPort, registerGazeScheme } from "./gaze/overlay";
 
 const WINDOW_WIDTH = 720;
@@ -74,15 +82,39 @@ function localEmbedder(dataDir: string, netFetch: typeof fetch, log: Logger): ()
   };
 }
 
-/** The "open it" spotter as a separate process, like the voice worker. */
-function spawnKeywordWorker(modelDir: string): KwsWorkerHandle {
-  const child = utilityProcess.fork(path.join(__dirname, "kwsWorker.js"), [modelDir], { serviceName: "jev-launcher keyword", stdio: "ignore" });
+/** The keyword spotter as a separate process, like the voice worker. */
+function spawnKeywordWorker(modelDir: string, set: KeywordSet): KwsWorkerHandle {
+  const child = utilityProcess.fork(path.join(__dirname, "kwsWorker.js"), [modelDir, set], { serviceName: "jev-launcher keyword", stdio: "ignore" });
   return {
     postMessage: (message) => child.postMessage(message),
     onMessage: (callback) => child.on("message", callback),
     onExit: (callback) => child.on("exit", callback),
     kill: () => void child.kill(),
   };
+}
+
+/** Where each gaze model lives in the profile. */
+function gazeModelDir(dataDir: string, model: VoiceModel): string {
+  return model.id === FACE_MODEL.id ? faceModelDir(dataDir) : kwsModelDir(dataDir);
+}
+
+/** What the gaze:// scheme serves: the built pages, MediaPipe's wasm, and the downloaded face model. */
+function gazeRoots(dataDir: string): GazeRoots {
+  return {
+    page: path.join(__dirname, "gaze"),
+    wasm: path.join(app.getAppPath(), "node_modules", "@mediapipe", "tasks-vision", "wasm"),
+    model: faceModelDir(dataDir),
+  };
+}
+
+/** What main needs from either gaze mode. Both turn off when the session locks; only cursor mode reacts to the screens changing. */
+interface GazeMode {
+  readonly on: boolean;
+  toggle(): void;
+  recalibrate(): void;
+  stop(): void;
+  locked(): void;
+  displaysChanged?(): void;
 }
 
 /** Gaze mode's real parts: camera overlay, icon reader, keyword worker, pinned downloads, opener. */
@@ -94,18 +126,14 @@ function gazeController(
   aimTest: boolean,
   ui: Pick<GazeControllerDeps, "onChange" | "notify" | "barVisible">,
 ): GazeController {
-  const modelDir = (model: VoiceModel): string => (model.id === FACE_MODEL.id ? faceModelDir(dataDir) : kwsModelDir(dataDir));
-  const roots = {
-    page: path.join(__dirname, "gaze"),
-    wasm: path.join(app.getAppPath(), "node_modules", "@mediapipe", "tasks-vision", "wasm"),
-    model: faceModelDir(dataDir),
-  };
+  const modelDir = (model: VoiceModel): string => gazeModelDir(dataDir, model);
+  const roots = gazeRoots(dataDir);
   const calibration = calibrationFile(dataDir);
   return new GazeController({
     log,
     aimTest,
     hotkey: config.gazeHotkey,
-    idleMs: config.gazeIdleMs,
+    idleMs: gazeIdleMs(config),
     profileDir: os.homedir(),
     now: Date.now,
     every: (ms, fn) => {
@@ -121,7 +149,7 @@ function gazeController(
     downloadModel: (model) => downloadModel(modelDir(model), netFetch, () => {}, model),
     removeCorruptFiles: (model) => removeCorruptFiles(modelDir(model), model),
     createOverlay: (onFailed) => overlayPort({ log, roots, aimTest, profileDir: os.homedir(), onFailed }),
-    spawnKeywordWorker: () => spawnKeywordWorker(kwsModelDir(dataDir)),
+    spawnKeywordWorker: () => spawnKeywordWorker(kwsModelDir(dataDir), "icons"),
     opener: {
       openPath: (p) => shell.openPath(p),
       run: (cmd) => spawnDetached(cmd, (err) => log.error("gaze_spawn_failed", { file: cmd.file, error: String(err) })),
@@ -129,6 +157,60 @@ function gazeController(
     loadCalibration: () => loadCalibration(calibration, log),
     saveCalibration: (cal) => saveCalibration(calibration, cal),
     saveAimResult: (fileName, record) => writeFileSync(path.join(dataDir, "logs", fileName), JSON.stringify(record, null, 2)),
+    ...ui,
+  });
+}
+
+/** Every display in physical and DIP pixels. Electron's nativeOrigin is X11-only, so the physical rectangles come from dipToScreenRect. */
+function currentLayout(): Layout {
+  return layoutFrom(screen.getAllDisplays(), screen.getPrimaryDisplay().id, (bounds) => screen.dipToScreenRect(null, bounds));
+}
+
+/** Cursor mode's real parts: an overlay per display, the pointer helper, the keyword worker (six phrases), pinned downloads. */
+function cursorController(dataDir: string, config: Config, netFetch: typeof fetch, log: Logger, aimTest: boolean, ui: Pick<CursorControllerDeps, "onChange" | "notify" | "barVisible">): CursorController {
+  const roots = gazeRoots(dataDir);
+  const calibration = cursorCalibrationFile(dataDir);
+  const profileDir = os.homedir();
+  return new CursorController({
+    log,
+    profileDir,
+    now: Date.now,
+    modelReady: (model) => modelReady(gazeModelDir(dataDir, model), model),
+    downloadModel: (model) => downloadModel(gazeModelDir(dataDir, model), netFetch, () => {}, model),
+    removeCorruptFiles: (model) => removeCorruptFiles(gazeModelDir(dataDir, model), model),
+    hotkey: config.gazeHotkey,
+    idleMs: gazeIdleMs(config),
+    every: (ms, fn) => {
+      const timer = setInterval(fn, ms);
+      return () => clearInterval(timer);
+    },
+    after: (ms, fn) => {
+      const timer = setTimeout(fn, ms);
+      return () => clearTimeout(timer);
+    },
+    layout: currentLayout,
+    // Always click-through (aimTest false: the aim windows are separate); the tracker alone gets the camera, and the microphone unless this is the aim test.
+    createOverlay: (display, role, onFailed) =>
+      overlayPort<CursorMainToPage, CursorPageToMain>({
+        log,
+        roots,
+        aimTest: false,
+        profileDir,
+        onFailed,
+        bounds: display.dip,
+        page: `cursor.html?role=${role}`,
+        preload: "gazeCursorPreload.js",
+        tracker: role === "tracker",
+        audio: !aimTest,
+      }),
+    aimTest,
+    createAimWindow: (display, onFailed) => aimWindowPort({ log, roots, profileDir, bounds: display.dip, onFailed }),
+    saveAimResult: (fileName, record) => writeFileSync(path.join(dataDir, "logs", fileName), JSON.stringify(record, null, 2)),
+    spawnKeywordWorker: () => spawnKeywordWorker(kwsModelDir(dataDir), "cursor"),
+    // The helper leaves the launcher's own windows out of its lookups by this process id.
+    spawnHelper: () => spawnHelperProcess(cursorHelperScript(app.getAppPath()), process.pid, log, profileDir),
+    loadCalibration: () => loadCursorCalibration(calibration, log),
+    saveCalibration: (cal) => saveCursorCalibration(calibration, cal),
     ...ui,
   });
 }
@@ -374,15 +456,23 @@ async function start(): Promise<void> {
   // it turns on or off so the check mark follows.
   const gazeHotkey = config.gazeHotkey;
   const aimTest = process.argv.includes(AIM_TEST_FLAG);
-  const gaze = gazeController(dataDir, config, netFetch, log, aimTest, {
+  const gazeUi = {
     onChange: () => updateMenu(),
     // The overlay (and its pill) is gone once gaze mode turns off with an error; the tray's balloon
     // stays on this PC. Gaze mode never runs on Linux, so nothing to show there.
-    notify: (text) => {
+    notify: (text: string) => {
       if (platform === "win32") tray.displayBalloon({ title: "Gaze mode", content: text, iconType: "warning" });
     },
     barVisible: () => !win.isDestroyed() && win.isVisible(),
-  });
+  };
+  // Read once here: switching gazeMode takes a restart.
+  const gaze: GazeMode = config.gazeMode === "icons" ? gazeController(dataDir, config, netFetch, log, aimTest, gazeUi) : cursorController(dataDir, config, netFetch, log, aimTest, gazeUi);
+  // Both modes turn off on lock (the user's decision, 2026-09-29): the camera never runs behind the lock screen. Only
+  // cursor mode reacts to the screens changing: a new layout would leave its calibration and overlays wrong.
+  powerMonitor.on("lock-screen", () => gaze.locked());
+  screen.on("display-added", () => gaze.displaysChanged?.());
+  screen.on("display-removed", () => gaze.displaysChanged?.());
+  screen.on("display-metrics-changed", () => gaze.displaysChanged?.());
   // Linux: not available yet (spec: Ubuntu), so no hotkey either.
   const registerGazeHotkey = (): boolean => {
     try {
@@ -434,7 +524,7 @@ async function start(): Promise<void> {
   updateMenu();
   tray.on("click", toggle);
 
-  log.info("started", { platform, hotkey: config.hotkey, hotkeyOk, gazeHotkeyOk, browser: browser?.name ?? null, aimTest });
+  log.info("started", { platform, hotkey: config.hotkey, hotkeyOk, gazeHotkeyOk, gazeMode: config.gazeMode, browser: browser?.name ?? null, aimTest });
   // Gaze mode is Windows-only for now (see the tray item).
   if (aimTest && platform === "win32") gaze.toggle();
 }

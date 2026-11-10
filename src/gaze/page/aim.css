@@ -1,0 +1,52 @@
+:root {
+  --bg: #f5f5f4;
+  --button: #d6d3d1;
+  --button-edge: #78716c;
+  --target: #f59e0b;
+  --hint-bg: rgb(20 20 20 / 0.82);
+  --hint-text: #fff;
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.aim-button {
+  position: absolute;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--button-edge);
+  border-radius: 4px;
+  background: var(--button);
+}
+
+.aim-button.target {
+  background: var(--target);
+  outline: 3px solid var(--target);
+  outline-offset: 3px;
+}
+
+.hint {
+  position: fixed;
+  left: 50%;
+  top: 12px;
+  transform: translateX(-50%);
+  max-width: 90vw;
+  margin: 0;
+  padding: 6px 14px;
+  border-radius: 6px;
+  background: var(--hint-bg);
+  color: var(--hint-text);
+  font-size: 16px;
+  text-align: center;
+}

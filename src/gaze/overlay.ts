@@ -1,17 +1,18 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { BrowserWindow, protocol, screen, session, type Session } from "electron";
+import { BrowserWindow, protocol, screen, session, type Rectangle, type Session } from "electron";
 import { FACE_MODEL } from "../core/gaze/models";
 import { parseBlocked } from "../core/gaze/protocol";
 import { scrubError } from "../core/gaze/scrub";
 import { GAZE_HOST, GAZE_SCHEME, gazeContentType, gazeFileFor, gazeMediaAllowed, gazeRequestAllowed, type GazeRoots } from "../core/gaze/overlayRules";
 import type { Logger } from "../core/log";
 import { hostOf } from "../core/netGuard";
+import type { MainToPage, PageToMain } from "../core/gaze/protocol";
 import type { OverlayPort } from "./controller";
 
 /** Not "persist:": nothing about the overlay's session is written to disk. */
-const GAZE_PARTITION = "gaze";
-const OVERLAY_URL = `${GAZE_SCHEME}://${GAZE_HOST}/overlay.html`;
+export const GAZE_PARTITION = "gaze";
+const pageUrl = (page: string): string => `${GAZE_SCHEME}://${GAZE_HOST}/${page}`;
 const FACE_MODEL_FILE = FACE_MODEL.files[0].name;
 const HTTP_NOT_FOUND = 404;
 
@@ -35,6 +36,20 @@ export interface OverlayOptions {
    * than `close()`: gaze mode cannot work, so the caller turns it off.
    */
   onFailed?: (error: string) => void;
+  /** Where the window goes, in DIP; the primary display when absent (icon mode). */
+  bounds?: Rectangle;
+  /** The page (and query) under gaze://app/; icon mode's "overlay.html" when absent. */
+  page?: string;
+  /** The preload in dist/; icon mode's "gazePreload.js" when absent. */
+  preload?: string;
+  /**
+   * This window's page runs the camera, so the session's request filter and camera/microphone permission are
+   * (re)set to name it. Default true. Cursor mode's draw overlays pass false: they use neither, the tracker's
+   * filter already covers the shared session, and the tracker is always created first.
+   */
+  tracker?: boolean;
+  /** The microphone may be used as well as the camera; icon mode's `!aimTest` when absent. */
+  audio?: boolean;
 }
 
 export interface OverlayHandle {
@@ -83,12 +98,18 @@ function lockDownSession(ses: Session, overlay: Electron.WebContents, audio: boo
   );
 }
 
-/** A transparent, click-through window over the primary display that runs the face tracking page. */
-export function createOverlay({ log, roots, aimTest, profileDir, onFailed }: OverlayOptions): OverlayHandle {
+/** The gaze partition's session, with the gaze:// scheme served (once). Shared by the overlays and the aim test windows. */
+export function gazeSession(roots: GazeRoots, profileDir: string, log: Logger): Session {
   const ses = session.fromPartition(GAZE_PARTITION);
   serveGazeScheme(ses, roots, profileDir, log);
+  return ses;
+}
 
-  const { x, y, width, height } = screen.getPrimaryDisplay().bounds;
+/** A transparent, click-through window over the primary display that runs the face tracking page. */
+export function createOverlay({ log, roots, aimTest, profileDir, onFailed, bounds, page = "overlay.html", preload = "gazePreload.js", tracker = true, audio = !aimTest }: OverlayOptions): OverlayHandle {
+  const ses = gazeSession(roots, profileDir, log);
+
+  const { x, y, width, height } = bounds ?? screen.getPrimaryDisplay().bounds;
   const win = new BrowserWindow({
     x,
     y,
@@ -106,7 +127,7 @@ export function createOverlay({ log, roots, aimTest, profileDir, onFailed }: Ove
     focusable: aimTest,
     webPreferences: {
       partition: GAZE_PARTITION,
-      preload: path.join(__dirname, "gazePreload.js"),
+      preload: path.join(__dirname, preload),
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
@@ -118,7 +139,7 @@ export function createOverlay({ log, roots, aimTest, profileDir, onFailed }: Ove
   // Captured now: win.webContents throws once the window is destroyed.
   const contents = win.webContents;
   // The aim test uses Space in place of "open": it never needs the microphone.
-  lockDownSession(ses, contents, !aimTest, log);
+  if (tracker) lockDownSession(ses, contents, audio, log);
   // The page's CSP stops requests (MediaPipe's metrics POST) before the filter above sees them; the page reports each one.
   contents.ipc.on("gaze:blocked", (_event, raw: unknown) => {
     const blocked = parseBlocked(raw);
@@ -155,7 +176,7 @@ export function createOverlay({ log, roots, aimTest, profileDir, onFailed }: Ove
   });
 
   win
-    .loadURL(OVERLAY_URL)
+    .loadURL(pageUrl(page))
     .then(() => {
       if (win.isDestroyed()) return;
       if (aimTest) {
@@ -181,15 +202,15 @@ export function createOverlay({ log, roots, aimTest, profileDir, onFailed }: Ove
 }
 
 /** The overlay as the gaze controller drives it: messages to and from this window's page only. */
-export function overlayPort(options: OverlayOptions): OverlayPort {
+export function overlayPort<Out extends object = MainToPage, In extends object = PageToMain>(options: OverlayOptions): OverlayPort<Out, In> {
   const { win, close } = createOverlay(options);
   // Captured now: win.webContents throws once the window is destroyed.
   const contents = win.webContents;
   return {
     send: (channel, payload) => {
-      if (!contents.isDestroyed()) contents.send(channel, payload);
+      if (!contents.isDestroyed()) contents.send(String(channel), payload);
     },
-    on: (channel, listener) => contents.ipc.on(channel, (_event, raw: unknown) => listener(raw)),
+    on: (channel, listener) => contents.ipc.on(String(channel), (_event, raw: unknown) => listener(raw)),
     close,
   };
 }

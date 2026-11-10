@@ -1,13 +1,19 @@
 import path from "node:path";
 import type { KeywordSpotter } from "sherpa-onnx-node";
 import { describe, expect, it, vi } from "vitest";
+import { isClickCommand } from "../src/core/gaze/commands";
 import {
+  CURSOR_KEYWORDS,
+  isKeywordName,
+  isKeywordSet,
   KEYWORD,
   KEYWORD_SPOKEN,
   KEYWORDS_LINE,
   KeywordListener,
   KeywordWorker,
+  keywordsLine,
   spotterConfig,
+  type KeywordName,
   type KeywordStream,
   type KwsReply,
   type KwsRequest,
@@ -37,6 +43,41 @@ describe("spotterConfig", () => {
     expect(KEYWORD_SPOKEN).toBe("open it");
     expect(config.keywordsBuf).toBe(KEYWORDS_LINE);
     expect(config.keywordsBufSize).toBe(Buffer.byteLength(KEYWORDS_LINE, "utf8"));
+  });
+});
+
+describe("keyword sets", () => {
+  it("keeps icon mode's line exactly as v1", () => {
+    expect(keywordsLine("icons")).toBe(KEYWORDS_LINE);
+    expect(spotterConfig("m").keywordsBuf).toBe(KEYWORDS_LINE);
+  });
+
+  it("lists cursor mode's six phrases one per line, each reporting its own name", () => {
+    const lines = keywordsLine("cursor").split("\n");
+    expect(lines.map((l) => l.split("@")[1])).toEqual(Object.keys(CURSOR_KEYWORDS));
+    // Tokens, then the keyword's own boost (:) and threshold (#), then its name (@): sherpa-onnx's keyword syntax.
+    for (const line of lines) expect(line).toMatch(/^(▁?[A-Z]+ )+:\d+(\.\d+)? #\d+(\.\d+)? @[a-z_]+$/);
+  });
+
+  it("gives the spotter the cursor line and its byte length", () => {
+    const config = spotterConfig("m", "cursor");
+    expect(config.keywordsBuf).toBe(keywordsLine("cursor"));
+    expect(config.keywordsBufSize).toBe(Buffer.byteLength(keywordsLine("cursor"), "utf8"));
+  });
+
+  it("maps each phrase to what it does; 'open it' double-clicks", () => {
+    expect(CURSOR_KEYWORDS).toEqual({ click_it: "click", double_click: "double", open_it: "double", right_click: "right", scroll_down: "scrollDown", scroll_up: "scrollUp" });
+    expect(isClickCommand("right")).toBe(true);
+    expect(isClickCommand("scrollUp")).toBe(false);
+  });
+
+  it("knows its sets and names, and nothing else", () => {
+    expect(isKeywordSet("cursor")).toBe(true);
+    expect(isKeywordSet("eyes")).toBe(false);
+    expect(isKeywordName(KEYWORD)).toBe(true);
+    expect(isKeywordName("scroll_up")).toBe(true);
+    expect(isKeywordName("toString")).toBe(false);
+    expect(isKeywordName(null)).toBe(false);
   });
 });
 
@@ -293,5 +334,60 @@ describe.skipIf(!haveModel)("KeywordListener with the real model (set JEV_KWS_MO
   // A lone "open" fired 9 times in an hour of the user's normal life (2026-09-28): it must no longer count.
   it.each(["open.wav", "hello-there.wav", "happen.wav", "open-the-door.wav", "hope-it.wav"])("hears nothing in %s", async (file) => {
     expect(heard(await realListener(), readWav(fixture(file)))).toEqual([]);
+  });
+});
+
+let cursorSpotter: KeywordSpotter | undefined;
+/** A fresh stream on one spotter loaded with cursor mode's six phrases. */
+async function realCursorListener(): Promise<KeywordListener> {
+  if (!cursorSpotter) cursorSpotter = new (await import("sherpa-onnx-node")).KeywordSpotter(spotterConfig(modelDir!, "cursor"));
+  return new KeywordListener(cursorSpotter);
+}
+
+/** `word` at each of ONSETS start offsets, each on a fresh stream: the keywords heard each time. */
+async function atEveryOnset(listen: () => Promise<KeywordListener>, word: Float32Array): Promise<string[][]> {
+  const runs: string[][] = [];
+  for (let i = 0; i < ONSETS; i++) {
+    const lead = Math.round(SAMPLE_RATE * (i * ONSET_STEP_S + ONSET_JITTER_S * (i % 3)));
+    const samples = new Float32Array(lead + word.length);
+    samples.set(word, lead);
+    runs.push(heard(await listen(), samples));
+  }
+  return runs;
+}
+
+/** 30 onsets of real decoding take ~5-10 s, over vitest's 5 s default (v1's own onset test times out under load too). */
+const ONSET_TEST_TIMEOUT_MS = 60_000;
+
+const CURSOR_PHRASES: [string, KeywordName][] = [
+  ["click-it.wav", "click_it"],
+  ["double-click.wav", "double_click"],
+  ["open-it.wav", "open_it"],
+  ["right-click.wav", "right_click"],
+  ["scroll-down.wav", "scroll_down"],
+  ["scroll-up.wav", "scroll_up"],
+];
+const CURSOR_NEGATIVES = [
+  "open.wav", "hello-there.wav", "happen.wav", "open-the-door.wav", "hope-it.wav", "click.wav", "scroll.wav", "kick-it.wav",
+  "trick-it.wav", "write-it.wav", "right-quick.wav", "roll-down.wav", "double.wav", "sick-of-it.wav", "quick-fit.wav",
+];
+
+describe.skipIf(!haveModel)("cursor mode's six phrases with the real model (set JEV_KWS_MODEL_DIR to run)", () => {
+  it.each(CURSOR_PHRASES)("hears %s as %s", async (file, name) => {
+    expect(heard(await realCursorListener(), readWav(fixture(file)))).toEqual([name]);
+  });
+
+  it.each(CURSOR_PHRASES)(`hears %s wherever it starts (at least ${MIN_ONSET_HITS} of ${ONSETS} onsets), never as another phrase`, async (file, name) => {
+    const runs = await atEveryOnset(realCursorListener, readWav(fixture(file)));
+    expect(runs.filter((r) => r.length > 0 && r.every((k) => k === name)).length).toBeGreaterThanOrEqual(MIN_ONSET_HITS);
+    expect(runs.flat().filter((k) => k !== name)).toEqual([]);
+  }, ONSET_TEST_TIMEOUT_MS);
+
+  it.each(CURSOR_NEGATIVES)("hears nothing in %s", async (file) => {
+    expect(heard(await realCursorListener(), readWav(fixture(file)))).toEqual([]);
+  });
+
+  it(`hears nothing in ${SILENCE_SECONDS} s of silence`, async () => {
+    expect(heard(await realCursorListener(), new Float32Array(SILENCE_SECONDS * SAMPLE_RATE))).toEqual([]);
   });
 });

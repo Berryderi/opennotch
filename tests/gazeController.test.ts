@@ -390,6 +390,18 @@ describe("GazeController: turning off", () => {
     expect(s.logged("gaze_off")).toEqual([{ reason: "idle" }]);
   });
 
+  it("the session locking turns it off: overlay destroyed, worker killed, timer cleared", async () => {
+    const s = setup();
+    const overlay = await turnOn(s);
+    s.controller.locked();
+    expect(s.controller.on).toBe(false);
+    expect(overlay.closed).toBe(true);
+    expect(s.workers[0]!.killed).toBe(true);
+    expect(s.clock.ticks.size).toBe(0);
+    expect(s.logged("gaze_off")).toEqual([{ reason: "locked" }]);
+    expect(s.changes).toEqual([true, false]);
+  });
+
   it("a page error (camera, model, mic) turns it off with a generic message", async () => {
     const s = setup();
     s.controller.toggle();

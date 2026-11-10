@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { appDataDir, defaultConfig, expandEnv, folderEntries, loadConfig, parseUserDirs, websiteEntries } from "../src/core/config";
+import { appDataDir, defaultConfig, expandEnv, folderEntries, GAZE_IDLE_DEFAULT_MS, gazeIdleMs, loadConfig, parseUserDirs, websiteEntries } from "../src/core/config";
 import { nullLogger, type Logger } from "../src/core/log";
 
 const tmp = () => mkdtempSync(path.join(os.tmpdir(), "jl-cfg-"));
@@ -45,7 +45,9 @@ describe("loadConfig", () => {
     writeFileSync(path.join(dir, "config.json"), JSON.stringify({ hotkey: "Control+Alt+O" }));
     const r = loadConfig(dir, nullLogger, "win32");
     expect(r.config.gazeHotkey).toBe("Control+Alt+G");
-    expect(r.config.gazeIdleMs).toBe(30_000);
+    expect(r.config.gazeIdleMs).toBeUndefined();
+    expect(r.config.gazeMode).toBe("cursor");
+    expect(gazeIdleMs(r.config)).toBe(120_000);
   });
 
   it("keeps the user's own gaze keys", () => {
@@ -57,12 +59,12 @@ describe("loadConfig", () => {
   });
 
   // A bad value would turn gaze mode off after one tick, or (a non-string hotkey) make Electron throw.
-  it.each([["abc"], [0], [-5], [null], [true], [[1000]], [{}]])("falls back to the default gazeIdleMs for %j, and says so", (gazeIdleMs) => {
+  it.each([["abc"], [0], [-5], [null], [true], [[1000]], [{}]])("drops an invalid gazeIdleMs %j (each mode then uses its own default), and says so", (gazeIdleMs) => {
     const dir = tmp();
     writeFileSync(path.join(dir, "config.json"), JSON.stringify({ gazeIdleMs, gazeHotkey: "Control+Alt+H" }));
     const { log, events } = recording();
     const r = loadConfig(dir, log, "win32");
-    expect(r.config.gazeIdleMs).toBe(30_000);
+    expect(r.config.gazeIdleMs).toBeUndefined();
     expect(r.config.gazeHotkey).toBe("Control+Alt+H");
     expect(events).toEqual(["config_value_invalid"]);
   });
@@ -70,7 +72,7 @@ describe("loadConfig", () => {
   it("falls back to the default gazeIdleMs for a number too big to be finite (1e999 parses as Infinity)", () => {
     const dir = tmp();
     writeFileSync(path.join(dir, "config.json"), '{ "gazeIdleMs": 1e999 }');
-    expect(loadConfig(dir, nullLogger, "win32").config.gazeIdleMs).toBe(30_000);
+    expect(loadConfig(dir, nullLogger, "win32").config.gazeIdleMs).toBeUndefined();
   });
 
   it.each([[5], [null], [["Control+Alt+H"]], [{}]])("falls back to the default gazeHotkey for %j, and says so", (gazeHotkey) => {
@@ -81,6 +83,42 @@ describe("loadConfig", () => {
     expect(r.config.gazeHotkey).toBe("Control+Alt+G");
     expect(r.config.gazeIdleMs).toBe(10_000);
     expect(events).toEqual(["config_value_invalid"]);
+  });
+
+  it("keeps icon mode when the user chose it", () => {
+    const dir = tmp();
+    writeFileSync(path.join(dir, "config.json"), JSON.stringify({ gazeMode: "icons" }));
+    const { log, events } = recording();
+    expect(loadConfig(dir, log, "win32").config.gazeMode).toBe("icons");
+    expect(events).toEqual([]);
+  });
+
+  it.each([["eyes"], ["Icons"], [1], [null], [["icons"]]])("falls back to cursor mode for gazeMode %j, and says so", (gazeMode) => {
+    const dir = tmp();
+    writeFileSync(path.join(dir, "config.json"), JSON.stringify({ gazeMode, gazeIdleMs: 10_000 }));
+    const { log, events } = recording();
+    const r = loadConfig(dir, log, "win32");
+    expect(r.config.gazeMode).toBe("cursor");
+    expect(r.config.gazeIdleMs).toBe(10_000);
+    expect(events).toEqual(["config_value_invalid"]);
+  });
+
+  it("never writes an idle time into a fresh config", () => {
+    const dir = tmp();
+    const r = loadConfig(dir, nullLogger, "win32");
+    expect(JSON.parse(readFileSync(r.file, "utf8"))).not.toHaveProperty("gazeIdleMs");
+  });
+});
+
+describe("gazeIdleMs", () => {
+  it("is 30 s for icon mode (as v1) and 2 min for cursor mode", () => {
+    expect(GAZE_IDLE_DEFAULT_MS).toEqual({ icons: 30_000, cursor: 120_000 });
+    expect(gazeIdleMs({ ...defaultConfig("win32"), gazeMode: "icons" })).toBe(30_000);
+    expect(gazeIdleMs({ ...defaultConfig("win32"), gazeMode: "cursor" })).toBe(120_000);
+  });
+  it("uses the user's own gazeIdleMs in either mode", () => {
+    expect(gazeIdleMs({ ...defaultConfig("win32"), gazeMode: "icons", gazeIdleMs: 45_000 })).toBe(45_000);
+    expect(gazeIdleMs({ ...defaultConfig("win32"), gazeMode: "cursor", gazeIdleMs: 45_000 })).toBe(45_000);
   });
 });
 
@@ -93,11 +131,12 @@ describe("defaultConfig", () => {
     expect(c.folders.map((f) => f.path)).toEqual(["shell:Downloads", "shell:Personal", "shell:Desktop"]);
   });
 
-  it("has gaze mode on Ctrl+Alt+G, turning itself off after 30 s without 'open'", () => {
+  it("has gaze mode on Ctrl+Alt+G in cursor mode, with no idle time written (each mode has its own default)", () => {
     for (const platform of ["win32", "linux"] as const) {
       const c = defaultConfig(platform);
       expect(c.gazeHotkey).toBe("Control+Alt+G");
-      expect(c.gazeIdleMs).toBe(30_000);
+      expect(c.gazeMode).toBe("cursor");
+      expect(c.gazeIdleMs).toBeUndefined();
     }
   });
 
