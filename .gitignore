@@ -6,3 +6,5 @@ coverage/
 .env
 .env.*
 .superpowers/
+# graphify knowledge graph (rebuilt locally on each machine)
+graphify-out/
