@@ -130,34 +130,82 @@ then on, any phrase with "brightspace" only looks at that site's pages, so "engl
 one to see the word and its site, and press **Delete** to forget it. Learned words live in
 `words.json` next to `config.json`; Tray → Forget all corrections clears them too.
 
-### Gaze (Windows)
+### Control modes (Windows): voice control or head pointer
 
-**Ctrl+Alt+G** (or the tray) turns gaze on and off. It is off by default and never starts at login; the camera and
-microphone are on only while it is on. The first time, it downloads two pinned models (face landmarks, keyword
-spotter), each checked against its published SHA-256.
+The launcher can also control the PC. Pick how in the **home window** (it opens on first start, from the tray, with
+`--home`, or when you say "help"): **Voice control** (the default) or **Head pointer**. **Ctrl+Alt+G** (or the tray)
+turns the chosen mode on and off. It is off by default and never starts at login. The microphone (and the camera in
+head mode) is on only while the mode is on, and it turns off after 5 minutes without a command (2 minutes in head
+mode), when the PC locks, or when the screens change. When it turns on, each screen shows its number for 2 seconds:
+**screen 1 is your main display**, the others follow left to right. A pill at the top of the main screen shows that
+it is listening, what it heard, what it is doing, and why something was refused.
 
-**Cursor mode** (the default): the real mouse pointer follows your head across both monitors and snaps to the nearest
-button, link, tab, menu item, list item or desktop icon that Windows UI Automation reports (within 76 px). Say:
+#### Voice control: what you can say (both modes)
 
 | Say | Does |
 |---|---|
-| "click it" | left click (after a 0.5 s "clicking…" ring; move your head off the target to cancel) |
-| "double click" or "open it" | double click (same ring) |
-| "right click" | right click (same ring) |
-| "scroll down" / "scroll up" | scroll the window under the pointer |
+| "open chrome", "open spotify and discord" | Opens what the launcher bar would open (same matcher, same memory) |
+| "open notepad on screen two", "screen one, open youtube", "open spotify on the left screen" | Opens it and moves its window to that screen |
+| "switch to discord" | Brings an open window to the front |
+| "screen two", "the other screen" | Makes the front window on that screen the active one |
+| "click sign in", "double click downloads", "right click recycle bin" | Finds that name in the active window and clicks it (a ring shows first) |
+| "show numbers", then "twelve" or "click 12" | Numbers everything clickable; say a number to click it. "hide numbers" removes them; they go away by themselves after a minute |
+| "type hello world", "type hello and press enter" | Types the words you said |
+| "press enter", "copy that", "paste that", "undo that", "select all", "new tab", "close tab", "go back", "refresh" | Presses that key or shortcut |
+| "scroll down", "scroll up a lot", "page down", "scroll to top" | Scrolls the active window |
+| "close window", "minimize", "maximize", "move this to screen two", "move this to the other screen", "snap left" | Window management |
+| "click it", "double click", "right click" | Clicks where the pointer is (head mode: where you were looking before you spoke) |
+| "stop that", "cancel that" | Stops whatever is running or waiting |
+| "confirm" | Goes ahead with a risky click that is waiting |
+| "stop listening", "turn off" | Turns the mode off |
+| "help", "what can I say" | Opens the home window on this list |
+| anything else, e.g. "search youtube for lofi beats" | The local AI turns it into steps from this list; the pill shows the plan for 1.2 s, then it runs |
 
-Moving the physical mouse always wins: gaze lets go and takes the pointer back 1.5 s after the mouse is still. Gaze
-turns off after 2 minutes without a command, when the PC locks, or when the screens change. Windows does not let a
-normal app click in admin windows; the pill says so instead. Calibration: point your nose at 5 dots on each screen,
-once; each start then re-centres on one dot for 1 s. Tray > Recalibrate gaze redoes it. UI Automation is read for
-rectangles and control types only; no names, titles or text are read into logs.
+One-word commands are the ones the speech model misses most; the two-word forms ("stop that", "copy that") are heard
+more reliably. "Left" and "right" screen mean where the screens really are, and "the other screen" means the one the
+front window is not on.
 
-**Icon mode** (`"gazeMode": "icons"` in `config.json`): the first version, which highlights the desktop icon you point at;
-say "open it". Turns off after 30 s without a command.
+**How it understands you.** A fixed grammar reads the commands above at once. Anything else goes to an AI that runs
+**on this PC** (Ollama, model `qwen3:8b`, over `127.0.0.1` only). It sees only your words and how many screens there
+are, never what is on screen, and it can only answer with steps from the list above. If Ollama is not running or the
+AI is switched off in the home window, every command in the table still works and other phrases get "I didn't
+understand that".
 
-Settings: `gazeHotkey` (default `Control+Alt+G`), `gazeMode` (`cursor` or `icons`), `gazeIdleMs` (optional; overrides both
-modes' idle time). Aim test: start the app with `--gaze-aim-test` (two windows with buttons of three sizes; Space
-selects; each run is saved as `logs\gaze-aim2-<time>.json`). Ubuntu: not available.
+**What it will not do.**
+- Only the steps above exist: no shell commands, no file operations. "Open" uses the launcher's own list of apps and
+  only when the match is sure.
+- Typed text is only words you said. Keys come from a fixed list.
+- A click on something named delete, remove, send, submit, pay, buy, order, install, sign out and similar waits for
+  you to say **"confirm"** (10 seconds). So does a name too long to read in full. The name is checked again at the
+  moment of the click, and a "confirm" counts only for the thing it was asked about.
+- A click lands only in the window that was read. Typing and keys go only to the window the command started in (or
+  the same app's own dialog). If another app's window comes to the front, it stops and says so.
+- Never types into a password box, never acts on an administrator window, never clicks the launcher's own windows.
+- "Stop" always works; moving the mouse ends a multi-step command; at most 6 steps per request.
+- Commands are ignored while the launcher bar is showing.
+
+Settings in `config.json`: `controlMode` (`voice` or `head`), `voiceAi` (`true`/`false`), `voiceAiModel` (default
+`qwen3:8b`), `voiceAiPort` (default `11434`), `voiceWakeWord` (optional: commands must start with this word),
+`gazeHotkey` (default `Control+Alt+G`), `gazeIdleMs` (optional; overrides the idle times).
+
+#### Head pointer
+
+The real mouse pointer follows your head across both monitors and snaps to the nearest button, link, tab, menu item,
+list item or desktop icon that Windows UI Automation reports (within 76 px). Every voice command above works too, and
+"click it", "double click" and "right click" act **where you were looking just before you spoke**. A "clicking…" ring
+shows first; while it shows the pointer is held on the target, and it cancels only if you move your head well away,
+move the mouse, or say "cancel that". The pointer uses an adaptive filter: steady while your head is nearly still,
+quick when it moves.
+
+Moving the physical mouse always wins: the head pointer lets go and takes the pointer back 1.5 s after the mouse is
+still. Calibration: point your nose at 5 dots on each screen, once; each start then re-centres on one dot for 1 s.
+Tray > Recalibrate redoes it. The first time, it downloads two pinned models (face landmarks, keyword spotter), each
+checked against its published SHA-256.
+
+**Icon mode** (`"gazeMode": "icons"` in `config.json`, with `controlMode: "head"`): the first version, which highlights
+the desktop icon you point at; say "open it". Turns off after 30 s without a command. Aim test: start the app with
+`--gaze-aim-test` (two windows with buttons of three sizes; Space selects; each run is saved as
+`logs\gaze-aim2-<time>.json`). Ubuntu: control modes are not available.
 
 ## Settings — `config.json`
 
@@ -188,6 +236,15 @@ load only its local files, and anything else is blocked and logged as `network_b
 name. Spell-check is off, because on Linux it would download dictionaries from Google. Chrome's history
 is read from a temporary copy that is deleted right after. Websites and pages you ask for open in
 Chrome; that is Chrome's traffic, not the launcher's.
+
+**Voice control and the head pointer** add two more pinned downloads the first time (face landmarks, keyword spotter)
+and one more kind of request: to the AI on this PC, at `http://127.0.0.1:<voiceAiPort>` (Ollama's `/api/chat`,
+`/api/tags` and `/api/generate`), only while `voiceAi` is on. That is loopback: it does not leave the PC. The app
+refuses a model that Ollama marks as hosted elsewhere (or whose name contains "cloud") and never follows a redirect.
+To find what you name, voice control reads the names of buttons, links and text boxes, window titles and app names
+through Windows UI Automation. Those, what you said and what was typed stay in memory, go only to the local model,
+and are **never written to the logs**; logs carry the kind of step, counts, timings and fixed outcome codes. No audio
+or camera picture is saved.
 
 ## Measured
 
