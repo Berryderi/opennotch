@@ -111,6 +111,8 @@ public static class ControlHelper {
   const int MAX_WINDOW_SIDE = 20000;
   // How long a focus change gets to settle before it is checked.
   const int FOCUS_SETTLE_MS = 60;
+  const int FOCUS_READ_TRIES = 3;
+  const int FOCUS_READ_RETRY_MS = 40;
   const string CONTROL_TYPE_PREFIX = "ControlType.";
 
   // The only key chords this helper presses. The launcher checks the same list (KEY_CHORDS in steps.ts) and a
@@ -356,7 +358,7 @@ public static class ControlHelper {
         Found f = new Found();
         f.X = Round(b.X); f.Y = Round(b.Y);
         f.Json = "{\"type\":\"" + TypeName(info.ControlType) + "\",\"name\":" + Quote(name) + ",\"rect\":" + RectJson(f.X, f.Y, Round(b.Width), Round(b.Height)) +
-          ",\"enabled\":" + Bool(info.IsEnabled) + ",\"editable\":" + Bool(editable) + ",\"password\":" + Bool(info.IsPassword) + "}";
+          ",\"enabled\":" + Bool(info.IsEnabled) + ",\"editable\":" + Bool(editable) + ",\"password\":" + Bool(info.IsPassword) + ",\"cut\":" + Bool(name != null && name.Length > MAX_TEXT) + "}";
         found.Add(f);
       }
     }
@@ -485,11 +487,16 @@ public static class ControlHelper {
     GetWindowThreadProcessId(front, out pid);
     if (pid == ownerPid || pid == ownPid) return "blocked";
     if (Above(pid)) return "elevated";
-    try {
-      AutomationElement focused = AutomationElement.FocusedElement;
-      if (focused != null && focused.Current.IsPassword) return "password";
-    } catch (Exception) { }
-    return null;
+    // Fails closed: typing goes ahead only when the focused element was read and is not a password box. UI
+    // Automation often throws or answers nothing for a moment while focus moves, so it is asked a few times.
+    for (int attempt = 0; attempt < FOCUS_READ_TRIES; attempt++) {
+      try {
+        AutomationElement focused = AutomationElement.FocusedElement;
+        if (focused != null) return focused.Current.IsPassword ? "password" : null;
+      } catch (Exception) { }
+      Thread.Sleep(FOCUS_READ_RETRY_MS);
+    }
+    return "blocked";
   }
 
   // ---------- windows: focus, close, minimise, move ----------

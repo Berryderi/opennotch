@@ -18,6 +18,11 @@ export interface GrammarContext {
 const TYPE_VERBS: ReadonlySet<string> = new Set(["type", "write", "dictate"]);
 const CLICK_VERBS: ReadonlySet<string> = new Set(["click", "tap", "select", "choose", "hit"]);
 const OPEN_VERBS: ReadonlySet<string> = new Set(["open", "launch", "start", "run"]);
+/** A word that starts another command: "open notepad and type hi" is two commands, not two apps. */
+const FOLLOW_ON_COMMANDS: ReadonlySet<string> = new Set([
+  "type", "write", "dictate", "press", "click", "tap", "select", "choose", "scroll", "close", "minimize", "minimise",
+  "maximize", "maximise", "restore", "go", "search", "paste", "copy",
+]);
 /** Dropped from the edges of a command (and "um"/"uh" anywhere outside typed text). */
 const EDGE_FILLERS: readonly (readonly string[])[] = [["could", "you"], ["can", "you"], ["please"], ["hey"], ["okay"], ["um"], ["uh"]];
 const HESITATIONS: ReadonlySet<string> = new Set(["um", "uh"]);
@@ -373,6 +378,8 @@ function openSteps(words: string[]): Step[] | null {
     if (w === "and") parts.push([]);
     else parts[parts.length - 1]!.push(w);
   }
+  // Not an app list: the planner gets the whole phrase, so no part of it is opened as an app by mistake.
+  if (parts.slice(1).some((part) => part[0] !== undefined && FOLLOW_ON_COMMANDS.has(part[0]))) return null;
   const steps: Step[] = [];
   for (const part of parts) {
     let p = part;

@@ -547,6 +547,38 @@ describe("the AI planner", () => {
     release({ steps: [] });
     await settle();
   });
+
+  it("a plan made stale by a later grammar command still ends the AI's turn, so idle turns the mode off", async () => {
+    let release: (v: unknown) => void = () => {};
+    const r = rig({ brain: { status: { ok: true, model: "qwen3:8b" }, answer: null } });
+    const brain = (r.controller as unknown as { deps: VoiceControllerDeps }).deps.brain!;
+    brain.ask = () => new Promise((resolve) => (release = resolve));
+    await r.start();
+    await r.say(PHRASE); // A: goes to the AI
+    await r.say("help"); // B: a grammar command while A is still thinking
+    release({ steps: [{ op: "window", action: "close" }] }); // A comes back, stale
+    await settle();
+    r.timers.advance(PLAN_PREVIEW_MS + 50);
+    await settle();
+    expect(r.written().filter((l) => / winop /.test(l))).toEqual([]);
+    r.timers.advance(IDLE_MS + 2000);
+    expect(r.controller.on).toBe(false);
+    expect(r.events).toContainEqual({ level: "info", event: "control_off", data: { reason: "idle" } });
+  });
+
+  it("a phrase ignored for lacking the wake word neither drops the plan nor strands the AI's turn", async () => {
+    let release: (v: unknown) => void = () => {};
+    const r = rig({ brain: { status: { ok: true, model: "qwen3:8b" }, answer: null }, wakeWord: "jev" });
+    const brain = (r.controller as unknown as { deps: VoiceControllerDeps }).deps.brain!;
+    brain.ask = () => new Promise((resolve) => (release = resolve));
+    await r.start();
+    await r.say(`jev ${PHRASE}`);
+    await r.say("something on the television");
+    release({ steps: [] });
+    await settle();
+    r.timers.advance(IDLE_MS + 2000);
+    expect(r.controller.on).toBe(false);
+  });
 });
 
 describe("drawing", () => {

@@ -28,6 +28,8 @@ export interface UiElement {
   enabled: boolean;
   editable: boolean;
   password: boolean;
+  /** The helper cut `name` to MAX_TEXT_CHARS: a risky word may lie beyond the cut, so the name proves nothing. */
+  cut?: boolean;
 }
 export interface WindowInfo {
   hwnd: number;
@@ -160,8 +162,8 @@ export function parseElements(raw: unknown): UiElement[] | null {
   for (const entry of raw) {
     const e = isRecord(entry);
     const rect = e ? parseRect(e.rect) : null;
-    if (!e || !rect || typeof e.type !== "string" || !CONTROL_TYPE.test(e.type) || !text(e.name) || !flag(e.enabled) || !flag(e.editable) || !flag(e.password)) return null;
-    elements.push({ type: e.type, name: e.name, rect, enabled: e.enabled, editable: e.editable, password: e.password });
+    if (!e || !rect || typeof e.type !== "string" || !CONTROL_TYPE.test(e.type) || !text(e.name) || !flag(e.enabled) || !flag(e.editable) || !flag(e.password) || (e.cut !== undefined && !flag(e.cut))) return null;
+    elements.push({ type: e.type, name: e.name, rect, enabled: e.enabled, editable: e.editable, password: e.password, cut: e.cut === true });
   }
   return elements;
 }

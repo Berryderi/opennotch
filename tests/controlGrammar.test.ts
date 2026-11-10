@@ -88,6 +88,22 @@ describe("parseCommand", () => {
     expect(parseCommand("open ann and lee and cat and dan and eve and fay", ctx)?.kind).toBe("steps");
   });
 
+  it("leaves 'open X and <another command>' to the planner instead of opening the rest as an app", () => {
+    for (const said of [
+      "open notepad and type hello world",
+      "open chrome and go to youtube",
+      "open word and paste",
+      "open chrome and search for cats",
+      "open spotify and click play",
+      "open notepad and press enter",
+      "open chrome and scroll down",
+    ]) {
+      expect(parseCommand(said, ctx), said).toBeNull();
+    }
+    expect(parseCommand("open chrome and open spotify", ctx)).toEqual({ kind: "steps", steps: [{ op: "open", what: "chrome" }, { op: "open", what: "spotify" }] });
+    expect(parseCommand("open chrome and spotify", ctx)).toEqual({ kind: "steps", steps: [{ op: "open", what: "chrome" }, { op: "open", what: "spotify" }] });
+  });
+
   it("only clicks numbers while numbers are shown", () => {
     const shown = { ...ctx, numbersShown: true };
     expect(parseCommand("to", shown)).toEqual({ kind: "steps", steps: [{ op: "clickNumber", n: 2, button: "left" }] });

@@ -96,7 +96,7 @@ describe("failure words", () => {
 
 describe("parseElements", () => {
   it("reads names, rectangles and flags", () => {
-    expect(parseElements([ELEMENT])).toEqual([ELEMENT]);
+    expect(parseElements([ELEMENT])).toEqual([{ ...ELEMENT, cut: false }]);
     expect(parseElements([])).toEqual([]);
   });
 
@@ -111,6 +111,12 @@ describe("parseElements", () => {
     ["a missing flag", { type: "Button", name: "a", rect: RECT, enabled: true, editable: false }],
   ])("refuses %s", (_what, element) => {
     expect(parseElements([element])).toBeNull();
+  });
+
+  it("reads the helper's cut flag, and an element without one was not cut", () => {
+    expect(parseElements([{ ...ELEMENT, cut: true }])![0]!.cut).toBe(true);
+    expect(parseElements([ELEMENT])![0]!.cut).toBe(false);
+    expect(parseElements([{ ...ELEMENT, cut: "yes" }])).toBeNull();
   });
 
   it("refuses too many elements and a non-list", () => {
@@ -138,7 +144,7 @@ describe("parseWindows and parseScanReply", () => {
 
   it("reads a scan reply and refuses a malformed one", () => {
     const body = { window: WINDOW, elements: [ELEMENT], truncated: false, ms: 12 };
-    expect(parseScanReply(body)).toEqual(body);
+    expect(parseScanReply(body)).toEqual({ ...body, elements: [{ ...ELEMENT, cut: false }] });
     expect(parseScanReply({ ...body, truncated: "no" })).toBeNull();
     expect(parseScanReply({ ...body, ms: -1 })).toBeNull();
     expect(parseScanReply({ ...body, window: null })).toBeNull();
@@ -230,7 +236,7 @@ describe("ControlHelper", () => {
     expect(proc.written).toEqual(["1 scan 197000"]);
     const body = { window: WINDOW, elements: [ELEMENT], truncated: true, ms: 40 };
     proc.say(JSON.stringify({ id: 1, ok: true, ...body }));
-    await expect(reply).resolves.toEqual(body);
+    await expect(reply).resolves.toEqual({ ...body, elements: [{ ...ELEMENT, cut: false }] });
   });
 
   it("reads where the pointer is", async () => {

@@ -688,9 +688,9 @@ async function start(): Promise<void> {
     saveSetting({ controlMode: mode });
   });
   home.on("home:set-ai", ({ enabled }) => {
-    const running = brain?.value;
+    // Unload first: once voiceAi is saved as false the net guard refuses the loopback call that frees the model.
+    if (!enabled) brain?.value.unload().catch(() => log.warn("control_brain_unload_failed", {}));
     saveSetting({ voiceAi: enabled });
-    if (!enabled) running?.unload().catch(() => log.warn("control_brain_unload_failed", {}));
     refreshAi();
   });
   home.on("home:toggle", () => gaze.toggle());

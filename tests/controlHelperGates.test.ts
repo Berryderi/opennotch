@@ -45,6 +45,20 @@ describe("control helper: every input path is gated", () => {
     expect(gate).toContain('"elevated"');
   });
 
+  it("the password gate fails closed: an unreadable or missing focused element blocks typing", () => {
+    const text = body("InputBlock");
+    // No empty catch that falls through to "allowed".
+    expect(text).not.toMatch(/catch\s*\([^)]*\)\s*\{\s*\}\s*return null;/);
+    expect(text).toMatch(/return focused\.Current\.IsPassword \? "password" : null;/);
+    // The only way out with "allowed" is the line that read the element and found it is not a password box.
+    expect(text).not.toMatch(/return null;/);
+    expect(text.trimEnd()).toMatch(/return "blocked";\s*\}$/);
+  });
+
+  it("scan tells the launcher when it cut an element's name, so a risky word past the cut is not missed", () => {
+    expect(body("Scan")).toMatch(/\\"cut\\":" \+ Bool\(name != null && name\.Length > MAX_TEXT\)/);
+  });
+
   it("stays pure ASCII", () => {
     // eslint-disable-next-line no-control-regex
     expect(/[^\x00-\x7f]/.test(script)).toBe(false);

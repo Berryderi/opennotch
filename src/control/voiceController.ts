@@ -118,7 +118,10 @@ interface Session {
   banners: Set<number>;
   /** Counts utterances: a plan from the AI that comes back after a newer utterance (or a "stop") is dropped. */
   seq: number;
+  /** The AI is working on a plan. */
   planning: boolean;
+  /** The `seq` of the newest request sent to the AI: only its answer (or failure) ends `planning`. */
+  planSeq: number;
   lastCommandAt: number;
   /** The last picture sent to each screen, so an unchanged one isn't sent again. */
   drawn: Map<number, string>;
@@ -201,6 +204,7 @@ export class VoiceController {
       banners: new Set(),
       seq: 0,
       planning: false,
+      planSeq: 0,
       lastCommandAt: this.deps.now(),
       drawn: new Map(),
     };
@@ -419,7 +423,6 @@ export class VoiceController {
       this.deps.log.info("control_ignored", { reason: "bar" });
       return;
     }
-    const seq = ++s.seq;
     const woken = this.afterWakeWord(utterance.text);
     const text = woken ?? utterance.text;
     if (woken !== null && text.trim() === "") return; // only the wake word was said
@@ -432,6 +435,8 @@ export class VoiceController {
         return;
       }
     }
+    // Only a phrase that is acted on supersedes a plan the AI is still working on: background speech does not.
+    const seq = ++s.seq;
     this.say(s, `“${clip(text, HEARD_CHARS)}”`, "info");
     if (parsed?.kind === "meta") {
       this.onMeta(s, parsed.meta);
@@ -478,14 +483,13 @@ export class VoiceController {
       return;
     }
     s.planning = true;
+    s.planSeq = seq;
     this.say(s, WORKING_PILL, "doing", true);
     const began = this.deps.now();
     planWithBrain(text, { screens: s.screens.length, head: this.deps.head }, brain).then(
       (steps) =>
         this.whenCurrent(s, () => {
-          // A newer utterance, or "stop", came while the AI was thinking: this plan is stale.
-          if (s.seq !== seq) return;
-          s.planning = false;
+          if (this.endPlanning(s, seq)) return;
           this.deps.log.info("control_understood", { via: "ai", steps: steps?.length ?? 0, ms: this.deps.now() - began });
           if (!steps || steps.length === 0) {
             this.say(s, REFUSALS.not_understood, "warn");
@@ -496,11 +500,27 @@ export class VoiceController {
         }),
       () =>
         this.whenCurrent(s, () => {
-          if (s.seq !== seq) return;
-          s.planning = false;
+          if (this.endPlanning(s, seq)) return;
           this.say(s, REFUSALS.not_understood, "warn");
         }),
     );
+  }
+
+  /**
+   * The AI's answer (or failure) for request `seq` is in. Clears `planning` when this was the newest request, even if a
+   * later phrase made the plan stale, so the idle timeout and the wake-word gate never wait on a plan nobody will use.
+   * True when the plan is stale and must be dropped.
+   */
+  private endPlanning(s: Session, seq: number): boolean {
+    if (s.planSeq === seq) {
+      s.planning = false;
+      if (s.message?.text === WORKING_PILL) {
+        s.message = null;
+        this.redraw(s);
+      }
+    }
+    // A newer utterance, or "stop", came while the AI was thinking: this plan is stale.
+    return s.seq !== seq;
   }
 
   private execute(s: Session, steps: Step[], source: "grammar" | "ai", heardAt: number): void {
