@@ -565,7 +565,8 @@ export class Executor {
    * Risky-name confirm, the ring, the mouse check, then the click. The confirm and the ring take time, and the
    * target was read before them, so right before the click the helper is asked what is at the point now: another
    * window there ends the run ("changed"), and something risky there that was not confirmed is asked about first.
-   * A "confirm" counts only for what it was asked about: if that is no longer what is at the point, the run ends.
+   * A "confirm" counts only for what it was asked about: if that is no longer what is at the point, the run ends
+   * ("moved": same window, different thing, so the pill does not blame another window).
    * The click itself is sent for the window the target was read from, and the helper refuses it for any other.
    */
   private async clickElement(s: Session, target: ClickTarget, button: MouseButton): Promise<void> {
@@ -579,12 +580,12 @@ export class Executor {
     const there = await this.hitAt(s, at, target.hwnd);
     if (confirmed) {
       // The user said yes to this thing by its name: it must still be what the click would reach.
-      if (!there.names.includes(target.name)) throw new Stop("changed");
+      if (!there.names.includes(target.name)) throw new Stop("moved");
     } else if (there.cut || there.names.some(isRiskyName)) {
       await this.askConfirm(s, target.rect);
       // The yes was for what was there when it was asked; anything different by now is not what was confirmed.
       const now = await this.hitAt(s, at, target.hwnd);
-      if (now.cut !== there.cut || now.names.length !== there.names.length || now.names.some((n, i) => n !== there.names[i])) throw new Stop("changed");
+      if (now.cut !== there.cut || now.names.length !== there.names.length || now.names.some((n, i) => n !== there.names[i])) throw new Stop("moved");
     }
     await this.input(s, () => this.ports.helper.click(at, button, target.hwnd));
     this.clearNumbers();
@@ -608,7 +609,8 @@ export class Executor {
   /** What a click at `at` would reach now; the run ends unless it is still inside window `hwnd`. */
   private async hitAt(s: Session, at: Point, hwnd: number): Promise<Extract<HitReply, { ok: true }>> {
     const there = await this.call(s, () => this.ports.helper.hit(at));
-    if (!there.ok) throw new Stop(there.reason);
+    // A hit test Windows refused means nothing could be read there: say that, not the generic "wouldn't let me".
+    if (!there.ok) throw new Stop(there.reason === "blocked" ? "unreadable" : there.reason);
     if (there.hwnd !== hwnd) throw new Stop("changed");
     return there;
   }

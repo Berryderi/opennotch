@@ -520,15 +520,17 @@ describe("click", () => {
   });
 
   it("does not click when what is at the point cannot be read, or is an admin window", async () => {
-    for (const reason of ["blocked", "elevated", "gone"] as const) {
+    // "blocked" from the hit test means it could not be read: the pill says that, not "Windows wouldn't let me".
+    for (const [reason, code] of [["blocked", "unreadable"], ["elevated", "elevated"], ["gone", "gone"]] as const) {
       const r = rig();
       withButtons(r, ["Sign in"]);
       r.helper.hitReply = () => ({ ok: false, reason });
       const { promise } = r.start([{ op: "click", what: "sign in", button: "left" }]);
       await r.tick(CUE_MS + 1);
-      expect(await promise).toEqual({ ok: false, reason });
+      expect(await promise).toEqual({ ok: false, reason: code });
       expect(r.helper.clicks).toEqual([]);
     }
+    expect(REFUSALS.unreadable).toMatch(/couldn't check/);
   });
 
   it("asks for confirm when the thing at the point has become risky since it was read (Next is now Pay now)", async () => {
@@ -582,7 +584,9 @@ describe("click", () => {
     r.helper.hitReply = () => ({ ok: true, hwnd: 1, names: ["Delete account"], cut: false });
     r.exec.confirm();
     await r.tick(CUE_MS + 10);
-    expect(await promise).toEqual({ ok: false, reason: "changed" });
+    // Same window, different thing: the pill says what really happened, not "another window came to the front".
+    expect(await promise).toEqual({ ok: false, reason: "moved" });
+    expect(REFUSALS.moved).toMatch(/changed/);
     expect(r.helper.clicks).toEqual([]);
 
     // Asked late about "Pay now"; by the time the yes came, something else again is there.
@@ -594,7 +598,7 @@ describe("click", () => {
     late.helper.hitReply = () => ({ ok: true, hwnd: 1, names: ["Transfer all"], cut: false });
     late.exec.confirm();
     await late.tick(10);
-    expect(await waiting.promise).toEqual({ ok: false, reason: "changed" });
+    expect(await waiting.promise).toEqual({ ok: false, reason: "moved" });
     expect(late.helper.clicks).toEqual([]);
   });
 
