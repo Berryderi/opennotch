@@ -1383,11 +1383,9 @@ describe("guardrail 7: password boxes, administrator windows, another window in 
     expect(r.pill()).toBe(PILL.changed);
   });
 
-  // DEFECT (reported, code not changed): src/core/control/executor.ts optionalTarget()/targetWindow() re-read the foreground
-  // window at every step while `s.target` is still null, so a multi-step command does not stay with the window its first
-  // step targeted. Here the Enter lands in the window that grabbed the front. The spec (guardrail 7) says typing and key
-  // presses go only to the window the command targeted; the step should fail with "changed". Remove `.fails` once fixed.
-  it.fails('"type hello and press enter": if another window grabs the front between the two steps, the Enter does not go to it', async () => {
+  // The first window a run uses becomes its target, so a later step is refused with "changed" when another app has
+  // taken the front (the simulation found the Enter landing in that app before this was fixed).
+  it('"type hello and press enter": if another window grabs the front between the two steps, the Enter does not go to it', async () => {
     const r = rig();
     await r.start();
     r.desktop.afterAction = (n) => {

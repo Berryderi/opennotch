@@ -3,6 +3,7 @@ import {
   ANSWER_WAIT_MS,
   CUE_MS,
   Executor,
+  OPEN_SAME_WINDOW_MS,
   OPEN_WINDOW_WAIT_MS,
   PLAN_PREVIEW_MS,
   STEP_SETTLE_MS,
@@ -242,6 +243,108 @@ describe("typing, keys and the target window", () => {
     expect(await r.start([{ op: "focus", what: "discord" }]).promise).toEqual({ ok: true });
     expect(r.helper.calls).toContain("focus 7");
     expect(await r.start([{ op: "focus", what: "slack" }]).promise).toEqual({ ok: false, reason: "not_found" });
+  });
+});
+
+describe("a run stays with its window (guardrail 7)", () => {
+  const OTHER_APP = 2;
+
+  it("a key after typing is sent for the window that was typed into, even if another app is in front by then", async () => {
+    const r = rig();
+    r.helper.wins.push(win(OTHER_APP, { x: 0, y: 0, w: 400, h: 300 }));
+    const { promise } = r.start([{ op: "type", text: "hello" }, { op: "press", keys: "enter" }]);
+    await r.flush();
+    // A chat window pops up and takes the front between the two steps.
+    for (const w of r.helper.wins) w.foreground = w.hwnd === OTHER_APP;
+    await r.tick(STEP_SETTLE_MS);
+    await promise;
+    // The helper is asked for window 1, so it refuses with "changed" instead of pressing Enter in the chat.
+    expect(r.helper.keyed).toEqual([{ chord: "enter", hwnd: 1 }]);
+  });
+
+  it("follows the same app's own new window or dialog", async () => {
+    const r = rig();
+    const { promise } = r.start([{ op: "press", keys: "ctrl+n" }, { op: "type", text: "hello" }]);
+    await r.flush();
+    // Ctrl+N opened a second window of the same app (same process), now in front.
+    r.helper.wins[0]!.foreground = false;
+    r.helper.wins.unshift(win(8, { x: 50, y: 50, w: 800, h: 600 }, { pid: 1, foreground: true }));
+    await r.tick(STEP_SETTLE_MS);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.helper.typed).toEqual([{ text: "hello", hwnd: 8 }]);
+  });
+
+  it("when its window closed and the same app has another in front, carries on there; otherwise 'gone'", async () => {
+    const r = rig();
+    const first = r.start([{ op: "press", keys: "enter" }, { op: "type", text: "a" }]);
+    await r.flush();
+    r.helper.wins = [win(8, { x: 0, y: 0, w: 800, h: 600 }, { pid: 1, foreground: true })];
+    await r.tick(STEP_SETTLE_MS);
+    expect(await first.promise).toEqual({ ok: true });
+    expect(r.helper.typed).toEqual([{ text: "a", hwnd: 8 }]);
+
+    const second = r.start([{ op: "press", keys: "enter" }, { op: "type", text: "b" }]);
+    await r.flush();
+    r.helper.wins = [win(OTHER_APP, { x: 0, y: 0, w: 800, h: 600 }, { foreground: true })];
+    await r.tick(STEP_SETTLE_MS);
+    expect(await second.promise).toEqual({ ok: false, reason: "gone" });
+    expect(r.helper.typed).toHaveLength(1);
+  });
+});
+
+describe("open, then a step that needs the app's window", () => {
+  it("waits for the new window, brings it to the front, and the next step goes to it", async () => {
+    const r = rig();
+    r.helper.onWindows = (n) => {
+      if (n === 3) r.helper.wins.push(win(9, { x: 10, y: 10, w: 500, h: 400 }));
+    };
+    const { promise } = r.start([{ op: "open", what: "notepad" }, { op: "type", text: "hi" }]);
+    await r.tick(3000);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.helper.calls).toContain("focus 9");
+    expect(r.helper.typed).toEqual([{ text: "hi", hwnd: 9 }]);
+  });
+
+  it("takes an app that reused its window once that window has come to the front", async () => {
+    const r = rig();
+    r.helper.wins.push(win(5, { x: 0, y: 0, w: 100, h: 100 }));
+    r.helper.onWindows = (n) => {
+      if (n >= 2) for (const w of r.helper.wins) w.foreground = w.hwnd === 5;
+    };
+    const { promise } = r.start([{ op: "open", what: "spotify" }, { op: "press", keys: "space" }]);
+    await r.tick(3000);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.helper.keyed).toEqual([{ chord: "space", hwnd: 5 }]);
+  });
+
+  it("takes the front window when the launch changed its title (a new tab in the browser that was in front)", async () => {
+    const r = rig();
+    r.helper.onWindows = (n) => {
+      if (n >= 2) r.helper.wins[0]!.title = "A new page";
+    };
+    const { promise } = r.start([{ op: "open", what: "youtube" }, { op: "type", text: "lofi" }]);
+    await r.tick(OPEN_SAME_WINDOW_MS - 400);
+    expect(r.helper.typed).toEqual([]); // not before a new window has had its chance
+    await r.tick(2000);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.helper.typed).toEqual([{ text: "lofi", hwnd: 1 }]);
+  });
+
+  it("stops with no_window when nothing new shows up, and never types into the window that was in front", async () => {
+    const r = rig();
+    const { promise } = r.start([{ op: "open", what: "slowapp" }, { op: "type", text: "hi" }, { op: "press", keys: "enter" }]);
+    await r.tick(OPEN_WINDOW_WAIT_MS + 1000);
+    expect(await promise).toEqual({ ok: false, reason: "no_window" });
+    expect(r.helper.typed).toEqual([]);
+    expect(r.helper.keyed).toEqual([]);
+  });
+
+  it("does not wait between two apps", async () => {
+    const r = rig();
+    const { promise } = r.start([{ op: "open", what: "spotify" }, { op: "open", what: "discord" }]);
+    await r.tick(2000);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.state.opened).toEqual(["spotify", "discord"]);
   });
 });
 
@@ -494,6 +597,9 @@ describe("runs", () => {
 
   it("an AI plan is shown, then waits 1.2 s before the first step", async () => {
     const r = rig();
+    r.helper.onWindows = (n) => {
+      if (n === 3) r.helper.wins.unshift(win(9, { x: 0, y: 0, w: 800, h: 600 }, { foreground: true }));
+    };
     const { promise } = r.start([{ op: "open", what: "youtube" }, { op: "type", text: "lofi" }], "ai");
     await r.tick(PLAN_PREVIEW_MS - 1);
     expect(r.said[0]).toEqual({ text: "Open youtube, Type \"lofi\"", tone: "info" });

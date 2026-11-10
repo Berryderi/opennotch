@@ -58,8 +58,15 @@ export const ANSWER_WAIT_MS = 10_000;
 /** A launched app's window is looked for this often, up to OPEN_WINDOW_WAIT_MS. */
 export const OPEN_POLL_MS = 300;
 export const OPEN_WINDOW_WAIT_MS = 8000;
-/** After launching without a screen, the next step waits this long for the window to appear. */
+/** After launching with nothing to follow, the run ends after this pause (the app is left to come up by itself). */
 export const OPEN_SETTLE_MS = 600;
+/**
+ * A launch that only changed the front window's title (a new tab in the browser that was already in front) is
+ * taken as that window only after this long, so a real new window has had its chance to appear first.
+ */
+export const OPEN_SAME_WINDOW_MS = 1500;
+/** Steps that need no window: after an `open`, the run does not wait for the app's window before one of these. */
+const NO_WINDOW_OPS: ReadonlySet<Step["op"]> = new Set(["open", "focus", "focusScreen", "help", "hideNumbers"]);
 /** The mouse counts as moved when it is farther than this from where the run left it (physical px). */
 export const MOUSE_MOVED_PX = 12;
 /** Side of the ring drawn around the pointer for "click here" in voice mode (physical px). */
@@ -95,8 +102,11 @@ interface Waiting {
 interface Session {
   cancelled: RefusalCode | null;
   waiting: Waiting | null;
-  /** The window later steps act on, once a step has chosen one (null: the foreground window). */
-  target: number | null;
+  /**
+   * The window the run acts on, once a step has used or chosen one (null: the foreground window). Kept with its
+   * process, so the run follows the same app's own dialog or new window but never another app's.
+   */
+  target: { hwnd: number; pid: number } | null;
   /** Where the run last put the pointer; moving it away ends a multi-step run. */
   lastPointer: Point | null;
   /** Badges shown only to pick one of several matches; removed when the run ends. */
@@ -283,7 +293,7 @@ export class Executor {
       }
       if (multi) this.ports.ui.say(describeStep(step), "doing");
       const began = this.ports.now();
-      await this.step(s, step, opts);
+      await this.step(s, step, opts, steps[i + 1]);
       this.ports.log.info("control.step", { op: step.op, ms: this.ports.now() - began });
     }
     return { ok: true };
@@ -295,10 +305,10 @@ export class Executor {
     if (farther(now, s.lastPointer, MOUSE_MOVED_PX)) throw new Stop("mouse");
   }
 
-  private async step(s: Session, step: Step, opts: RunOptions): Promise<void> {
+  private async step(s: Session, step: Step, opts: RunOptions, next: Step | undefined): Promise<void> {
     switch (step.op) {
       case "open":
-        return this.open(s, step.what, step.screen);
+        return this.open(s, step.what, step.screen, next !== undefined && !NO_WINDOW_OPS.has(next.op));
       case "focus":
         return this.focus(s, step.what);
       case "focusScreen":
@@ -359,54 +369,87 @@ export class Executor {
     return win;
   }
 
-  /** Same, but no window at all is fine (a key press can go to whatever has focus). */
+  /**
+   * Same, but no window at all is fine (a key press can go to whatever has focus). The first window a run uses
+   * becomes its target (guardrail 7): a later step is sent for that window, so the helper refuses it with "changed"
+   * if another app has taken the front meanwhile.
+   */
   private async optionalTarget(s: Session): Promise<WindowInfo | null> {
     const wins = await this.call(s, () => this.ports.helper.windows());
-    const win = s.target !== null ? wins.find((w) => w.hwnd === s.target) : wins.find((w) => w.foreground);
-    if (!win) {
-      if (s.target !== null) throw new Stop("gone");
-      return null;
+    const front = wins.find((w) => w.foreground);
+    let win = front;
+    if (s.target !== null) {
+      const pinned = s.target;
+      win = wins.find((w) => w.hwnd === pinned.hwnd);
+      // The same app's own dialog or new window took the front (or its first window closed): the run follows it.
+      if (front && front.hwnd !== pinned.hwnd && front.pid === pinned.pid) win = front;
+      if (!win) throw new Stop("gone");
     }
+    if (!win) return null;
     if (win.elevated) throw new Stop("elevated");
+    s.target = { hwnd: win.hwnd, pid: win.pid };
     return win;
   }
 
-  private async open(s: Session, what: string, screenNumber: number | undefined): Promise<void> {
+  /**
+   * `follow`: the next step acts on a window, so it must be the launched app's and not whatever was in front before.
+   */
+  private async open(s: Session, what: string, screenNumber: number | undefined, follow: boolean): Promise<void> {
     const screen = screenNumber === undefined ? null : this.screenNumbered(screenNumber);
-    const before = screen ? await this.call(s, () => this.ports.helper.windows()) : [];
-    const knownHwnds = new Set(before.map((w) => w.hwnd));
-    const frontBefore = before.find((w) => w.foreground)?.hwnd ?? null;
+    const watch = screen !== null || follow;
+    const before = watch ? await this.call(s, () => this.ports.helper.windows()) : [];
     const result = await this.call(s, () => this.ports.open(what));
     if (result.status === "unsure") throw new Stop("unsure_open");
     if (result.status === "none") throw new Stop("none_open");
     if (result.status === "failed") throw new Stop("launch_failed");
     s.target = null;
-    if (!screen) {
+    if (!watch) {
       await this.sleep(s, OPEN_SETTLE_MS);
       return;
     }
+    const win = await this.openedWindow(s, before);
+    if (!win) {
+      // Never carry on against the window that was in front before the launch.
+      if (follow) throw new Stop("no_window");
+      s.note = "Opened, but couldn't find its window to move";
+      return;
+    }
+    if (win.elevated) throw new Stop("elevated");
+    if (screen) await this.input(s, () => this.ports.helper.moveWindow(win.hwnd, screen.work));
+    s.target = { hwnd: win.hwnd, pid: win.pid };
+    if (follow && !win.foreground) await this.input(s, () => this.ports.helper.focus(win.hwnd));
+  }
+
+  /**
+   * The window a launch produced, looked for every OPEN_POLL_MS up to OPEN_WINDOW_WAIT_MS: a window that was not
+   * there before; else another window that has come to the front and stayed there (an app that reused its window);
+   * else, after OPEN_SAME_WINDOW_MS, the same front window with a new title (a new tab). Null when nothing changed.
+   */
+  private async openedWindow(s: Session, before: WindowInfo[]): Promise<WindowInfo | null> {
+    const known = new Set(before.map((w) => w.hwnd));
+    const frontBefore = before.find((w) => w.foreground);
+    let lastFront: number | null = null;
     for (let waited = 0; waited <= OPEN_WINDOW_WAIT_MS; waited += OPEN_POLL_MS) {
       const wins = await this.call(s, () => this.ports.helper.windows());
-      const fresh = wins.find((w) => !knownHwnds.has(w.hwnd) && !w.minimized);
-      if (fresh) {
-        await this.moveTo(s, fresh, screen);
-        return;
+      const fresh = wins.find((w) => !known.has(w.hwnd) && !w.minimized);
+      if (fresh) return fresh;
+      const front = wins.find((w) => w.foreground);
+      if (front && front.hwnd !== frontBefore?.hwnd) {
+        if (lastFront === front.hwnd) return front;
+        lastFront = front.hwnd;
+      } else {
+        lastFront = null;
+        if (front && front.title !== frontBefore?.title && waited >= OPEN_SAME_WINDOW_MS) return front;
       }
       await this.sleep(s, OPEN_POLL_MS);
     }
-    const wins = await this.call(s, () => this.ports.helper.windows());
-    const front = wins.find((w) => w.foreground);
-    if (front && front.hwnd !== frontBefore) {
-      await this.moveTo(s, front, screen);
-      return;
-    }
-    s.note = "Opened, but couldn't find its window to move";
+    return null;
   }
 
   private async moveTo(s: Session, win: WindowInfo, screen: ScreenInfo): Promise<void> {
     if (win.elevated) throw new Stop("elevated");
     await this.input(s, () => this.ports.helper.moveWindow(win.hwnd, screen.work));
-    s.target = win.hwnd;
+    s.target = { hwnd: win.hwnd, pid: win.pid };
   }
 
   private async focus(s: Session, what: string): Promise<void> {
@@ -419,14 +462,14 @@ export class Executor {
     if (!win) throw new Stop("not_found");
     if (win.elevated) throw new Stop("elevated");
     await this.input(s, () => this.ports.helper.focus(win.hwnd));
-    s.target = win.hwnd;
+    s.target = { hwnd: win.hwnd, pid: win.pid };
   }
 
   private async focusScreen(s: Session, n: number): Promise<void> {
     const win = await this.windowOnScreen(s, n);
     if (win.elevated) throw new Stop("elevated");
     await this.input(s, () => this.ports.helper.focus(win.hwnd));
-    s.target = win.hwnd;
+    s.target = { hwnd: win.hwnd, pid: win.pid };
   }
 
   // ---------- clicking ----------
