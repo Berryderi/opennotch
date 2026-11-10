@@ -24,6 +24,9 @@ await Promise.all([
   // Voice control's overlay page (served as gaze://app/voice.html from the control session; no MediaPipe in this bundle).
   build({ ...node, entryPoints: ["src/control/preload.ts"], outfile: "dist/controlPreload.js" }),
   build({ ...common, entryPoints: ["src/control/page/voice.ts"], outfile: "dist/gaze/voice.js", platform: "browser", format: "iife", target: "chrome130" }),
+  // The home window (loaded from file like the launcher bar).
+  build({ ...node, entryPoints: ["src/home/preload.ts"], outfile: "dist/homePreload.js" }),
+  build({ ...common, entryPoints: ["src/home/home.ts"], outfile: "dist/home/home.js", platform: "browser", format: "iife", target: "chrome130" }),
 ]);
 await mkdir("dist/renderer", { recursive: true });
 await cp("src/renderer/popup.html", "dist/renderer/popup.html");
@@ -35,3 +38,6 @@ await cp("src/gaze/page/aim.html", "dist/gaze/aim.html");
 await cp("src/gaze/page/aim.css", "dist/gaze/aim.css");
 await cp("src/control/page/voice.html", "dist/gaze/voice.html");
 await cp("src/control/page/voice.css", "dist/gaze/voice.css");
+await mkdir("dist/home", { recursive: true });
+await cp("src/home/home.html", "dist/home/home.html");
+await cp("src/home/home.css", "dist/home/home.css");

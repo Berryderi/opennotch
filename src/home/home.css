@@ -1,0 +1,257 @@
+/* The home window. Same palette, type and radius as the launcher bar (popup.css); this one is a normal framed window. */
+:root {
+  color-scheme: light dark;
+  --panel: #fbfaf8;
+  --surface: #f4f2ee;
+  --text: #1c1b19;
+  --muted: #6d6b66;
+  --line: #e5e2dc;
+  --chip: #f0eee9;
+  --focus: #2d5fd3;
+  --on-focus: #ffffff;
+  --green: #22804a;
+  --amber: #b7791f;
+  --none: #9b9892;
+  --busy: #6d6b66;
+  --radius: 14px;
+  --radius-small: 8px;
+
+  /* One 4px unit; every gap and padding below is a multiple of it. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+
+  /* One type scale. */
+  --text-small: 14px;
+  --text-body: 16px;
+  --text-lead: 20px;
+  --text-title: 24px;
+
+  --measure: 70ch;
+  --tap: 44px;
+  --motion-fast: 150ms;
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --panel: #1f1e1c;
+    --surface: #262522;
+    --text: #f2f0eb;
+    --muted: #a19e97;
+    --line: #353430;
+    --chip: #2b2a27;
+    --focus: #7ea4ff;
+    --on-focus: #11141c;
+    --green: #4dc27b;
+    --amber: #e1a54b;
+    --none: #78766f;
+    --busy: #a19e97;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --motion-fast: 0ms; }
+}
+
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+
+html { background: var(--panel); }
+body {
+  min-height: 100%;
+  background: var(--panel);
+  color: var(--text);
+  font-size: var(--text-body);
+  line-height: 1.5;
+}
+
+/* One focus ring for everything. */
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.page { max-width: 760px; margin: 0 auto; padding: var(--space-8) var(--space-6) var(--space-10); }
+
+h1 { font-size: var(--text-title); line-height: 1.2; letter-spacing: -0.02em; font-weight: 600; }
+h2 { font-size: var(--text-lead); line-height: 1.2; letter-spacing: -0.01em; font-weight: 600; }
+h3 { margin-top: var(--space-6); font-size: var(--text-body); line-height: 1.2; font-weight: 600; }
+.muted { color: var(--muted); }
+.small { font-size: var(--text-small); letter-spacing: 0.01em; }
+p { max-width: var(--measure); }
+
+.head { display: grid; gap: var(--space-1); margin-bottom: var(--space-6); }
+
+kbd {
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+  background: var(--chip);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-small);
+  white-space: nowrap;
+}
+
+.notice {
+  margin-bottom: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--amber);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+}
+
+/* Mode cards: two radios styled as cards. The native radio stays, so arrows, Space and screen readers all work. */
+.modes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--space-4);
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+.modes legend { margin-bottom: var(--space-3); padding: 0; font-weight: 600; }
+
+.card {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: var(--space-3);
+  row-gap: var(--space-1);
+  align-content: start;
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  cursor: pointer;
+  transition: border-color var(--motion-fast), background-color var(--motion-fast);
+}
+.card:hover { border-color: var(--muted); }
+/* Selected is a heavier edge and a filled radio, never colour alone. */
+.card:has(.radio:checked) { border-color: var(--text); box-shadow: 0 0 0 1px var(--text); background: var(--chip); }
+.card:has(.radio:focus-visible) { outline: 2px solid var(--focus); outline-offset: 3px; }
+.radio { grid-row: 1; width: var(--space-5); height: var(--space-5); margin: 2px 0 0; accent-color: var(--text); cursor: pointer; }
+.radio:focus-visible { outline: none; }
+.card-title { grid-column: 2; font-size: var(--text-lead); line-height: 1.2; font-weight: 600; letter-spacing: -0.01em; }
+.card-body { grid-column: 1 / -1; color: var(--muted); font-size: var(--text-small); }
+#choose-hint { margin-top: var(--space-3); }
+
+/* The one primary action on the screen. */
+.power { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); margin-top: var(--space-6); }
+.power-text { display: grid; gap: var(--space-1); }
+.primary {
+  min-width: 160px;
+  min-height: var(--tap);
+  padding: 0 var(--space-6);
+  border: 0;
+  border-radius: var(--radius-small);
+  background: var(--focus);
+  color: var(--on-focus);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.primary:disabled { opacity: 0.5; cursor: default; }
+.primary:not(:disabled):hover { filter: brightness(1.08); }
+
+.block { margin-top: var(--space-8); padding-top: var(--space-6); border-top: 1px solid var(--line); }
+.block > * + * { margin-top: var(--space-3); }
+.block > h2 + * { margin-top: var(--space-3); }
+#help { scroll-margin-top: var(--space-4); }
+#help:focus { outline: none; }
+
+/* Status: a shape plus words, never colour alone (same marks as the bar's chips). */
+.status-list { display: grid; gap: var(--space-3); list-style: none; padding: 0; }
+.status-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+}
+/* The mark sits in a box one text line tall, so the shape centres on the first line. */
+.mark { display: grid; place-items: center; width: var(--space-3); height: var(--space-6); }
+.mark::before { content: ""; width: var(--space-3); height: var(--space-3); border-radius: 50%; }
+.ok .mark::before { background: var(--green); }
+.warn .mark::before { border: 2px solid var(--amber); }
+.busy .mark::before { border: 2px dotted var(--busy); }
+.off .mark::before { height: var(--space-1); border-radius: 2px; background: var(--none); }
+.status-label { font-weight: 600; }
+.status-text { color: var(--muted); font-size: var(--text-small); max-width: var(--measure); overflow-wrap: anywhere; }
+.status-row button, .link-button {
+  min-height: var(--tap);
+  padding: 0 var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+  background: var(--chip);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-small);
+  cursor: pointer;
+}
+.status-row button:hover { border-color: var(--muted); }
+.status-row button:disabled { opacity: 0.5; cursor: default; }
+
+.switch-row { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-3) 0; }
+/* A real checkbox (role=switch) drawn as a pill: on = filled track with the knob on the right, so state is not colour alone. */
+.switch {
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: var(--space-10);
+  height: var(--space-6);
+  margin: 0;
+  border: 1px solid var(--muted);
+  border-radius: var(--space-3);
+  background: var(--chip);
+  cursor: pointer;
+  transition: background-color var(--motion-fast);
+}
+.switch::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: var(--space-4);
+  height: var(--space-4);
+  border-radius: 50%;
+  background: var(--muted);
+  transition: transform var(--motion-fast), background-color var(--motion-fast);
+}
+.switch:checked { background: var(--text); border-color: var(--text); }
+.switch:checked::before { background: var(--panel); transform: translateX(var(--space-4)); }
+.switch:disabled { opacity: 0.5; cursor: default; }
+.switch-row label { display: grid; cursor: pointer; }
+.switch-title { font-weight: 600; }
+
+/* "What you can say": phrase on the left, what it does on the right; stacked on a narrow window. */
+.say { margin-top: var(--space-3); border-top: 1px solid var(--line); }
+.say > div {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 4fr);
+  gap: var(--space-4);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--line);
+}
+.say dt { font-weight: 600; overflow-wrap: anywhere; }
+.say dd { margin: 0; color: var(--muted); font-size: var(--text-small); }
+
+@media (max-width: 560px) {
+  .page { padding: var(--space-6) var(--space-4) var(--space-8); }
+  .say > div { grid-template-columns: 1fr; gap: var(--space-1); }
+  .status-row { grid-template-columns: auto 1fr; }
+  .status-row button { grid-column: 2; justify-self: start; }
+}
