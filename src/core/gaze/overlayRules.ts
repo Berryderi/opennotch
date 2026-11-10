@@ -83,6 +83,27 @@ export function gazeMediaAllowed(isOverlay: boolean, permission: string, mediaTy
   return isOverlay && permission === "media" && mediaTypes.length > 0 && mediaTypes.every((t) => t === "video" || (audio && t === "audio"));
 }
 
+/**
+ * Voice control's overlay pages share this scheme but have their own session (partition "control"), which serves
+ * the built page folder and nothing else: no wasm, no model, no subfolders. `gaze://app/<file>` -> `<pageRoot>/<file>`.
+ */
+export function controlFileFor(url: string, pageRoot: string): string | null {
+  if (!url.startsWith(APP_PREFIX)) return null;
+  const name = url.slice(APP_PREFIX.length).split(/[?#]/, 1)[0];
+  // SAFE_SEGMENT has no "/", so a nested path is refused too.
+  if (!SAFE_SEGMENT.test(name)) return null;
+  const file = path.join(pageRoot, name);
+  return inside(pageRoot, file) ? file : null;
+}
+
+/**
+ * The microphone for the audio page's own webContents; every other request is denied, the camera included
+ * (voice control has no use for one, and head mode's camera belongs to the cursor session).
+ */
+export function controlMediaAllowed(isAudioPage: boolean, permission: string, mediaTypes: readonly string[]): boolean {
+  return isAudioPage && permission === "media" && mediaTypes.length > 0 && mediaTypes.every((t) => t === "audio");
+}
+
 export function gazeContentType(file: string): string {
   return CONTENT_TYPES[path.extname(file).toLowerCase()] ?? DEFAULT_CONTENT_TYPE;
 }

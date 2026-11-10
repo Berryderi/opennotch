@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { cursorStep, DISPLAYS_CHANGED, initialCursorState, type CursorState, type CursorStepOpts } from "../src/core/gaze/cursorState";
 
-const OPTS: CursorStepOpts = { idleMs: 120_000, cueMs: 500, cueMarginPx: 8, hasCalibration: true, listening: true };
+const OPTS: CursorStepOpts = { idleMs: 120_000, cueMs: 500, cueMarginPx: 8, cueEscapePx: 160, hasCalibration: true, listening: true };
 const ANCHOR = { x: 100, y: 100, w: 24, h: 24 };
 const ON: CursorState = { mode: "on", idleSince: 0, cue: null, acting: null };
 const GAZE_ON = { type: "log", event: "gaze_on", fields: { mode: "cursor" } };
@@ -60,16 +60,38 @@ describe("commands", () => {
     expect(r.effects).toEqual([{ type: "hideCue" }, { type: "act", command: "double" }]);
   });
 
-  it("keeps the cue while the pointer stays on the target, and cancels the click once it leaves", () => {
+  it("keeps the cue while the gaze point wobbles near the target, and cancels the click once it is CUE_ESCAPE_PX away", () => {
     const waiting: CursorState = { ...ON, cue: { command: "right", anchor: ANCHOR, due: 1500 } };
-    expect(cursorStep(waiting, { type: "pointer", at: { x: 130, y: 110 } }, 1100, OPTS).effects).toEqual([]);
-    const r = cursorStep(waiting, { type: "pointer", at: { x: 140, y: 110 } }, 1100, OPTS);
+    // 8 px was the old rule; a wobble of 100 px (or the explicit gaze source) no longer cancels
+    expect(cursorStep(waiting, { type: "pointer", at: { x: 140, y: 110 } }, 1100, OPTS).effects).toEqual([]);
+    expect(cursorStep(waiting, { type: "pointer", at: { x: 224, y: 124 }, source: "gaze" }, 1100, OPTS).effects).toEqual([]);
+    const r = cursorStep(waiting, { type: "pointer", at: { x: 285, y: 110 } }, 1100, OPTS);
     expect(r.state.cue).toBeNull();
     expect(r.effects).toEqual([
       { type: "hideCue" },
       { type: "showPill", kind: "cancelled" },
       { type: "log", event: "gaze_action", fields: { command: "right", ok: false, reason: "cancelled" } },
     ]);
+  });
+
+  it("cancels a waiting click when the hand moves the mouse more than the cue margin off the target", () => {
+    const waiting: CursorState = { ...ON, cue: { command: "click", anchor: ANCHOR, due: 1500 } };
+    expect(cursorStep(waiting, { type: "pointer", at: { x: 130, y: 110 }, source: "hand" }, 1100, OPTS).effects).toEqual([]);
+    const r = cursorStep(waiting, { type: "pointer", at: { x: 140, y: 110 }, source: "hand" }, 1100, OPTS);
+    expect(r.state.cue).toBeNull();
+    expect(kinds(r.effects)).toEqual(["hideCue", "showPill", "log"]);
+  });
+
+  it("cancelCue (a spoken cancel) drops a waiting click, and does nothing without one", () => {
+    const waiting: CursorState = { ...ON, cue: { command: "click", anchor: ANCHOR, due: 1500 } };
+    const r = cursorStep(waiting, { type: "cancelCue" }, 1100, OPTS);
+    expect(r.state.cue).toBeNull();
+    expect(r.effects).toEqual([
+      { type: "hideCue" },
+      { type: "showPill", kind: "cancelled" },
+      { type: "log", event: "gaze_action", fields: { command: "click", ok: false, reason: "cancelled" } },
+    ]);
+    expect(cursorStep(ON, { type: "cancelCue" }, 1100, OPTS)).toEqual({ state: ON, effects: [] });
   });
 
   it("scrolls at once, replacing a click still waiting on its cue", () => {

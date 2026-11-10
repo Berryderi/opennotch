@@ -6,7 +6,12 @@ import { autostartEntry, autostartFile, isAutostartEnabled, setAutostart } from 
 import { buildCatalog } from "./core/catalog";
 import { findBrowser } from "./core/catalog/chrome";
 import { CatalogIndex, toWire } from "./core/catalogIndex";
-import { appDataDir, gazeIdleMs, loadConfig, type Config } from "./core/config";
+import { appDataDir, controlIdleMs, controlMode, gazeIdleMs, loadConfig, saveConfigPatch, type Config } from "./core/config";
+import { OllamaBrain, ollamaUrlAllowed } from "./core/control/brain";
+import { controlHelperScript } from "./core/control/helper";
+import type { OpenResult } from "./core/control/executor";
+import type { AiStatus, HomeState } from "./core/control/homeProtocol";
+import { numberScreens, type ScreenInfo } from "./core/control/screens";
 import { loadLlamaEmbedder } from "./core/llamaEmbedder";
 import { type Embedder, LocalJudge, VectorCache } from "./core/localJudge";
 import { MATCH_MODEL, matchModelDir, matchModelFile } from "./core/matchModel";
@@ -15,10 +20,10 @@ import { calibrationFile, loadCalibration, saveCalibration } from "./core/gaze/c
 import { cursorCalibrationFile, loadCursorCalibration, saveCursorCalibration } from "./core/gaze/cursorCalibration";
 import { cursorHelperScript } from "./core/gaze/cursorHelper";
 import type { CursorMainToPage, CursorPageToMain } from "./core/gaze/cursorProtocol";
-import { layoutFrom, type Layout } from "./core/gaze/displays";
+import { layoutFrom, toRect, type Layout } from "./core/gaze/displays";
 import { desktopIconsScript, readDesktopIcons, toPrimaryWindow } from "./core/gaze/icons";
 import type { KeywordSet, KwsWorkerHandle } from "./core/gaze/keyword";
-import { gazeMenuItems } from "./core/gaze/menu";
+import { gazeMenuItems, type ControlKind } from "./core/gaze/menu";
 import { FACE_MODEL, faceModelDir, kwsModelDir } from "./core/gaze/models";
 import type { GazeRoots } from "./core/gaze/overlayRules";
 import { launchAll, spawnDetached } from "./core/launch";
@@ -32,11 +37,15 @@ import { Resolver } from "./core/resolver";
 import type { LaunchOutcome, LaunchRequest, ResolveReply, VoiceStatus } from "./core/types";
 import { MAX_LISTEN_MS, MODEL_LOAD_FAILED, SAMPLE_RATE, VoiceEngine, type WorkerHandle } from "./core/voice";
 import { downloadModel, modelReady, removeCorruptFiles, voiceModelDir, type VoiceModel } from "./core/voiceModel";
+import { ControlMode, type VoiceWiring } from "./control/mode";
+import { controlOverlayPort } from "./control/overlay";
+import { VoiceController, type VoiceControllerDeps } from "./control/voiceController";
 import { GazeController, type GazeControllerDeps } from "./gaze/controller";
 import { CursorController, type CursorControllerDeps } from "./gaze/cursorController";
 import { aimWindowPort } from "./gaze/aimWindow";
 import { spawnHelperProcess } from "./gaze/helperProcess";
 import { overlayPort, registerGazeScheme } from "./gaze/overlay";
+import { createHomeWindow } from "./home/window";
 
 const WINDOW_WIDTH = 720;
 const WINDOW_HEIGHT = 340;
@@ -44,6 +53,8 @@ const WINDOW_HEIGHT = 340;
 const WINDOW_TOP_FRACTION = 0.22;
 /** Passed by the Linux desktop shortcut: show or hide the bar. */
 const TOGGLE_FLAG = "--toggle";
+/** Opens the home window (where the control mode is chosen) once the app is up. */
+const HOME_FLAG = "--home";
 /** Starts gaze mode as the aim test once the app is up: Space for "open", no microphone, numbers saved to the logs folder. */
 const AIM_TEST_FLAG = "--gaze-aim-test";
 const TRAY_ICON_SIZE = 32;
@@ -59,6 +70,8 @@ const VOICE_SLACK_MS = 5_000;
 const MS_PER_SECOND = 1000;
 const MAX_VOICE_SAMPLES = ((MAX_LISTEN_MS + VOICE_SLACK_MS) / MS_PER_SECOND) * SAMPLE_RATE;
 const PERCENT = 100;
+/** The first request after Ollama loads the model from disk takes several seconds; a stuck one is given up after this. */
+const BRAIN_TIMEOUT_MS = 30_000;
 
 /** The speech worker as a separate process, so a crash or a stuck decode cannot take the bar down. */
 function spawnVoiceWorker(modelDir: string): WorkerHandle {
@@ -166,8 +179,29 @@ function currentLayout(): Layout {
   return layoutFrom(screen.getAllDisplays(), screen.getPrimaryDisplay().id, (bounds) => screen.dipToScreenRect(null, bounds));
 }
 
-/** Cursor mode's real parts: an overlay per display, the pointer helper, the keyword worker (six phrases), pinned downloads. */
-function cursorController(dataDir: string, config: Config, netFetch: typeof fetch, log: Logger, aimTest: boolean, ui: Pick<CursorControllerDeps, "onChange" | "notify" | "barVisible">): CursorController {
+/** Every display for voice control: screen 1 is the main one, the rest follow left to right. Physical px, like the helper's. */
+function currentScreens(): ScreenInfo[] {
+  const primaryId = screen.getPrimaryDisplay().id;
+  return numberScreens(
+    screen.getAllDisplays().map((d) => ({
+      id: d.id,
+      primary: d.id === primaryId,
+      bounds: toRect(screen.dipToScreenRect(null, d.bounds)),
+      work: toRect(screen.dipToScreenRect(null, d.workArea)),
+    })),
+  );
+}
+
+/** Cursor mode's real parts: an overlay per display, the pointer helper, the keyword worker (six phrases, or none when voice control sends the commands), pinned downloads. */
+function cursorController(
+  dataDir: string,
+  config: Config,
+  netFetch: typeof fetch,
+  log: Logger,
+  aimTest: boolean,
+  ui: Pick<CursorControllerDeps, "onChange" | "notify" | "barVisible">,
+  commands: "keywords" | "external" = "keywords",
+): CursorController {
   const roots = gazeRoots(dataDir);
   const calibration = cursorCalibrationFile(dataDir);
   const profileDir = os.homedir();
@@ -189,7 +223,8 @@ function cursorController(dataDir: string, config: Config, netFetch: typeof fetc
       return () => clearTimeout(timer);
     },
     layout: currentLayout,
-    // Always click-through (aimTest false: the aim windows are separate); the tracker alone gets the camera, and the microphone unless this is the aim test.
+    // Always click-through (aimTest false: the aim windows are separate); the tracker alone gets the camera, and the microphone unless this is the aim test
+    // or voice control owns the microphone (its own page, its own session).
     createOverlay: (display, role, onFailed) =>
       overlayPort<CursorMainToPage, CursorPageToMain>({
         log,
@@ -201,9 +236,10 @@ function cursorController(dataDir: string, config: Config, netFetch: typeof fetc
         page: `cursor.html?role=${role}`,
         preload: "gazeCursorPreload.js",
         tracker: role === "tracker",
-        audio: !aimTest,
+        audio: !aimTest && commands === "keywords",
       }),
     aimTest,
+    commands,
     createAimWindow: (display, onFailed) => aimWindowPort({ log, roots, profileDir, bounds: display.dip, onFailed }),
     saveAimResult: (fileName, record) => writeFileSync(path.join(dataDir, "logs", fileName), JSON.stringify(record, null, 2)),
     spawnKeywordWorker: () => spawnKeywordWorker(kwsModelDir(dataDir), "cursor"),
@@ -244,7 +280,8 @@ async function start(): Promise<void> {
   const words = WordStore.load(path.join(dataDir, "words.json"), log);
   // Requests from the main process go through here, and only the pinned model files pass. The global
   // fetch is replaced too, so code that calls fetch() directly is checked as well.
-  const netFetch = guardedFetch(pinnedModelUrl, log, globalThis.fetch.bind(globalThis));
+  // The local AI's loopback address passes too, only while voiceAi is on and only on the configured port.
+  const netFetch = guardedFetch((url) => pinnedModelUrl(url) || (config.voiceAi && ollamaUrlAllowed(url, config.voiceAiPort)), log, globalThis.fetch.bind(globalThis));
   globalThis.fetch = netFetch;
   // Decides on the device; nothing about the user is sent anywhere.
   const judge = new LocalJudge(localEmbedder(dataDir, netFetch, log), VectorCache.load(path.join(matchModelDir(dataDir), "vectors.json"), log), log);
@@ -344,7 +381,7 @@ async function start(): Promise<void> {
   // `electron <repo> --toggle` (set up by scripts/setup-linux.sh) and lands in second-instance below.
   const hotkeyOk = platform === "win32" ? globalShortcut.register(config.hotkey, toggle) : null;
   if (hotkeyOk === false) log.error("hotkey_unavailable", { hotkey: config.hotkey });
-  app.on("second-instance", toggle);
+  app.on("second-instance", (_event, argv) => (argv.includes(HOME_FLAG) ? showHome() : toggle()));
   app.on("will-quit", () => globalShortcut.unregisterAll());
 
   ipcMain.handle("resolve", async (_event, id: number, text: string): Promise<ResolveReply> => {
@@ -394,16 +431,12 @@ async function start(): Promise<void> {
 
   ipcMain.handle("voice:status", (): VoiceStatus => (voiceDownload ? "downloading" : modelReady(voiceDir) ? "ready" : "missing"));
 
-  ipcMain.handle("voice:download", (): Promise<void> => {
+  /** Told when the speech model starts or stops downloading, so the home window's row follows. */
+  let onVoiceDownloadChange: () => void = () => {};
+  /** One download at a time, shared by the bar's page and voice control. */
+  const startVoiceDownload = (onProgress: (fraction: number) => void = () => {}): Promise<void> => {
     if (voiceDownload) return voiceDownload;
     log.info("voice_download_started", { dir: voiceDir });
-    let shown = -1;
-    const onProgress = (fraction: number): void => {
-      const percent = Math.floor(fraction * PERCENT);
-      if (percent === shown) return; // One message per percent, not per network chunk.
-      shown = percent;
-      if (!win.isDestroyed()) win.webContents.send("voice:progress", fraction);
-    };
     voiceDownload = downloadModel(voiceDir, netFetch, onProgress)
       .then(
         () => log.info("voice_download_finished", {}),
@@ -414,13 +447,37 @@ async function start(): Promise<void> {
       )
       .finally(() => {
         voiceDownload = null;
+        onVoiceDownloadChange();
       });
+    onVoiceDownloadChange();
     return voiceDownload;
+  };
+
+  ipcMain.handle("voice:download", (): Promise<void> => {
+    let shown = -1;
+    return startVoiceDownload((fraction) => {
+      const percent = Math.floor(fraction * PERCENT);
+      if (percent === shown) return; // One message per percent, not per network chunk.
+      shown = percent;
+      if (!win.isDestroyed()) win.webContents.send("voice:progress", fraction);
+    });
   });
 
   ipcMain.on("voice:warm", () => {
     if (modelReady(voiceDir)) voice.warm();
   });
+
+  /** A recognition failed: logged, and a model that will not load has its damaged files dropped so the next try can download fresh ones. */
+  const recogniseFailed = async (err: unknown): Promise<void> => {
+    log.error("voice_failed", { stage: "recognise", error: String(err) });
+    // Sizes looked right but the model would not load: drop damaged files so the next press offers a fresh download.
+    if (String(err).includes(MODEL_LOAD_FAILED)) {
+      await removeCorruptFiles(voiceDir).then(
+        (removed) => log.warn("voice_model_checked", { removed }),
+        (checkErr: unknown) => log.error("voice_model_check_failed", { error: String(checkErr) }),
+      );
+    }
+  };
 
   ipcMain.handle("voice:transcribe", async (_event, samples: unknown): Promise<string> => {
     if (!(samples instanceof Float32Array) || samples.length > MAX_VOICE_SAMPLES) throw new Error("invalid recording");
@@ -430,14 +487,7 @@ async function start(): Promise<void> {
       log.info("voice_transcribed", { audioMs: Math.round((samples.length / SAMPLE_RATE) * MS_PER_SECOND), recogniseMs: Date.now() - started, chars: text.length });
       return text;
     } catch (err) {
-      log.error("voice_failed", { stage: "recognise", error: String(err) });
-      // Sizes looked right but the model would not load: drop damaged files so the next press offers a fresh download.
-      if (String(err).includes(MODEL_LOAD_FAILED)) {
-        await removeCorruptFiles(voiceDir).then(
-          (removed) => log.warn("voice_model_checked", { removed }),
-          (checkErr: unknown) => log.error("voice_model_check_failed", { error: String(checkErr) }),
-        );
-      }
+      await recogniseFailed(err);
       throw err;
     }
   });
@@ -452,23 +502,127 @@ async function start(): Promise<void> {
   }
   updateTooltip();
 
-  // Gaze mode: off until the hotkey or the tray turns it on; never at login. The menu is rebuilt when
-  // it turns on or off so the check mark follows.
+  // Control mode (voice control or the head pointer): off until the hotkey or the tray turns it on; never at login.
+  // The menu is rebuilt when it turns on or off so the check mark follows.
   const gazeHotkey = config.gazeHotkey;
   const aimTest = process.argv.includes(AIM_TEST_FLAG);
   const gazeUi = {
-    onChange: () => updateMenu(),
-    // The overlay (and its pill) is gone once gaze mode turns off with an error; the tray's balloon
-    // stays on this PC. Gaze mode never runs on Linux, so nothing to show there.
+    onChange: () => controlChanged(),
+    // The overlay (and its pill) is gone once a mode turns off with an error; the tray's balloon
+    // stays on this PC. These modes never run on Linux, so nothing to show there.
     notify: (text: string) => {
       if (platform === "win32") tray.displayBalloon({ title: "Gaze mode", content: text, iconType: "warning" });
     },
     barVisible: () => !win.isDestroyed() && win.isVisible(),
   };
-  // Read once here: switching gazeMode takes a restart.
-  const gaze: GazeMode = config.gazeMode === "icons" ? gazeController(dataDir, config, netFetch, log, aimTest, gazeUi) : cursorController(dataDir, config, netFetch, log, aimTest, gazeUi);
-  // Both modes turn off on lock (the user's decision, 2026-09-29): the camera never runs behind the lock screen. Only
-  // cursor mode reacts to the screens changing: a new layout would leave its calibration and overlays wrong.
+
+  // ----- voice control's real parts -----
+  const profileDir = os.homedir();
+  const every = (ms: number, fn: () => void): (() => void) => {
+    const timer = setInterval(fn, ms);
+    return () => clearInterval(timer);
+  };
+  const after = (ms: number, fn: () => void): (() => void) => {
+    const timer = setTimeout(fn, ms);
+    return () => clearTimeout(timer);
+  };
+  // The local AI, built when first needed and again if the port or model in the settings changed.
+  let brain: { key: string; value: OllamaBrain } | null = null;
+  const voiceBrain = (): OllamaBrain | null => {
+    if (!config.voiceAi) return null;
+    const key = `${config.voiceAiPort}/${config.voiceAiModel}`;
+    if (brain?.key !== key) {
+      brain = { key, value: new OllamaBrain({ port: config.voiceAiPort, model: config.voiceAiModel, fetch: netFetch, timeoutMs: BRAIN_TIMEOUT_MS, log, now: Date.now }) };
+    }
+    return brain.value;
+  };
+  /** "open X": the launcher's own matcher and memory; only a sure match (green, or a remembered pick) is launched. What was said is never logged. */
+  const openForVoice = async (what: string): Promise<OpenResult> => {
+    try {
+      const resolver = new Resolver(await index.current(), judge, () => memory.remembered, log, () => words.words);
+      const { resolutions } = await resolver.resolve(what);
+      if (resolutions.length === 0 || resolutions.every((r) => r.status === "none")) return { status: "none" };
+      if (resolutions.some((r) => r.status !== "green")) return { status: "unsure" };
+      const targets = resolutions.flatMap((r) => r.options[0]?.targets ?? []);
+      // launchAll logs the entry ids it opens; a quiet logger keeps what was opened (what was said) out of the voice session's log lines.
+      const quiet: Logger = { info: () => {}, warn: (event) => log.warn(event, {}), error: (event) => log.error(event, {}) };
+      const outcomes = launchAll(targets, chromeExe, quiet, (cmd) => spawnDetached(cmd, () => log.error("control_spawn_failed", {})));
+      const launched = outcomes.filter((o) => o.ok).length;
+      log.info("control_open", { items: resolutions.length, launched, failed: outcomes.length - launched });
+      const inBrowser = targets.every((t) => t.entry.launch.type === "website" || t.entry.launch.type === "page");
+      return launched > 0 ? { status: "launched", count: launched, inBrowser } : { status: "failed" };
+    } catch (err) {
+      log.error("control_open_failed", { error: String(err) });
+      return { status: "failed" };
+    }
+  };
+  const voiceController = (wiring: VoiceWiring): VoiceController => {
+    const roots = gazeRoots(dataDir);
+    const deps: VoiceControllerDeps = {
+      log,
+      profileDir,
+      now: Date.now,
+      every,
+      after,
+      // Read when used, so a change made in the home window or the settings file applies at the next turn-on.
+      get hotkey() {
+        return config.gazeHotkey;
+      },
+      get idleMs() {
+        return controlIdleMs(config);
+      },
+      head: wiring.head,
+      screens: currentScreens,
+      createOverlay: (info, role, onFailed) => {
+        const display = screen.getAllDisplays().find((d) => d.id === info.id);
+        if (!display) throw new Error("display not found");
+        const port = controlOverlayPort({ log, roots, profileDir, bounds: display.bounds, role, onFailed });
+        return { ...port, scale: display.scaleFactor };
+      },
+      spawnHelper: () => spawnHelperProcess(controlHelperScript(app.getAppPath()), process.pid, log, profileDir, "control_helper"),
+      transcribe: async (samples) => {
+        try {
+          return await voice.transcribe(samples);
+        } catch (err) {
+          await recogniseFailed(err);
+          throw err;
+        }
+      },
+      speechModel: { ready: () => modelReady(voiceDir), download: () => startVoiceDownload(), warm: () => voice.warm() },
+      get brain() {
+        return voiceBrain();
+      },
+      open: openForVoice,
+      pointerCommand: wiring.pointerCommand,
+      cancelPointerCue: wiring.cancelPointerCue,
+      showHelp: () => showHome("help"),
+      barVisible: gazeUi.barVisible,
+      onChange: wiring.onChange,
+      notify: (text) => {
+        if (platform === "win32") tray.displayBalloon({ title: "Voice control", content: text, iconType: "warning" });
+      },
+      get wakeWord() {
+        return config.voiceWakeWord ?? null;
+      },
+    };
+    return new VoiceController(deps);
+  };
+
+  const control = new ControlMode({
+    log,
+    mode: () => controlMode(config),
+    gazeMode: () => config.gazeMode,
+    makeVoice: voiceController,
+    makeCursor: (hooks) => cursorController(dataDir, config, netFetch, log, false, { ...gazeUi, onChange: hooks.onChange }, "external"),
+    makeIcons: (hooks) => gazeController(dataDir, config, netFetch, log, false, { ...gazeUi, onChange: hooks.onChange }),
+    onChange: () => controlChanged(),
+  });
+  // The aim test is the head pointer alone, with keywords off as before; every other run goes through the coordinator.
+  const aimTestController = (): GazeMode =>
+    config.gazeMode === "icons" ? gazeController(dataDir, config, netFetch, log, true, gazeUi) : cursorController(dataDir, config, netFetch, log, true, gazeUi);
+  const gaze: GazeMode = aimTest ? aimTestController() : control;
+  // Both modes turn off on lock (the user's decision, 2026-09-29): the camera and microphone never run behind the lock screen.
+  // The screens changing turns them off too: a new layout would leave screen numbers, calibration and overlays wrong.
   powerMonitor.on("lock-screen", () => gaze.locked());
   screen.on("display-added", () => gaze.displaysChanged?.());
   screen.on("display-removed", () => gaze.displaysChanged?.());
@@ -489,17 +643,82 @@ async function start(): Promise<void> {
   // windows itself: the overlay reports any close it did not ask for as a failure (a notice at quit).
   app.on("before-quit", () => gaze.stop());
 
+  // ----- the home window: pick a mode, see what is ready -----
+  let aiStatus: AiStatus = "checking";
+  const homeState = (): HomeState => ({
+    mode: controlMode(config),
+    chosen: config.controlMode !== undefined,
+    on: gaze.on,
+    hotkey: gazeHotkey,
+    ai: { enabled: config.voiceAi, status: aiStatus, model: config.voiceAiModel },
+    speech: voiceDownload ? "downloading" : modelReady(voiceDir) ? "ready" : "missing",
+    platformSupported: platform === "win32",
+  });
+  const home = createHomeWindow({ log, onClosed: () => {} });
+  const pushHome = (): void => home.send(homeState());
+  /** Looks up whether the local AI is usable, for the home window's row. Never blocks a command. */
+  const refreshAi = (): void => {
+    const ai = voiceBrain();
+    aiStatus = ai ? "checking" : "off";
+    pushHome();
+    if (!ai) return;
+    ai.status().then(
+      (status) => {
+        aiStatus = status.ok ? "ready" : status.reason;
+        pushHome();
+      },
+      () => {
+        aiStatus = "unreachable";
+        pushHome();
+      },
+    );
+  };
+  const showHome = (section?: "help"): void => {
+    refreshAi();
+    home.show(section);
+  };
+  /** The settings the home window changes: written to config.json (other keys untouched) and kept in memory. */
+  const saveSetting = (patch: Partial<Config>): void => {
+    if (saveConfigPatch(dataDir, patch, log)) config = { ...config, ...patch };
+    controlChanged();
+  };
+  onVoiceDownloadChange = () => pushHome();
+  home.on("home:set-mode", ({ mode }) => {
+    // The mode that is running turns off first; the new one starts at the next toggle.
+    gaze.stop();
+    saveSetting({ controlMode: mode });
+  });
+  home.on("home:set-ai", ({ enabled }) => {
+    // Unload first: once voiceAi is saved as false the net guard refuses the loopback call that frees the model.
+    if (!enabled) brain?.value.unload().catch(() => log.warn("control_brain_unload_failed", {}));
+    saveSetting({ voiceAi: enabled });
+    refreshAi();
+  });
+  home.on("home:toggle", () => gaze.toggle());
+  home.on("home:download-speech", () => {
+    startVoiceDownload().catch(() => {}); // startVoiceDownload has logged the failure; the row goes back to "missing".
+  });
+  home.on("home:open-settings", () => void shell.openPath(loaded.file));
+
+  /** The mode turned on or off, or a setting changed: the tray and the home window follow. */
+  function controlChanged(): void {
+    updateMenu();
+    pushHome();
+  }
+  const menuKind = (): ControlKind => (aimTest || controlMode(config) === "head" ? (config.gazeMode === "icons" ? "icons" : "head") : "voice");
+
   const updateMenu = (): void =>
     tray.setContextMenu(
       Menu.buildFromTemplate([
         { label: `Open launcher (${config.hotkey})`, click: toggle },
-        ...gazeMenuItems({ platform, on: gaze.on, hotkey: gazeHotkey, toggle: () => gaze.toggle(), recalibrate: () => gaze.recalibrate() }),
+        ...gazeMenuItems({ platform, on: gaze.on, hotkey: gazeHotkey, kind: menuKind(), toggle: () => gaze.toggle(), recalibrate: () => gaze.recalibrate(), openHome: () => showHome() }),
         { type: "separator" },
         {
           label: "Refresh app list and settings",
           click: () => {
             config = loadConfig(dataDir, log).config;
             index.refreshNow();
+            controlChanged();
           },
         },
         { label: "Edit settings…", click: () => void shell.openPath(loaded.file) },
@@ -524,9 +743,11 @@ async function start(): Promise<void> {
   updateMenu();
   tray.on("click", toggle);
 
-  log.info("started", { platform, hotkey: config.hotkey, hotkeyOk, gazeHotkeyOk, gazeMode: config.gazeMode, browser: browser?.name ?? null, aimTest });
-  // Gaze mode is Windows-only for now (see the tray item).
+  log.info("started", { platform, hotkey: config.hotkey, hotkeyOk, gazeHotkeyOk, gazeMode: config.gazeMode, controlMode: controlMode(config), browser: browser?.name ?? null, aimTest });
+  // Control modes are Windows-only for now (see the tray item).
   if (aimTest && platform === "win32") gaze.toggle();
+  // First start (no mode chosen yet), or asked for: the home window.
+  if (process.argv.includes(HOME_FLAG) || (platform === "win32" && !aimTest && config.controlMode === undefined)) showHome();
 }
 
 /**

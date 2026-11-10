@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { Logger } from "./log";
@@ -14,6 +14,25 @@ const GAZE_MODES: readonly string[] = ["cursor", "icons"] satisfies GazeModeSett
  * 2026-09-29): icon mode keeps v1's 30 s; cursor mode needs time to read between clicks.
  */
 export const GAZE_IDLE_DEFAULT_MS: Record<GazeModeSetting, number> = { icons: 30_000, cursor: 120_000 };
+
+/** How the user controls the PC: say what they want (voice), or point with the head and say "click it" (head). */
+export type ControlModeSetting = "voice" | "head";
+const CONTROL_MODES: readonly string[] = ["voice", "head"] satisfies ControlModeSetting[];
+
+/** Voice control with nothing chosen yet (and the home window not yet used). */
+const DEFAULT_CONTROL_MODE: ControlModeSetting = "voice";
+
+/**
+ * How long each control mode stays on without a command when the user hasn't set gazeIdleMs: voice mode is quiet
+ * between requests, so it waits longer than the head pointer (whose camera and pointer are the costlier things to
+ * leave running).
+ */
+export const CONTROL_IDLE_DEFAULT_MS: Record<ControlModeSetting, number> = { voice: 300_000, head: 120_000 };
+
+/** Ollama's own default port; the model is the one already installed for the launcher's local AI. */
+const DEFAULT_VOICE_AI_MODEL = "qwen3:8b";
+const DEFAULT_VOICE_AI_PORT = 11434;
+const MAX_PORT = 65_535;
 
 export interface Website {
   name: string;
@@ -34,6 +53,16 @@ export interface Config {
   gazeIdleMs?: number;
   /** "cursor": the pointer follows the head in any app. "icons": v1's desktop-icon highlight. */
   gazeMode: GazeModeSetting;
+  /** Absent: the user has never chosen (the home window opens); controlMode() then reads "voice". */
+  controlMode?: ControlModeSetting;
+  /** Lets the local AI turn phrases the grammar can't parse into steps. Everything else works without it. */
+  voiceAi: boolean;
+  /** The Ollama model for voice control; it must be a local one. */
+  voiceAiModel: string;
+  /** Ollama's loopback port. */
+  voiceAiPort: number;
+  /** When set, only phrases that start with it are commands. Absent: every phrase is. */
+  voiceWakeWord?: string;
   /** Chrome profile folder or display name → nicknames; the first nickname becomes the label. */
   chromeProfiles: Record<string, string[]>;
   /** Profiles (folder, display name or nickname) offered when a website names none; empty = all. */
@@ -53,6 +82,9 @@ export function defaultConfig(platform: Platform, home: string = os.homedir(), u
     hotkey: "Control+Alt+Space",
     gazeHotkey: "Control+Alt+G",
     gazeMode: "cursor",
+    voiceAi: true,
+    voiceAiModel: DEFAULT_VOICE_AI_MODEL,
+    voiceAiPort: DEFAULT_VOICE_AI_PORT,
     chromeProfiles: {},
     personalProfiles: [],
     websites: [
@@ -138,10 +170,59 @@ function withValidGazeKeys(config: Config, defaults: Config, log: Logger): Confi
   return out;
 }
 
+/**
+ * The voice keys are read by code that trusts their type: a non-boolean voiceAi, a port that isn't a port, or a
+ * mode that is neither would reach fetch URLs and mode switches. Each bad value falls back, and says so.
+ */
+function withValidVoiceKeys(config: Config, defaults: Config, log: Logger): Config {
+  const out = { ...config };
+  // Absent is meaningful (never chosen); present must be one of the two modes.
+  if (out.controlMode !== undefined && (typeof out.controlMode !== "string" || !CONTROL_MODES.includes(out.controlMode))) {
+    log.warn("config_value_invalid", { key: "controlMode" });
+    delete out.controlMode;
+  }
+  if (typeof out.voiceAi !== "boolean") {
+    log.warn("config_value_invalid", { key: "voiceAi" });
+    out.voiceAi = defaults.voiceAi;
+  }
+  if (typeof out.voiceAiModel !== "string" || out.voiceAiModel.trim() === "") {
+    log.warn("config_value_invalid", { key: "voiceAiModel" });
+    out.voiceAiModel = defaults.voiceAiModel;
+  }
+  if (typeof out.voiceAiPort !== "number" || !Number.isInteger(out.voiceAiPort) || out.voiceAiPort < 1 || out.voiceAiPort > MAX_PORT) {
+    log.warn("config_value_invalid", { key: "voiceAiPort" });
+    out.voiceAiPort = defaults.voiceAiPort;
+  }
+  if (out.voiceWakeWord !== undefined && (typeof out.voiceWakeWord !== "string" || out.voiceWakeWord.trim() === "")) {
+    log.warn("config_value_invalid", { key: "voiceWakeWord" });
+    delete out.voiceWakeWord;
+  }
+  return out;
+}
+
 /** The idle time for the configured mode: the user's own gazeIdleMs if set, else that mode's default. */
 export function gazeIdleMs(config: Config): number {
   return config.gazeIdleMs ?? GAZE_IDLE_DEFAULT_MS[config.gazeMode];
 }
+
+/** The mode Ctrl+Alt+G starts: the user's choice, or voice control when they have not chosen. */
+export function controlMode(config: Config): ControlModeSetting {
+  return config.controlMode ?? DEFAULT_CONTROL_MODE;
+}
+
+/**
+ * The idle time for the chosen control mode: the user's own gazeIdleMs if set, else the mode's default. Head mode
+ * with gazeMode "icons" is v1's icon highlight, which keeps its own short time.
+ */
+export function controlIdleMs(config: Config): number {
+  if (config.gazeIdleMs !== undefined) return config.gazeIdleMs;
+  const mode = controlMode(config);
+  if (mode === "head" && config.gazeMode === "icons") return gazeIdleMs(config);
+  return CONTROL_IDLE_DEFAULT_MS[mode];
+}
+
+/** The keys a fresh install leaves out of config.json: the defaults apply without being written, so a later default change reaches everyone who never set them. */
+const UNWRITTEN_DEFAULT_KEYS = ["voiceAi", "voiceAiModel", "voiceAiPort"] as const;
 
 export function loadConfig(dir: string, log: Logger, platform: Platform = currentPlatform()): LoadedConfig {
   const home = os.homedir();
@@ -149,16 +230,56 @@ export function loadConfig(dir: string, log: Logger, platform: Platform = curren
   const file = path.join(dir, "config.json");
   if (!existsSync(file)) {
     mkdirSync(dir, { recursive: true });
-    writeFileSync(file, JSON.stringify(defaults, null, 2));
+    const toWrite: Partial<Config> = { ...defaults };
+    for (const key of UNWRITTEN_DEFAULT_KEYS) delete toWrite[key];
+    writeFileSync(file, JSON.stringify(toWrite, null, 2));
     return { config: defaults, created: true, file };
   }
   try {
     const parsed = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, "")) as Partial<Config>;
-    return { config: withValidGazeKeys({ ...defaults, ...parsed }, defaults, log), created: false, file };
+    const merged = withValidGazeKeys({ ...defaults, ...parsed }, defaults, log);
+    return { config: withValidVoiceKeys(merged, defaults, log), created: false, file };
   } catch (err) {
     // A typo in the user's file must not wipe it: run on defaults and say so.
     log.error("config_invalid", { file, error: String(err) });
     return { config: defaults, created: false, file };
+  }
+}
+
+/**
+ * Changes only the given keys in config.json (the home window's choices), keeping the user's other keys and the
+ * file's 2-space JSON, line endings and final newline. `undefined` removes a key. A file that fails to parse is
+ * left exactly as it is: returns false and logs the error; the log carries key names, never values (a wake word
+ * is the user's own).
+ */
+export function saveConfigPatch(dir: string, patch: Partial<Config>, log: Logger): boolean {
+  const file = path.join(dir, "config.json");
+  try {
+    let raw = "";
+    let current: Record<string, unknown> = {};
+    if (existsSync(file)) {
+      raw = readFileSync(file, "utf8").replace(/^﻿/, "");
+      const parsed: unknown = JSON.parse(raw);
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error("config.json is not a JSON object");
+      current = parsed as Record<string, unknown>;
+    }
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === undefined) delete current[key];
+      else current[key] = value;
+    }
+    let text = JSON.stringify(current, null, 2);
+    if (raw.includes("\r\n")) text = text.replace(/\n/g, "\r\n");
+    if (/\r?\n$/.test(raw)) text += raw.includes("\r\n") ? "\r\n" : "\n";
+    mkdirSync(dir, { recursive: true });
+    // Write beside it, then rename: a crash mid-write must not leave the user's config half-written.
+    const temp = `${file}.tmp`;
+    writeFileSync(temp, text);
+    renameSync(temp, file);
+    log.info("config_saved", { keys: Object.keys(patch) });
+    return true;
+  } catch (err) {
+    log.error("config_save_failed", { file, error: String(err) });
+    return false;
   }
 }
 

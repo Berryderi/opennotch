@@ -1,23 +1,15 @@
-// Camera → MediaPipe face landmarker → head angles, and the microphone stream: shared by icon mode's overlay page
-// (overlay.ts) and cursor mode's (cursor.ts). Moved from overlay.ts unchanged. Browser only.
+// Camera → MediaPipe face landmarker → head angles: shared by icon mode's overlay page (overlay.ts) and cursor mode's
+// (cursor.ts), which also take the microphone stream from here (it lives in mic.ts). Moved from overlay.ts unchanged. Browser only.
 import { FaceLandmarker, FilesetResolver } from "@mediapipe/tasks-vision";
-import { AUDIO_BATCH_MS, AudioBatcher } from "../../core/gaze/pageLogic";
 import { headAngles, SETTLE_MS } from "../../core/gaze/pointer";
 import type { GazeErrorStage } from "../../core/gaze/protocol";
-import { SAMPLE_RATE } from "../../core/voice";
+export { startMic } from "./mic";
 
 /** The probe's camera settings (the passing aim test used these). */
 const VIDEO = { width: 1280, height: 720, frameRate: 30 };
-/** Same microphone settings as the voice bar (src/renderer/recorder.ts). */
-const MIC = { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
 /** Relative to the page (gaze://app/...); src/gaze/overlay.ts serves these folders. */
 const WASM_DIR = "wasm";
 const MODEL_PATH = "model/face_landmarker.task";
-const WORKLET_PATH = "capture-worklet.js";
-/** The name capture-worklet.ts registers its processor under. */
-const WORKLET_NAME = "capture";
-const MS_PER_SECOND = 1000;
-const AUDIO_BATCH_SAMPLES = (AUDIO_BATCH_MS / MS_PER_SECOND) * SAMPLE_RATE;
 /** How often sampling checks for a new frame (the probe's value). */
 const POLL_MS = 10;
 /** Time to read the calibration instruction before the first dot (the probe's value). */
@@ -102,26 +94,5 @@ export class HeadTracker {
       await sleep(POLL_MS);
     }
     return out;
-  }
-}
-
-/** The microphone at SAMPLE_RATE in AUDIO_BATCH_MS batches, for the keyword spotter. A failure goes to `fail` ("mic"). */
-export async function startMic(onBatch: (batch: Float32Array) => void, fail: Fail): Promise<void> {
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: MIC });
-    // Chromium resamples the microphone to the context's rate.
-    const context = new AudioContext({ sampleRate: SAMPLE_RATE });
-    await context.audioWorklet.addModule(WORKLET_PATH);
-    // No outputs: nothing is played back, and a sink node still runs.
-    const capture = new AudioWorkletNode(context, WORKLET_NAME, { numberOfInputs: 1, numberOfOutputs: 0 });
-    const batcher = new AudioBatcher(AUDIO_BATCH_SAMPLES);
-    capture.port.onmessage = (e: MessageEvent<unknown>) => {
-      // The worklet also answers flush requests; the gaze pages never send one, so only sample blocks arrive.
-      if (!(e.data instanceof Float32Array)) return;
-      for (const batch of batcher.push(e.data)) onBatch(batch);
-    };
-    context.createMediaStreamSource(stream).connect(capture);
-  } catch (err) {
-    fail("mic", err);
   }
 }

@@ -3,10 +3,11 @@ import type { AimMainToPage, AimPageToMain } from "../src/core/gaze/aim2";
 import { CURSOR_CALIBRATION_VERSION, type CursorCalibration } from "../src/core/gaze/cursorCalibration";
 import type { HelperProcess } from "../src/core/gaze/cursorHelper";
 import type { CursorMainToPage, CursorPageToMain, DrawPayload, OverlayRole } from "../src/core/gaze/cursorProtocol";
-import { FIT_TERMS, SCROLL_NOTCHES } from "../src/core/gaze/cursorTuning";
+import { CUE_ESCAPE_PX, FIT_TERMS, PRE_SPEECH_MS, SCROLL_NOTCHES } from "../src/core/gaze/cursorTuning";
 import { layoutFrom, type Layout, type LayoutDisplay, type Rectangle } from "../src/core/gaze/displays";
 import { FEATURE_COUNT } from "../src/core/gaze/features";
 import type { KwsReply, KwsRequest, KwsWorkerHandle } from "../src/core/gaze/keyword";
+import { KWS_MODEL } from "../src/core/gaze/models";
 import type { Point } from "../src/core/gaze/pointer";
 import type { Logger } from "../src/core/log";
 import type { Aim2Record, AimWindowPort } from "../src/gaze/cursorAim";
@@ -171,6 +172,7 @@ interface Setup {
   calibration?: CursorCalibration | null;
   barVisible?: () => boolean;
   aimTest?: boolean;
+  commands?: "keywords" | "external";
 }
 
 function setup(opts: Setup = {}) {
@@ -191,13 +193,15 @@ function setup(opts: Setup = {}) {
   const saved: CursorCalibration[] = [];
   const changes: boolean[] = [];
   const notices: string[] = [];
+  const downloads: string[] = [];
   let layout: () => Layout = () => LAYOUT;
   const deps: CursorControllerDeps = {
     log,
     profileDir: PROFILE,
     now: () => clock.t,
-    modelReady: () => true,
-    downloadModel: async () => {},
+    // the keyword model is absent in the external-commands tests: it must neither be required nor downloaded
+    modelReady: (model) => model.id !== KWS_MODEL.id || opts.commands !== "external",
+    downloadModel: async (model) => void downloads.push(model.id),
     removeCorruptFiles: async () => [],
     hotkey: "Control+Alt+G",
     idleMs: IDLE_MS,
@@ -232,6 +236,7 @@ function setup(opts: Setup = {}) {
     notify: (text) => void notices.push(text),
     barVisible: opts.barVisible ?? (() => false),
     aimTest: opts.aimTest ?? false,
+    commands: opts.commands,
     createAimWindow: (display, onFailed) => {
       const window = new FakeAimWindow(display, onFailed);
       aimWindows.push(window);
@@ -258,7 +263,7 @@ function setup(opts: Setup = {}) {
   const setLayout = (next: () => Layout): void => {
     layout = next;
   };
-  return { controller, events, clock, overlays, workers, helpers, aimWindows, aimSaves, saved, changes, notices, advance, tick, setLayout };
+  return { controller, events, clock, overlays, workers, helpers, aimWindows, aimSaves, saved, changes, notices, downloads, advance, tick, setLayout };
 }
 
 const flush = async (): Promise<void> => {
@@ -665,5 +670,130 @@ describe("CursorController", () => {
     t.tick();
     expect(t.controller.on).toBe(true);
     expect(t.tracker.drawn?.pill).toBe("Aim test · Esc or Ctrl+Alt+G to end");
+  });
+});
+
+describe("CursorController with external commands (the voice controller owns speech)", () => {
+  /** The head rests on BUTTON (snapped); returns the clock at the last frame on it. */
+  async function restOnButton(t: Live): Promise<number> {
+    t.helper.items = [BUTTON];
+    await look(t, { x: -990, y: 90 });
+    await look(t, { x: -991, y: 91 });
+    return t.clock.t;
+  }
+  /** 98 px from the button's rectangle: a wobble, well inside CUE_ESCAPE_PX. */
+  const WOBBLE: Point = { x: -890, y: 170 };
+  const BUTTON_CENTRE = { x: -988, y: 112 };
+
+  it("needs no keyword worker or model, turns the tracker's microphone off, and shows the head-pointer pill", async () => {
+    const t = await live({ commands: "external" });
+    expect(t.workers).toEqual([]);
+    expect(t.downloads).not.toContain(KWS_MODEL.id);
+    expect(t.tracker.last("cursor:init")).toEqual({ calibration: FIT, mic: false });
+    await look(t, { x: 100, y: 100 });
+    expect(t.tracker.drawn?.pill).toBe("Head pointer on · say click it · Ctrl+Alt+G to stop");
+  });
+
+  it("never turns off by itself (the coordinator owns idle)", async () => {
+    const t = await live({ commands: "external" });
+    await look(t, { x: 100, y: 100 });
+    t.clock.t += IDLE_MS * 10;
+    t.tick();
+    expect(t.controller.on).toBe(true);
+  });
+
+  it("refuses a command when gaze is off or there is no pointer yet, and in keyword mode", async () => {
+    const off = setup({ commands: "external" });
+    expect(off.controller.command("click", off.clock.t)).toBe(false);
+    const t = await live({ commands: "external" });
+    expect(t.controller.command("click", t.clock.t)).toBe(false); // on, but no face frame yet
+    const keywords = await live();
+    await look(keywords, { x: 100, y: 100 });
+    expect(keywords.controller.command("click", keywords.clock.t)).toBe(false);
+  });
+
+  it("clicks where the pointer was PRE_SPEECH_MS before the phrase began, not where the head drifted while speaking", async () => {
+    const t = await live({ commands: "external" });
+    const restedAt = await restOnButton(t);
+    await look(t, WOBBLE);
+    await look(t, WOBBLE);
+    await look(t, WOBBLE);
+    // The phrase began just after the last frame on the button; it is recognised three frames later.
+    expect(t.controller.command("click", restedAt + PRE_SPEECH_MS)).toBe(true);
+    await flush();
+    expect(t.secondary.drawn?.cue).toEqual({ rect: { x: 920, y: 97, w: 24, h: 24 }, ms: 500, id: 1 });
+    // the pointer goes to the cue's target at once and stays there
+    expect(t.helper.pointer).toEqual(BUTTON_CENTRE);
+    t.advance(500);
+    await flush();
+    expect(t.helper.acts).toEqual(["click"]);
+    expect(t.helper.pointer).toEqual(BUTTON_CENTRE);
+  });
+
+  it("keeps the pointer on the target while the cue shows, however the head wobbles, and still clicks", async () => {
+    const t = await live({ commands: "external" });
+    const restedAt = await restOnButton(t);
+    expect(t.controller.command("click", restedAt + PRE_SPEECH_MS)).toBe(true);
+    await flush();
+    for (const at of [WOBBLE, { x: -1100, y: 60 }, { x: -950, y: 200 }, WOBBLE]) {
+      await look(t, at);
+      expect(t.helper.pointer).toEqual(BUTTON_CENTRE);
+    }
+    expect(t.events.some((e) => e.event === "gaze_action" && e.data.reason === "cancelled")).toBe(false);
+    t.advance(500);
+    await flush();
+    expect(t.helper.acts).toEqual(["click"]);
+  });
+
+  it(`cancels the click only when the gaze point is more than CUE_ESCAPE_PX (${CUE_ESCAPE_PX}) from the target`, async () => {
+    const t = await live({ commands: "external" });
+    const restedAt = await restOnButton(t);
+    expect(t.controller.command("click", restedAt + PRE_SPEECH_MS)).toBe(true);
+    await flush();
+    await look(t, { x: -976 + CUE_ESCAPE_PX - 1, y: 112 }); // just inside
+    expect(t.events.some((e) => e.event === "gaze_action" && e.data.reason === "cancelled")).toBe(false);
+    await look(t, { x: -976 + CUE_ESCAPE_PX + 20, y: 112 }); // past it
+    expect(t.events).toContainEqual({ level: "info", event: "gaze_action", data: { command: "click", ok: false, reason: "cancelled" } });
+    t.advance(500);
+    await flush();
+    expect(t.helper.acts).toEqual([]);
+  });
+
+  it("cancelCue() (a spoken cancel) drops a waiting click and does nothing otherwise", async () => {
+    const t = await live({ commands: "external" });
+    const restedAt = await restOnButton(t);
+    t.controller.cancelCue(); // nothing waiting
+    expect(t.events.some((e) => e.event === "gaze_action")).toBe(false);
+    expect(t.controller.command("click", restedAt + PRE_SPEECH_MS)).toBe(true);
+    await flush();
+    t.controller.cancelCue();
+    await flush();
+    expect(t.events).toContainEqual({ level: "info", event: "gaze_action", data: { command: "click", ok: false, reason: "cancelled" } });
+    expect(t.secondary.drawn?.cue).toBeNull();
+    t.advance(500);
+    await flush();
+    expect(t.helper.acts).toEqual([]);
+  });
+
+  it("still cancels when the hand takes the mouse during the cue", async () => {
+    const t = await live({ commands: "external" });
+    const restedAt = await restOnButton(t);
+    expect(t.controller.command("click", restedAt + PRE_SPEECH_MS)).toBe(true);
+    await flush();
+    t.helper.pointer = { x: 300, y: 300 };
+    await look(t, { x: -991, y: 92 });
+    expect(t.events).toContainEqual({ level: "info", event: "gaze_action", data: { command: "click", ok: false, reason: "cancelled" } });
+    t.advance(500);
+    await flush();
+    expect(t.helper.acts).toEqual([]);
+  });
+
+  it("uses the oldest kept pointer when the phrase began before any history", async () => {
+    const t = await live({ commands: "external" });
+    await restOnButton(t);
+    expect(t.controller.command("right", 0)).toBe(true);
+    await flush();
+    // the oldest frame came before the first lookup answered: a plain box around the raw point
+    expect(t.secondary.drawn?.cue?.rect).toEqual({ x: 906, y: 63, w: 48, h: 48 });
   });
 });

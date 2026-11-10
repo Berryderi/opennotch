@@ -2,7 +2,21 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { appDataDir, defaultConfig, expandEnv, folderEntries, GAZE_IDLE_DEFAULT_MS, gazeIdleMs, loadConfig, parseUserDirs, websiteEntries } from "../src/core/config";
+import {
+  appDataDir,
+  CONTROL_IDLE_DEFAULT_MS,
+  controlIdleMs,
+  controlMode,
+  defaultConfig,
+  expandEnv,
+  folderEntries,
+  GAZE_IDLE_DEFAULT_MS,
+  gazeIdleMs,
+  loadConfig,
+  parseUserDirs,
+  saveConfigPatch,
+  websiteEntries,
+} from "../src/core/config";
 import { nullLogger, type Logger } from "../src/core/log";
 
 const tmp = () => mkdtempSync(path.join(os.tmpdir(), "jl-cfg-"));
@@ -119,6 +133,226 @@ describe("gazeIdleMs", () => {
   it("uses the user's own gazeIdleMs in either mode", () => {
     expect(gazeIdleMs({ ...defaultConfig("win32"), gazeMode: "icons", gazeIdleMs: 45_000 })).toBe(45_000);
     expect(gazeIdleMs({ ...defaultConfig("win32"), gazeMode: "cursor", gazeIdleMs: 45_000 })).toBe(45_000);
+  });
+});
+
+describe("voice control keys", () => {
+  it("gives an older config the voice defaults, and leaves controlMode unchosen", () => {
+    const dir = tmp();
+    writeFileSync(path.join(dir, "config.json"), JSON.stringify({ hotkey: "Control+Alt+O" }));
+    const { log, events } = recording();
+    const c = loadConfig(dir, log, "win32").config;
+    expect(c.controlMode).toBeUndefined();
+    expect(controlMode(c)).toBe("voice");
+    expect(c.voiceAi).toBe(true);
+    expect(c.voiceAiModel).toBe("qwen3:8b");
+    expect(c.voiceAiPort).toBe(11434);
+    expect(c.voiceWakeWord).toBeUndefined();
+    expect(events).toEqual([]);
+  });
+
+  it("keeps the user's own voice keys", () => {
+    const dir = tmp();
+    writeFileSync(
+      path.join(dir, "config.json"),
+      JSON.stringify({ controlMode: "head", voiceAi: false, voiceAiModel: "llama3.2:3b", voiceAiPort: 11500, voiceWakeWord: "jev" }),
+    );
+    const { log, events } = recording();
+    const c = loadConfig(dir, log, "win32").config;
+    expect(controlMode(c)).toBe("head");
+    expect(c.controlMode).toBe("head");
+    expect(c.voiceAi).toBe(false);
+    expect(c.voiceAiModel).toBe("llama3.2:3b");
+    expect(c.voiceAiPort).toBe(11500);
+    expect(c.voiceWakeWord).toBe("jev");
+    expect(events).toEqual([]);
+  });
+
+  it.each([["eyes"], ["Voice"], [1], [null], [["head"]], [{}]])("treats controlMode %j as never chosen, and says so", (controlModeValue) => {
+    const dir = tmp();
+    writeFileSync(path.join(dir, "config.json"), JSON.stringify({ controlMode: controlModeValue, voiceAiPort: 11500 }));
+    const { log, events } = recording();
+    const c = loadConfig(dir, log, "win32").config;
+    expect(c.controlMode).toBeUndefined();
+    expect(controlMode(c)).toBe("voice");
+    expect(c.voiceAiPort).toBe(11500);
+    expect(events).toEqual(["config_value_invalid"]);
+  });
+
+  it.each([["yes"], [0], [1], [null], [[true]], [{}]])("falls back to voiceAi on for %j, and says so", (voiceAi) => {
+    const dir = tmp();
+    writeFileSync(path.join(dir, "config.json"), JSON.stringify({ voiceAi }));
+    const { log, events } = recording();
+    expect(loadConfig(dir, log, "win32").config.voiceAi).toBe(true);
+    expect(events).toEqual(["config_value_invalid"]);
+  });
+
+  it.each([[""], ["   "], [5], [null], [["qwen3:8b"]], [{}]])("falls back to qwen3:8b for voiceAiModel %j, and says so", (voiceAiModel) => {
+    const dir = tmp();
+    writeFileSync(path.join(dir, "config.json"), JSON.stringify({ voiceAiModel }));
+    const { log, events } = recording();
+    expect(loadConfig(dir, log, "win32").config.voiceAiModel).toBe("qwen3:8b");
+    expect(events).toEqual(["config_value_invalid"]);
+  });
+
+  it.each([[0], [-1], [65536], [1.5], ["11434"], [null], [true], [[11434]], [{}]])("falls back to port 11434 for voiceAiPort %j, and says so", (voiceAiPort) => {
+    const dir = tmp();
+    writeFileSync(path.join(dir, "config.json"), JSON.stringify({ voiceAiPort }));
+    const { log, events } = recording();
+    expect(loadConfig(dir, log, "win32").config.voiceAiPort).toBe(11434);
+    expect(events).toEqual(["config_value_invalid"]);
+  });
+
+  it("accepts the edges of the port range, and falls back for an infinite one (1e999 parses as Infinity)", () => {
+    const dir = tmp();
+    writeFileSync(path.join(dir, "config.json"), '{ "voiceAiPort": 65535 }');
+    expect(loadConfig(dir, nullLogger, "win32").config.voiceAiPort).toBe(65535);
+    writeFileSync(path.join(dir, "config.json"), '{ "voiceAiPort": 1 }');
+    expect(loadConfig(dir, nullLogger, "win32").config.voiceAiPort).toBe(1);
+    writeFileSync(path.join(dir, "config.json"), '{ "voiceAiPort": 1e999 }');
+    expect(loadConfig(dir, nullLogger, "win32").config.voiceAiPort).toBe(11434);
+  });
+
+  it.each([[""], ["  "], [5], [null], [["jev"]], [{}]])("drops an invalid voiceWakeWord %j (no wake word), and says so", (voiceWakeWord) => {
+    const dir = tmp();
+    writeFileSync(path.join(dir, "config.json"), JSON.stringify({ voiceWakeWord }));
+    const { log, events } = recording();
+    expect(loadConfig(dir, log, "win32").config.voiceWakeWord).toBeUndefined();
+    expect(events).toEqual(["config_value_invalid"]);
+  });
+
+  it("does not write the voice keys into a fresh config file (but the config in memory has the defaults)", () => {
+    const dir = tmp();
+    const r = loadConfig(dir, nullLogger, "win32");
+    const onDisk = JSON.parse(readFileSync(r.file, "utf8"));
+    for (const key of ["controlMode", "voiceAi", "voiceAiModel", "voiceAiPort", "voiceWakeWord"]) expect(onDisk).not.toHaveProperty(key);
+    expect(r.config.voiceAi).toBe(true);
+  });
+
+  it("defaults: voice mode unchosen, AI on, qwen3:8b on Ollama's own port, no wake word", () => {
+    for (const platform of ["win32", "linux"] as const) {
+      const c = defaultConfig(platform);
+      expect(c.controlMode).toBeUndefined();
+      expect(c.voiceAi).toBe(true);
+      expect(c.voiceAiModel).toBe("qwen3:8b");
+      expect(c.voiceAiPort).toBe(11434);
+      expect(c.voiceWakeWord).toBeUndefined();
+    }
+  });
+});
+
+describe("controlIdleMs", () => {
+  it("is 5 min for voice mode and 2 min for head mode", () => {
+    expect(CONTROL_IDLE_DEFAULT_MS).toEqual({ voice: 300_000, head: 120_000 });
+    expect(controlIdleMs({ ...defaultConfig("win32"), controlMode: "voice" })).toBe(300_000);
+    expect(controlIdleMs({ ...defaultConfig("win32"), controlMode: "head" })).toBe(120_000);
+  });
+  it("is the voice time when the mode was never chosen", () => {
+    expect(controlIdleMs(defaultConfig("win32"))).toBe(300_000);
+  });
+  it("keeps icon mode's 30 s for head mode with gazeMode icons", () => {
+    expect(controlIdleMs({ ...defaultConfig("win32"), controlMode: "head", gazeMode: "icons" })).toBe(30_000);
+  });
+  it("does not let gazeMode icons shorten voice mode", () => {
+    expect(controlIdleMs({ ...defaultConfig("win32"), controlMode: "voice", gazeMode: "icons" })).toBe(300_000);
+  });
+  it("lets the user's gazeIdleMs override every mode", () => {
+    for (const controlModeValue of ["voice", "head"] as const) {
+      for (const gazeMode of ["cursor", "icons"] as const) {
+        expect(controlIdleMs({ ...defaultConfig("win32"), controlMode: controlModeValue, gazeMode, gazeIdleMs: 45_000 })).toBe(45_000);
+      }
+    }
+  });
+});
+
+describe("saveConfigPatch", () => {
+  const read = (dir: string) => JSON.parse(readFileSync(path.join(dir, "config.json"), "utf8"));
+
+  it("sets only the given keys and keeps everything else", () => {
+    const dir = tmp();
+    const original = { hotkey: "Control+Alt+O", extra: { nested: [1, 2] }, chromeProfiles: { Work: ["w"] } };
+    writeFileSync(path.join(dir, "config.json"), JSON.stringify(original, null, 2));
+    expect(saveConfigPatch(dir, { controlMode: "head", voiceAi: false }, nullLogger)).toBe(true);
+    expect(read(dir)).toEqual({ ...original, controlMode: "head", voiceAi: false });
+  });
+
+  it("overwrites a key the file already has", () => {
+    const dir = tmp();
+    writeFileSync(path.join(dir, "config.json"), JSON.stringify({ controlMode: "voice", hotkey: "x" }));
+    saveConfigPatch(dir, { controlMode: "head" }, nullLogger);
+    expect(read(dir)).toEqual({ controlMode: "head", hotkey: "x" });
+  });
+
+  it("removes a key patched to undefined", () => {
+    const dir = tmp();
+    writeFileSync(path.join(dir, "config.json"), JSON.stringify({ voiceWakeWord: "jev", hotkey: "x" }));
+    saveConfigPatch(dir, { voiceWakeWord: undefined }, nullLogger);
+    expect(read(dir)).toEqual({ hotkey: "x" });
+  });
+
+  it("writes 2-space JSON and keeps the file's line endings and final newline", () => {
+    const dir = tmp();
+    const file = path.join(dir, "config.json");
+    writeFileSync(file, '{\r\n  "hotkey": "x"\r\n}\r\n');
+    saveConfigPatch(dir, { controlMode: "voice" }, nullLogger);
+    expect(readFileSync(file, "utf8")).toBe('{\r\n  "hotkey": "x",\r\n  "controlMode": "voice"\r\n}\r\n');
+
+    writeFileSync(file, '{\n  "hotkey": "x"\n}');
+    saveConfigPatch(dir, { controlMode: "voice" }, nullLogger);
+    expect(readFileSync(file, "utf8")).toBe('{\n  "hotkey": "x",\n  "controlMode": "voice"\n}');
+  });
+
+  it("reads a file that starts with a byte-order mark", () => {
+    const dir = tmp();
+    writeFileSync(path.join(dir, "config.json"), '﻿{ "hotkey": "x" }');
+    expect(saveConfigPatch(dir, { controlMode: "head" }, nullLogger)).toBe(true);
+    expect(read(dir)).toEqual({ hotkey: "x", controlMode: "head" });
+  });
+
+  it("leaves a file that fails to parse alone, and says so", () => {
+    const dir = tmp();
+    const file = path.join(dir, "config.json");
+    writeFileSync(file, "{ nope");
+    const { log, events } = recording();
+    expect(saveConfigPatch(dir, { controlMode: "head" }, log)).toBe(false);
+    expect(readFileSync(file, "utf8")).toBe("{ nope");
+    expect(events).toEqual(["config_save_failed"]);
+  });
+
+  it.each([["[]"], ["null"], ['"text"'], ["5"]])("leaves a file holding %s (not an object) alone", (content) => {
+    const dir = tmp();
+    const file = path.join(dir, "config.json");
+    writeFileSync(file, content);
+    const { log, events } = recording();
+    expect(saveConfigPatch(dir, { controlMode: "head" }, log)).toBe(false);
+    expect(readFileSync(file, "utf8")).toBe(content);
+    expect(events).toEqual(["config_save_failed"]);
+  });
+
+  it("starts a file with just the patch when none exists yet", () => {
+    const dir = tmp();
+    expect(saveConfigPatch(dir, { controlMode: "voice" }, nullLogger)).toBe(true);
+    expect(read(dir)).toEqual({ controlMode: "voice" });
+  });
+
+  it("does not log the values it saves", () => {
+    const dir = tmp();
+    writeFileSync(path.join(dir, "config.json"), "{}");
+    const lines: string[] = [];
+    const log: Logger = { info: (e, d) => lines.push(JSON.stringify([e, d])), warn: () => {}, error: () => {} };
+    saveConfigPatch(dir, { voiceWakeWord: "secretword" }, log);
+    expect(lines.join("")).not.toContain("secretword");
+    expect(lines.join("")).toContain("voiceWakeWord");
+  });
+
+  it("round-trips through loadConfig", () => {
+    const dir = tmp();
+    loadConfig(dir, nullLogger, "win32");
+    saveConfigPatch(dir, { controlMode: "head", voiceAiPort: 12000 }, nullLogger);
+    const c = loadConfig(dir, nullLogger, "win32").config;
+    expect(controlMode(c)).toBe("head");
+    expect(c.voiceAiPort).toBe(12000);
+    expect(c.gazeMode).toBe("cursor");
   });
 });
 

@@ -31,8 +31,13 @@ export type CursorEvent =
   | { type: "listening" }
   /** A voice command (or the aim test's Space). `anchor`: what a click's cue sits on. */
   | { type: "command"; command: CursorCommand; anchor: Rect }
-  /** Where the pointer is now: gaze's target, or the hand's position while it holds the mouse. */
-  | { type: "pointer"; at: Point }
+  /**
+   * Where the pointer is now. "gaze" (the default): the gaze point, which a waiting click tolerates until it is
+   * `cueEscapePx` from the anchor. "hand": the mouse, where the hand holds it, which cancels past `cueMarginPx`.
+   */
+  | { type: "pointer"; at: Point; source?: "gaze" | "hand" }
+  /** A spoken "cancel": drops a click that is waiting on its cue. */
+  | { type: "cancelCue" }
   /** The cue's timer ran out. */
   | { type: "cueDue" }
   | { type: "actionResult"; ok: true }
@@ -59,8 +64,10 @@ export interface CursorStepOpts {
   idleMs: number;
   /** CLICK_CUE_MS. */
   cueMs: number;
-  /** CUE_MARGIN_PX. */
+  /** CUE_MARGIN_PX: how far the hand-held mouse may stray from the cue's anchor. */
   cueMarginPx: number;
+  /** CUE_ESCAPE_PX: how far the gaze point may stray from the cue's anchor. */
+  cueEscapePx: number;
   /** A saved calibration fits the current displays (the caller decides). */
   hasCalibration: boolean;
   /** The keyword listener is ready; until then "on" has no idle clock. */
@@ -127,12 +134,19 @@ function onCommand(state: CursorState, event: Extract<CursorEvent, { type: "comm
   return { state: { ...used, cue: null, acting: event.command }, effects: [heard, ...replaced, ...hide, { type: "act", command: event.command }] };
 }
 
-function onPointer(state: CursorState, at: Point, opts: CursorStepOpts): CursorStepResult {
-  if (!state.cue || cueHolds(state.cue.anchor, at, opts.cueMarginPx)) return unchanged(state);
+function cancelCue(state: CursorState): CursorStepResult {
+  if (!state.cue) return unchanged(state);
   return {
     state: { ...state, cue: null },
     effects: [{ type: "hideCue" }, { type: "showPill", kind: "cancelled" }, log("gaze_action", { command: state.cue.command, ok: false, reason: "cancelled" })],
   };
+}
+
+// The controller holds the pointer on the anchor while a cue shows, so head wobble cannot move it: only a gaze point
+// well away (cueEscapePx), or the hand taking the mouse (cueMarginPx), cancels.
+function onPointer(state: CursorState, at: Point, source: "gaze" | "hand", opts: CursorStepOpts): CursorStepResult {
+  if (!state.cue || cueHolds(state.cue.anchor, at, source === "hand" ? opts.cueMarginPx : opts.cueEscapePx)) return unchanged(state);
+  return cancelCue(state);
 }
 
 function onCueDue(state: CursorState, now: number): CursorStepResult {
@@ -170,7 +184,9 @@ export function cursorStep(state: CursorState, event: CursorEvent, now: number, 
     case "command":
       return onCommand(state, event, now, opts);
     case "pointer":
-      return onPointer(state, event.at, opts);
+      return onPointer(state, event.at, event.source ?? "gaze", opts);
+    case "cancelCue":
+      return state.mode === "on" ? cancelCue(state) : unchanged(state);
     case "cueDue":
       return onCueDue(state, now);
     case "actionResult":

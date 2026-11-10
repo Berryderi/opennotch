@@ -11,7 +11,7 @@ import type { CursorCommand } from "../src/core/gaze/commands";
 import { calibrationDots, fitsLayout, parseCursorCalibration, type CursorCalibration } from "../src/core/gaze/cursorCalibration";
 import { cursorStep, initialCursorState, type CursorEffect, type CursorEvent, type CursorState, type CursorStepOpts } from "../src/core/gaze/cursorState";
 import { CursorPointer } from "../src/core/gaze/cursorPointer";
-import { CLICK_CUE_MS, CUE_BOX_PX, CUE_MARGIN_PX, FIT_TERMS, HAND_RELEASE_MS, LOOKUP_REFRESH_MS, NEAR_MOVE_PX, SNAP_DWELL_MS, SNAP_HOLD_PX, SNAP_HYSTERESIS, SNAP_RADIUS_PX, UIA_RATE_HZ } from "../src/core/gaze/cursorTuning";
+import { CLICK_CUE_MS, CUE_BOX_PX, CUE_ESCAPE_PX, CUE_MARGIN_PX, FIT_TERMS, HAND_RELEASE_MS, LOOKUP_REFRESH_MS, NEAR_MOVE_PX, POINTER_HISTORY_MS, PRE_SPEECH_MS, SNAP_DWELL_MS, SNAP_HOLD_PX, SNAP_HYSTERESIS, SNAP_RADIUS_PX, UIA_RATE_HZ } from "../src/core/gaze/cursorTuning";
 import { cueAnchor } from "../src/core/gaze/cue";
 import { centre, clampToLayout, contains, displayAt, layoutFrom, roundPoint, type Layout, type Rect } from "../src/core/gaze/displays";
 import { cursorFeatures } from "../src/core/gaze/features";
@@ -137,6 +137,8 @@ class Sim {
   readonly logs: { event: string; fields: Record<string, unknown> }[] = [];
   readonly placements: Point[] = [];
   readonly cueAnchors: Rect[] = [];
+  /** Pointer targets over the last POINTER_HISTORY_MS (mirrors the controller's session.history). */
+  private history: { t: number; target: Point; snapped: Clickable | null }[] = [];
   snapSwitches = 0;
   moveCalls = 0;
   frameResults: (Point | null | undefined)[] = [];
@@ -147,7 +149,7 @@ class Sim {
     this.hysteresis = o.hysteresis ?? SNAP_HYSTERESIS;
     this.intent = o.start ?? centre(PRI_RECT);
     // Long runs are not meant to time out; the idle tests pass the real 2 minutes.
-    this.stepOpts = { idleMs: o.idleMs ?? Number.POSITIVE_INFINITY, cueMs: CLICK_CUE_MS, cueMarginPx: CUE_MARGIN_PX, hasCalibration: true, listening: o.listening ?? true };
+    this.stepOpts = { idleMs: o.idleMs ?? Number.POSITIVE_INFINITY, cueMs: CLICK_CUE_MS, cueMarginPx: CUE_MARGIN_PX, cueEscapePx: CUE_ESCAPE_PX, hasCalibration: true, listening: o.listening ?? true };
     this.cp = new CursorPointer(FIT, OFFSET, 0);
   }
 
@@ -199,15 +201,35 @@ class Sim {
     return this.state.mode;
   }
 
-  /** The user says a command (the keyword spotter heard it). Mirrors cursorController.command. */
+  /** The user says a command (the keyword spotter heard it). Mirrors cursorController.commandNow. */
   say(command: CursorCommand): void {
-    const pointer = this.hand.holding ? this.hand.pointer() : this.snapped ? centre(this.snapped.rect) : this.gaze;
+    this.issue(command, null);
+  }
+
+  /** An external command (the voice controller): acts where the pointer was PRE_SPEECH_MS before the phrase began. Mirrors CursorController.command. */
+  sayAt(command: CursorCommand, heardAt: number): boolean {
+    if (this.state.mode !== "on") return false;
+    const t = heardAt - PRE_SPEECH_MS;
+    let found: { t: number; target: Point; snapped: Clickable | null } | null = null;
+    for (const e of this.history) {
+      if (e.t > t) break;
+      found = e;
+    }
+    return this.issue(command, found ?? this.history[0] ?? null);
+  }
+
+  private issue(command: CursorCommand, past: { target: Point; snapped: Clickable | null } | null): boolean {
+    const now = past ? { pointer: past.target, snapped: past.snapped } : { pointer: this.snapped ? centre(this.snapped.rect) : this.gaze, snapped: this.snapped };
+    const pointer = this.hand.holding ? this.hand.pointer() : now.pointer;
     if (!pointer) {
       this.logs.push({ event: "gaze_command_ignored", fields: { command, reason: "no_pointer" } });
-      return;
+      return false;
     }
-    const snapped = this.hand.holding ? null : (this.snapped?.rect ?? null);
+    const snapped = this.hand.holding ? null : (now.snapped?.rect ?? null);
     this.dispatch({ type: "command", command, anchor: cueAnchor(snapped, pointer, CUE_BOX_PX) });
+    const cue = this.state.cue;
+    if (cue && !this.hand.holding) this.moveTo(roundPoint(clampToLayout(LAYOUT, centre(cue.anchor))));
+    return true;
   }
 
   /** The physical mouse is moved by the user's hand. */
@@ -283,13 +305,22 @@ class Sim {
     const p = clampToLayout(LAYOUT, at);
     this.gaze = p;
     this.lookUp(p);
+    const cue = this.state.cue;
+    if (cue && !this.hand.holding) {
+      // the cue holds the pointer on its anchor; only a gaze point well away cancels it
+      this.moveTo(roundPoint(clampToLayout(LAYOUT, centre(cue.anchor))));
+      this.dispatch({ type: "pointer", at: p, source: "gaze" });
+      return;
+    }
     const before = this.snapped;
     const steady = this.hysteresis !== 0; // the "without" runs of the flicker comparison use none of the steadying
     this.snapped = this.dwell.choose(this.items, p, this.snapped, this.now, SNAP_RADIUS_PX, this.hysteresis, steady ? SNAP_HOLD_PX : 0, steady ? SNAP_DWELL_MS : 0);
     if (before && this.snapped && !sameRect(before.rect, this.snapped.rect)) this.snapSwitches++;
     const target = roundPoint(clampToLayout(LAYOUT, pointerTarget(this.snapped, p)));
+    this.history.push({ t: this.now, target, snapped: this.snapped });
+    while (this.history.length > 1 && this.now - this.history[0]!.t > POINTER_HISTORY_MS) this.history.shift();
     this.moveTo(target);
-    this.dispatch({ type: "pointer", at: this.hand.holding ? (this.hand.pointer() ?? target) : target });
+    this.dispatch(this.hand.holding ? { type: "pointer", at: this.hand.pointer() ?? target, source: "hand" } : { type: "pointer", at: p, source: "gaze" });
   }
 
   private lookUp(p: Point): void {
@@ -327,7 +358,7 @@ class Sim {
     const wasHolding = this.hand.holding;
     this.hand.onReply(step, reply, this.now);
     if (this.hand.holding !== wasHolding) this.logs.push({ event: "gaze_hand", fields: { holding: this.hand.holding } });
-    if (this.hand.holding) this.dispatch({ type: "pointer", at: reply.at });
+    if (this.hand.holding) this.dispatch({ type: "pointer", at: reply.at, source: "hand" });
   }
 }
 
@@ -465,8 +496,8 @@ function clickTrial(seed: number, target: Target, items: Clickable[], mode: "hol
   if (mode === "hold") {
     sim.forMs(CLICK_CUE_MS + 200);
   } else {
-    sim.forMs(200);
-    sim.intent = { x: sim.intent.x + 150, y: sim.intent.y + 100 }; // the head leaves the target
+    sim.forMs(100);
+    sim.intent = { x: sim.intent.x + 400, y: sim.intent.y + 250 }; // the head turns well away from the target (far past CUE_ESCAPE_PX)
     sim.forMs(CLICK_CUE_MS + 200);
   }
   const a = sim.acts[0];
@@ -696,6 +727,37 @@ describe("(c) the click cue", () => {
     expect(sim.acts[0]!.t - said).toBeGreaterThanOrEqual(CLICK_CUE_MS);
     expect(sim.acts[0]!.t - said).toBeLessThan(CLICK_CUE_MS + 2 * FRAME_MS);
     expect(sim.state.cue).toBeNull();
+  });
+
+  it("wobble during the cue no longer cancels: the head drifts 100 px off while the ring shows, and the click still lands on the target", () => {
+    const t = WORLDS.secondary.targets.find((x) => x.kind === "isolated24")!;
+    const sim = new Sim({ seed: 43, world: WORLDS.secondary.items, start: centre(t.rect) }).start();
+    sim.run_(45);
+    sim.say("click");
+    sim.forMs(100);
+    sim.intent = { x: sim.intent.x + 80, y: sim.intent.y + 60 };
+    sim.forMs(CLICK_CUE_MS + 100);
+    expect(sim.pills).not.toContain("cancelled");
+    expect(sim.acts).toHaveLength(1);
+    expect(contains(t.rect, sim.acts[0]!.at)).toBe(true);
+  });
+
+  it("speak-then-click: the head drifts away while the phrase is spoken; the click lands where it was before the phrase began, and acting on 'now' would not", () => {
+    const t = WORLDS.secondary.targets.find((x) => x.kind === "isolated24")!;
+    const trial = (external: boolean): { clicked: boolean; onTarget: boolean } => {
+      const sim = new Sim({ seed: 44, world: WORLDS.secondary.items, start: centre(t.rect), ...CALM }).start();
+      sim.run_(60);
+      const onset = sim.now;
+      sim.intent = { x: sim.intent.x + 130, y: sim.intent.y + 20 }; // the head turns as the user starts to speak
+      sim.forMs(700);
+      if (external) sim.sayAt("click", onset + PRE_SPEECH_MS);
+      else sim.say("click");
+      sim.forMs(CLICK_CUE_MS + 100);
+      const a = sim.acts[0];
+      return { clicked: !!a, onTarget: !!a && contains(t.rect, a.at) };
+    };
+    expect(trial(true)).toEqual({ clicked: true, onTarget: true });
+    expect(trial(false).onTarget).toBe(false);
   });
 
   it("scrolling and the double/right clicks use the same pointer, scrolls without a cue", () => {

@@ -26,6 +26,25 @@ export const CUE_BOX_PX = 48;
 export const CUE_MARGIN_PX = 8;
 /** Wheel notches for "scroll down" / "scroll up", about one screen (start value; Phase 0 measured it). [[SCROLL_NOTCHES]] */
 export const SCROLL_NOTCHES = 10;
+/**
+ * While a cue shows, the pointer is held on its anchor and the click is cancelled only when the gaze point is farther
+ * than this from the anchor's rectangle (physical px): a deliberate move away, not the wobble of speaking. (A moved mouse
+ * still cancels at CUE_MARGIN_PX.) [[CUE_ESCAPE_PX]]
+ */
+export const CUE_ESCAPE_PX = 160;
+/** A spoken command acts where the pointer was this long before the phrase began (ms): the head moves as you start to speak. [[PRE_SPEECH_MS]] */
+export const PRE_SPEECH_MS = 150;
+/** How much pointer history is kept for that look-back (ms). */
+export const POINTER_HISTORY_MS = 3000;
+
+/**
+ * The One Euro filter on the head pointer (see oneEuro.ts), tuned with the simulation's head-noise model (white 28 px +
+ * wander 9 px at 30 fps, tests/gazeOneEuro.test.ts): resting jitter a quarter of the old 0.3 smoothing's, and an 800 px
+ * head move 90 % done within 400 ms. [[ONE_EURO]]
+ */
+export const ONE_EURO_MIN_CUTOFF_HZ = 0.01;
+export const ONE_EURO_BETA = 0.0002;
+export const ONE_EURO_D_CUTOFF_HZ = 0.55;
 
 /** Head features the fit uses: "linear" is [m8, m9]; "quadratic" adds m8², m9² and m8·m9 for wide head turns. */
 export type FitTerms = "linear" | "quadratic";

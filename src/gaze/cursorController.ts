@@ -11,6 +11,7 @@ import { cursorStep, initialCursorState, type CursorEffect, type CursorEvent, ty
 import {
   CLICK_CUE_MS,
   CUE_BOX_PX,
+  CUE_ESCAPE_PX,
   CUE_MARGIN_PX,
   FIT_TERMS,
   HAND_RELEASE_MS,
@@ -18,6 +19,8 @@ import {
   HELPER_TIMEOUT_MS,
   LOOKUP_REFRESH_MS,
   NEAR_MOVE_PX,
+  POINTER_HISTORY_MS,
+  PRE_SPEECH_MS,
   SCROLL_NOTCHES,
   SNAP_DWELL_MS,
   SNAP_HOLD_PX,
@@ -50,6 +53,7 @@ const NO_FACE_PILL = "No face — look at the screen";
 const RECENTRE_PILL = "Point your nose at the dot";
 const calibratePill = (dots: number): string => `Point your nose at each dot: turn your head a little, your eyes can follow. ${dots} dots.`;
 const onPill = (hotkey: string): string => `Gaze on · say click it · ${prettyHotkey(hotkey)} to stop`;
+const externalPill = (hotkey: string): string => `Head pointer on · say click it · ${prettyHotkey(hotkey)} to stop`;
 const MODELS_FAILED = "Couldn't download the gaze models. Check the internet connection, then try again.";
 /** A page didn't load, or its renderer crashed or hung. */
 const OVERLAY_FAILED = "The gaze overlay stopped.";
@@ -97,6 +101,11 @@ export interface CursorControllerDeps extends ModelDeps {
    * no keyword worker, no idle timeout, and each run's numbers are saved.
    */
   aimTest: boolean;
+  /**
+   * Where commands come from. "keywords" (default): the six-phrase keyword spotter. "external": the voice controller owns speech
+   * and calls `command()`; no keyword worker or model, the tracker page's microphone stays off, and idle is the caller's.
+   */
+  commands?: "keywords" | "external";
   createAimWindow(display: LayoutDisplay, onFailed: (error: string) => void): AimWindowPort;
   /** Writes one aim-test run to the logs folder as `fileName`. May throw. */
   saveAimResult(fileName: string, record: Aim2Record): void;
@@ -125,6 +134,8 @@ interface Session {
   gaze: Point | null;
   /** The calibration or re-centre dot the tracker is sampling (physical px). */
   dot: Point | null;
+  /** Where the pointer went over the last POINTER_HISTORY_MS, oldest first: a spoken command acts where it was before the phrase began. */
+  history: { t: number; target: Point; snapped: Clickable | null }[];
   /** What the last lookup found (control types and rectangles only). */
   items: Clickable[];
   lookup: { busy: boolean; at: Point | null; lastAt: number };
@@ -160,9 +171,11 @@ export class CursorController {
   private calibration: CursorCalibration | null | undefined;
   private readonly models: ModelDownloads;
   private cueIds = 0;
+  private readonly external: boolean;
 
   constructor(private readonly deps: CursorControllerDeps) {
     this.models = new ModelDownloads(deps);
+    this.external = deps.commands === "external";
   }
 
   get on(): boolean {
@@ -175,6 +188,21 @@ export class CursorController {
 
   recalibrate(): void {
     this.dispatch({ type: "recalibrate" });
+  }
+
+  /**
+   * A command from outside (the voice controller): acts where the pointer was just before the phrase began (`heardAt` is the
+   * deps.now() clock). False when gaze is not on or there is no pointer yet. Only for `commands: "external"`.
+   */
+  command(command: CursorCommand, heardAt: number): boolean {
+    const s = this.session;
+    if (!s || !this.external || this.state.mode !== "on") return false;
+    return this.issue(s, command, this.pointerAt(s, heardAt - PRE_SPEECH_MS));
+  }
+
+  /** A spoken "cancel": drops a click that is waiting on its cue. */
+  cancelCue(): void {
+    this.dispatch({ type: "cancelCue" });
   }
 
   /** The session locked (Win+L): Windows won't let the helper see or drive anything there, so gaze turns off. */
@@ -209,7 +237,7 @@ export class CursorController {
     // Only turning on reads it (a file and a display lookup), so not every frame pays for it.
     const hasCalibration = event.type === "toggle" && before.mode === "off" && this.savedFit(this.deps.layout()) !== null;
     const listening = this.session?.listening ?? false;
-    const { state, effects } = cursorStep(before, event, this.deps.now(), { idleMs: this.deps.aimTest ? Number.POSITIVE_INFINITY : this.deps.idleMs, cueMs: CLICK_CUE_MS, cueMarginPx: CUE_MARGIN_PX, hasCalibration, listening });
+    const { state, effects } = cursorStep(before, event, this.deps.now(), { idleMs: this.deps.aimTest || this.external ? Number.POSITIVE_INFINITY : this.deps.idleMs, cueMs: CLICK_CUE_MS, cueMarginPx: CUE_MARGIN_PX, cueEscapePx: CUE_ESCAPE_PX, hasCalibration, listening });
     this.state = state;
     for (const effect of effects) this.perform(effect);
     const s = this.session;
@@ -251,7 +279,7 @@ export class CursorController {
   }
 
   private startSensors(): void {
-    const worker = this.deps.aimTest
+    const worker = this.deps.aimTest || this.external
       ? null
       : new KeywordWorker(
           () => this.deps.spawnKeywordWorker(),
@@ -292,7 +320,7 @@ export class CursorController {
               profileDir: this.deps.profileDir,
               createAimWindow: (display, onFailed) => this.deps.createAimWindow(display, (error) => this.whenCurrent(s, () => onFailed(error))),
               saveResult: (fileName, record) => this.deps.saveAimResult(fileName, record),
-              click: () => this.whenCurrent(s, () => this.command(s, "click")),
+              click: () => this.whenCurrent(s, () => this.commandNow(s, "click")),
               end: () => this.whenCurrent(s, () => this.dispatch({ type: "toggle" })),
               recalibrate: () => this.whenCurrent(s, () => this.dispatch({ type: "recalibrate" })),
               failed: (error) => this.whenCurrent(s, () => this.dispatch({ type: "fatalError", error })),
@@ -302,7 +330,8 @@ export class CursorController {
         : null,
       helper,
       helperReady: false,
-      listening: false,
+      // External commands need no model, so the state machine may count idle (the caller's) from the first live frame.
+      listening: this.external,
       stopTick: this.deps.every(TICK_MS, () => this.whenCurrent(s, () => this.onTick(s))),
       cancelCueTimer: null,
       cue: null,
@@ -310,6 +339,7 @@ export class CursorController {
       noFace: false,
       gaze: null,
       dot: null,
+      history: [],
       items: [],
       lookup: { busy: false, at: null, lastAt: Number.NEGATIVE_INFINITY },
       snapped: null,
@@ -454,7 +484,7 @@ export class CursorController {
     s.drawn.delete(d.id);
     this.deps.log.info("gaze_page_ready", { role });
     if (role === "tracker") {
-      s.overlays.get(d.id)?.send("cursor:init", { calibration: this.savedFit(s.layout)?.fit ?? null, mic: !this.deps.aimTest });
+      s.overlays.get(d.id)?.send("cursor:init", { calibration: this.savedFit(s.layout)?.fit ?? null, mic: !this.deps.aimTest && !this.external });
       this.commandPage(s);
     }
     this.redraw(s);
@@ -482,12 +512,43 @@ export class CursorController {
     const p = clampToLayout(s.layout, at);
     s.gaze = p;
     this.lookUp(s, p);
+    const cue = this.state.cue;
+    if (cue && !s.hand.holding) {
+      // A waiting click keeps the pointer on its anchor, however the head wobbles; only a gaze point well away cancels it.
+      this.moveTo(s, this.cueLockTarget(s, cue.anchor));
+      this.dispatch({ type: "pointer", at: p, source: "gaze" });
+      return;
+    }
     s.snapped = s.dwell.choose(s.items, p, s.snapped, this.deps.now(), SNAP_RADIUS_PX, SNAP_HYSTERESIS, SNAP_HOLD_PX, SNAP_DWELL_MS);
     // UI Automation reports a button's whole rectangle, even the part off the screen: its centre may be off every display.
     const target = roundPoint(clampToLayout(s.layout, pointerTarget(s.snapped, p)));
+    this.remember(s, target);
     this.moveTo(s, target);
-    // A waiting click holds while the pointer stays on its target: gaze's target, or the hand's position while it holds the mouse.
-    this.dispatch({ type: "pointer", at: s.hand.holding ? (s.hand.pointer() ?? target) : target });
+    // A waiting click that the hand has taken the mouse from is judged by the mouse's position, the rest by the gaze point.
+    this.dispatch(s.hand.holding ? { type: "pointer", at: s.hand.pointer() ?? target, source: "hand" } : { type: "pointer", at: p, source: "gaze" });
+  }
+
+  private cueLockTarget(s: Session, anchor: Rect): Point {
+    return roundPoint(clampToLayout(s.layout, centre(anchor)));
+  }
+
+  /** Keeps the last POINTER_HISTORY_MS of pointer targets, so a command can act where the pointer was before the phrase began. */
+  private remember(s: Session, target: Point): void {
+    const now = this.deps.now();
+    s.history.push({ t: now, target, snapped: s.snapped });
+    let stale = 0;
+    while (stale < s.history.length - 1 && now - s.history[stale]!.t > POINTER_HISTORY_MS) stale++;
+    if (stale > 0) s.history.splice(0, stale);
+  }
+
+  /** The pointer as it was at time `t`: the latest entry at or before it, else the oldest kept. Null before the first frame. */
+  private pointerAt(s: Session, t: number): { target: Point; snapped: Clickable | null } | null {
+    let found: { target: Point; snapped: Clickable | null } | null = null;
+    for (const entry of s.history) {
+      if (entry.t > t) break;
+      found = entry;
+    }
+    return found ?? s.history[0] ?? null;
   }
 
   /** At most UIA_RATE_HZ lookups a second, one at a time, and only once the gaze point has moved (or LOOKUP_REFRESH_MS has passed). */
@@ -559,7 +620,7 @@ export class CursorController {
       this.deps.log.info("gaze_hand", { holding: s.hand.holding });
     }
     // While the hand holds the mouse, where it is decides whether a waiting click still holds.
-    if (s.hand.holding) this.dispatch({ type: "pointer", at: reply.at });
+    if (s.hand.holding) this.dispatch({ type: "pointer", at: reply.at, source: "hand" });
     const next = s.move.pending;
     s.move.pending = null;
     if (next && this.session === s) this.moveTo(s, next);
@@ -591,18 +652,28 @@ export class CursorController {
       this.deps.log.info("gaze_keyword_ignored", { reason: "bar" });
       return;
     }
-    this.command(s, CURSOR_KEYWORDS[keyword]);
+    this.commandNow(s, CURSOR_KEYWORDS[keyword]);
   }
 
   /** A command acts at the pointer: where gaze put it (the snapped item, or the gaze point), or where the hand left it. */
-  private command(s: Session, command: CursorCommand): void {
-    const pointer = s.hand.holding ? s.hand.pointer() : s.snapped ? centre(s.snapped.rect) : s.gaze;
+  private commandNow(s: Session, command: CursorCommand): void {
+    this.issue(s, command, null);
+  }
+
+  /** `past`: where the pointer was before the phrase began (external commands); null: where it is now. False when there is no pointer. */
+  private issue(s: Session, command: CursorCommand, past: { target: Point; snapped: Clickable | null } | null): boolean {
+    const now = past ? { pointer: past.target, snapped: past.snapped } : { pointer: s.snapped ? centre(s.snapped.rect) : s.gaze, snapped: s.snapped };
+    const pointer = s.hand.holding ? s.hand.pointer() : now.pointer;
     if (!pointer) {
       this.deps.log.info("gaze_command_ignored", { command, reason: "no_pointer" });
-      return;
+      return false;
     }
-    const snapped = s.hand.holding ? null : (s.snapped?.rect ?? null);
+    const snapped = s.hand.holding ? null : (now.snapped?.rect ?? null);
     this.dispatch({ type: "command", command, anchor: cueAnchor(snapped, pointer, CUE_BOX_PX) });
+    // The cue holds the pointer on its anchor from this moment, not from the next frame.
+    const cue = this.state.cue;
+    if (cue && !s.hand.holding) this.moveTo(s, this.cueLockTarget(s, cue.anchor));
+    return true;
   }
 
   private showCue(anchor: Rect, ms: number): void {
@@ -681,6 +752,7 @@ export class CursorController {
       case "on":
         if (s.noFace) return NO_FACE_PILL;
         if (this.deps.aimTest) return `Aim test · Esc or ${prettyHotkey(this.deps.hotkey)} to end`;
+        if (this.external) return externalPill(this.deps.hotkey);
         return s.listening ? onPill(this.deps.hotkey) : DOWNLOADING_PILL;
       case "off":
         return null;
