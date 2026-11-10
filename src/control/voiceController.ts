@@ -6,7 +6,7 @@
 // logged. Logs carry fixed event names, counts, timings and outcome codes.
 import type { Brain, BrainStatus } from "../core/control/brain";
 import { Executor, type ControlUi, type OpenResult } from "../core/control/executor";
-import { parseCommand, type GrammarContext } from "../core/control/grammar";
+import { needsCurrentScreen, parseCommand, type GrammarContext } from "../core/control/grammar";
 import { groundWithBrain, matchByName, type GroundResult } from "../core/control/ground";
 import { ControlHelper, type HelperProcess, type UiElement } from "../core/control/helper";
 import { UtteranceListener, type Utterance } from "../core/control/listener";
@@ -14,7 +14,7 @@ import { MAX_BANNER_CHARS, MAX_PILL_CHARS, parseControlAudio, parseControlError,
 import { planWithBrain } from "../core/control/planner";
 import { REFUSALS } from "../core/control/safety";
 import type { ScreenInfo } from "../core/control/screens";
-import type { Meta, Step } from "../core/control/steps";
+import type { Meta, Parsed, Step } from "../core/control/steps";
 import { normalise } from "../core/control/text";
 import type { CursorCommand } from "../core/gaze/commands";
 import { contains, sameRects, type Rect } from "../core/gaze/displays";
@@ -405,7 +405,13 @@ export class VoiceController {
   // ---------- what was said ----------
 
   private grammarContext(s: Session): GrammarContext {
-    return { screens: s.screens.length, head: this.deps.head, numbersShown: s.executor.numbersShown, awaitingConfirm: s.executor.awaitingConfirm };
+    return {
+      screens: s.screens.length,
+      head: this.deps.head,
+      numbersShown: s.executor.numbersShown,
+      awaitingConfirm: s.executor.awaitingConfirm,
+      layout: s.screens,
+    };
   }
 
   /** The text after the wake word, or null when it does not start with it. */
@@ -426,7 +432,8 @@ export class VoiceController {
     const woken = this.afterWakeWord(utterance.text);
     const text = woken ?? utterance.text;
     if (woken !== null && text.trim() === "") return; // only the wake word was said
-    const parsed = parseCommand(text, this.grammarContext(s));
+    const ctx = this.grammarContext(s);
+    const parsed = parseCommand(text, ctx);
     if (woken === null) {
       // No wake word: only an answer to something already going on is taken ("stop", "confirm", a badge number).
       const answer = parsed !== null && (parsed.kind === "meta" || (parsed.steps.length === 1 && parsed.steps[0]!.op === "clickNumber"));
@@ -438,6 +445,21 @@ export class VoiceController {
     // Only a phrase that is acted on supersedes a plan the AI is still working on: background speech does not.
     const seq = ++s.seq;
     this.say(s, `“${clip(text, HEARD_CHARS)}”`, "info");
+    if (parsed === null && s.helperReady && needsCurrentScreen(text, ctx)) {
+      // "The other screen": which one depends on where the user is, so ask the helper, then parse again.
+      this.currentScreen(s).then((currentScreen) =>
+        this.whenCurrent(s, () => {
+          if (s.seq !== seq) return; // a newer phrase, or "stop", came while the helper was asked
+          this.act(s, parseCommand(text, { ...this.grammarContext(s), currentScreen }), text, seq, utterance.startedAt);
+        }),
+      );
+      return;
+    }
+    this.act(s, parsed, text, seq, utterance.startedAt);
+  }
+
+  /** A phrase that is acted on: a meta command, grammar steps, or the AI for anything the grammar did not read. */
+  private act(s: Session, parsed: Parsed | null, text: string, seq: number, heardAt: number): void {
     if (parsed?.kind === "meta") {
       this.onMeta(s, parsed.meta);
       return;
@@ -445,10 +467,26 @@ export class VoiceController {
     if (parsed?.kind === "steps") {
       this.touch(s);
       this.deps.log.info("control_understood", { via: "grammar", steps: parsed.steps.length });
-      this.execute(s, parsed.steps, "grammar", utterance.startedAt);
+      this.execute(s, parsed.steps, "grammar", heardAt);
       return;
     }
-    this.askBrain(s, text, seq, utterance.startedAt);
+    this.askBrain(s, text, seq, heardAt);
+  }
+
+  /**
+   * The screen the user is on: the one holding the centre of the front window, or the pointer when no window is in
+   * front. Undefined when the helper cannot tell. Nothing it reads is logged: window titles are private.
+   */
+  private async currentScreen(s: Session): Promise<number | undefined> {
+    try {
+      const front = (await s.helper.windows()).find((w) => w.foreground && !w.minimized);
+      if (this.session !== s) return undefined;
+      const at = front ? centreOf(front.rect) : await s.helper.pointer();
+      return s.screens.find((screen) => contains(screen.bounds, at))?.number;
+    } catch {
+      if (this.session === s) this.deps.log.warn("control_current_screen_failed", {});
+      return undefined;
+    }
   }
 
   private onMeta(s: Session, meta: Meta): void {
@@ -486,7 +524,7 @@ export class VoiceController {
     s.planSeq = seq;
     this.say(s, WORKING_PILL, "doing", true);
     const began = this.deps.now();
-    planWithBrain(text, { screens: s.screens.length, head: this.deps.head }, brain).then(
+    planWithBrain(text, { screens: s.screens.length, head: this.deps.head, layout: s.screens }, brain).then(
       (steps) =>
         this.whenCurrent(s, () => {
           if (this.endPlanning(s, seq)) return;

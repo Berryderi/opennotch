@@ -66,6 +66,11 @@ describe("parseCommand", () => {
     expect(parseCommand("type no pad", ctx)).toEqual({ kind: "steps", steps: [{ op: "type", text: "no pad" }] });
   });
 
+  it("leaves 'write ...' to the planner instead of typing the request", () => {
+    expect(parseCommand("write an email to lee", ctx)).toBeNull();
+    expect(parseCommand("dictate an email to lee", ctx)).toEqual({ kind: "steps", steps: [{ op: "type", text: "an email to lee" }] });
+  });
+
   it("refuses typed text over the limit instead of cutting it", () => {
     expect(parseCommand(`type ${"a".repeat(501)}`, ctx)).toBeNull();
   });

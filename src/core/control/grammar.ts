@@ -3,7 +3,7 @@
 // electron or DOM imports.
 import { isKeyChord, MAX_NUMBER, parseSteps } from "./steps";
 import type { KeyChord, MouseButton, Parsed, ScrollAmount, Step, WindowAction } from "./steps";
-import { parseScreenRef } from "./screens";
+import { otherScreen, parseScreenRef, type Layout } from "./screens";
 import { normalise, numberFromWords } from "./text";
 
 export interface GrammarContext {
@@ -11,11 +11,19 @@ export interface GrammarContext {
   head: boolean;
   numbersShown: boolean;
   awaitingConfirm: boolean;
+  /** The numbered screens, so "left screen" is the one on the left. Without it, screen 1 is taken as the left-most. */
+  layout?: Layout;
+  /** The screen the user is on, for "the other screen". Without it, that phrase is not a command. */
+  currentScreen?: number;
 }
 
 // ---------- vocabulary ----------
 
-const TYPE_VERBS: ReadonlySet<string> = new Set(["type", "write", "dictate"]);
+/**
+ * Words that type the rest of the phrase as it was said. Not "write": "write an email to lee" is a request for the
+ * planner, and typing it literally would put the user's instruction into their document.
+ */
+const TYPE_VERBS: ReadonlySet<string> = new Set(["type", "dictate"]);
 const CLICK_VERBS: ReadonlySet<string> = new Set(["click", "tap", "select", "choose", "hit"]);
 const OPEN_VERBS: ReadonlySet<string> = new Set(["open", "launch", "start", "run"]);
 /** A word that starts another command: "open notepad and type hi" is two commands, not two apps. */
@@ -347,7 +355,7 @@ function windowStep(cw: string[]): Step[] | null {
   return null;
 }
 
-/** "type|write|dictate <text>" with an optional trailing "and press enter". Raw tokens keep the transcript's casing. */
+/** "type|dictate <text>" with an optional trailing "and press enter". Raw tokens keep the transcript's casing. */
 function typeSteps(toks: Tok[]): Step[] | null {
   if (toks.length < 2 || !TYPE_VERBS.has(toks[0]!.norm)) return null;
   let body = toks.slice(1);
@@ -467,21 +475,43 @@ function isMoveToScreenVerb(rest: string[]): boolean {
   return MOVE_TO_SCREEN_VERBS.some((v) => v.length === rest.length && v.every((w, i) => rest[i] === w));
 }
 
+/** A transcript made ready for matching: typed text keeps its tokens as said; anything else becomes matching words. */
+type Prepared = { kind: "typed"; toks: Tok[] } | { kind: "words"; words: string[] };
+
+/** Null: nothing is left once the fillers are gone. */
+function prepare(text: string): Prepared | null {
+  let toks = stripLeadingFillers(tokenise(text));
+  if (toks.length === 0) return null;
+
+  // Typed text is the user's own words: no fixes, no screen reference, no repeat collapsing.
+  if (TYPE_VERBS.has(toks[0]!.norm)) return { kind: "typed", toks };
+
+  toks = stripTrailingFillers(toks).filter((t) => !HESITATIONS.has(t.norm));
+  let words = applyPhraseFixes(collapseRepeat(fixVerbSpelling(toWords(toks))));
+  words = fixVerbSpelling(words);
+  return words.length === 0 ? null : { kind: "words", words };
+}
+
+/**
+ * True when the phrase names "the other screen" and the context does not yet say which screen the user is on, so the
+ * caller should find that out and parse again. Typed text never names a screen.
+ */
+export function needsCurrentScreen(text: string, ctx: GrammarContext): boolean {
+  if (ctx.currentScreen !== undefined || ctx.screens < 2) return false;
+  const prepared = prepare(text);
+  if (prepared?.kind !== "words") return false;
+  return parseScreenRef(prepared.words, ctx.screens, ctx.layout)?.screen === "other";
+}
+
 /**
  * Turns a transcript into steps, a meta command, or null. Order matters: meta, numbers, pointer phrases, named
  * shortcuts and keys, scroll, window, type, show/hide numbers, focus, open, click, bare screen.
  */
 export function parseCommand(text: string, ctx: GrammarContext): Parsed | null {
-  let toks = stripLeadingFillers(tokenise(text));
-  if (toks.length === 0) return null;
-
-  // Typed text is the user's own words: no fixes, no screen reference, no repeat collapsing.
-  if (TYPE_VERBS.has(toks[0]!.norm)) return finish(typeSteps(toks));
-
-  toks = stripTrailingFillers(toks).filter((t) => !HESITATIONS.has(t.norm));
-  let words = applyPhraseFixes(collapseRepeat(fixVerbSpelling(toWords(toks))));
-  words = fixVerbSpelling(words);
-  if (words.length === 0) return null;
+  const prepared = prepare(text);
+  if (prepared === null) return null;
+  if (prepared.kind === "typed") return finish(typeSteps(prepared.toks));
+  const { words } = prepared;
 
   const meta = metaOf(
     words.filter((w) => !FILLER_DETERMINERS.has(w)),
@@ -489,12 +519,14 @@ export function parseCommand(text: string, ctx: GrammarContext): Parsed | null {
   );
   if (meta) return meta;
 
-  const ref = parseScreenRef(words, ctx.screens);
-  if (ref && ref.screen !== "other") {
+  const ref = parseScreenRef(words, ctx.screens, ctx.layout);
+  // "The other screen" is only a screen once the screen the user is on is known.
+  const screen = ref === null ? null : ref.screen === "other" ? otherScreen(ctx.currentScreen, ctx.screens) : ref.screen;
+  if (ref && screen !== null) {
     const restWords = fixVerbSpelling(ref.rest.map((w) => normalise(w)).filter((w) => w.length > 0));
-    if (restWords.length === 0 || isMoveToScreenVerb(restWords)) return finish([{ op: "focusScreen", screen: ref.screen }]);
+    if (restWords.length === 0 || isMoveToScreenVerb(restWords)) return finish([{ op: "focusScreen", screen }]);
     const steps = core(restWords, ctx);
-    if (steps !== null) return finish(withScreen(steps, ref.screen));
+    if (steps !== null) return finish(withScreen(steps, screen));
     // Not a command once the screen words are gone: they may be part of a name ("click screen two").
   }
   return finish(core(words, ctx));

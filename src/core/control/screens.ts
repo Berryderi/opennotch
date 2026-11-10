@@ -53,7 +53,16 @@ const OTHER_QUALIFIERS: ReadonlySet<string> = new Set(["other", "another"]);
 const MAIN_QUALIFIERS: ReadonlySet<string> = new Set(["main", "primary"]);
 
 /** Screens as laid out, used only to resolve "left" and "right" exactly. */
-type Layout = readonly Pick<ScreenInfo, "number" | "bounds">[];
+export type Layout = readonly Pick<ScreenInfo, "number" | "bounds">[];
+
+/**
+ * The screen "the other screen" means when the user is on `current`: with two screens the one they are not on; with
+ * more, the next one, back to 1 after the last. Null when there is no other screen or `current` is not a screen.
+ */
+export function otherScreen(current: number | undefined, count: number): number | null {
+  if (current === undefined || !Number.isInteger(current) || count < 2 || current < 1 || current > count) return null;
+  return (current % count) + 1;
+}
 
 function edgeScreen(layout: Layout, side: "left" | "right"): number {
   const sorted = [...layout].sort((a, b) => a.bounds.x - b.bounds.x);

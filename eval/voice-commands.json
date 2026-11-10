@@ -68,7 +68,7 @@
   { "say": "click 12", "ctx": { "numbersShown": false }, "want": { "kind": "steps", "steps": [{ "op": "click", "what": "12", "button": "left" }] } },
   { "say": "type hello world", "want": { "kind": "steps", "steps": [{ "op": "type", "text": "hello world" }] } },
   { "say": "Type Hello World.", "want": { "kind": "steps", "steps": [{ "op": "type", "text": "Hello World" }] } },
-  { "say": "write thanks for your help", "want": { "kind": "steps", "steps": [{ "op": "type", "text": "thanks for your help" }] } },
+  { "say": "write thanks for your help", "want": null },
   { "say": "dictate meet at 10:30 tomorrow", "want": { "kind": "steps", "steps": [{ "op": "type", "text": "meet at 10:30 tomorrow" }] } },
   { "say": "type hello world and press enter", "want": { "kind": "steps", "steps": [{ "op": "type", "text": "hello world" }, { "op": "press", "keys": "enter" }] } },
   { "say": "Type hello world and press enter.", "want": { "kind": "steps", "steps": [{ "op": "type", "text": "hello world" }, { "op": "press", "keys": "enter" }] } },

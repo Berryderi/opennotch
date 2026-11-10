@@ -3,7 +3,7 @@
 // untrusted: every plan is re-checked in code before it is returned, and a plan with anything wrong is dropped whole.
 // Pure: no node, electron or DOM imports; the model is injected as a `Brain`.
 import type { Brain } from "./brain";
-import { parseScreenRef } from "./screens";
+import { parseScreenRef, type Layout } from "./screens";
 import { KEY_CHORDS, MAX_SCREEN, MAX_STEPS, parseSteps, type Step } from "./steps";
 import { normalise, numberFromWords, typedTextFromUtterance } from "./text";
 
@@ -26,7 +26,8 @@ const PRONOUNS: ReadonlySet<string> = new Set(["that", "it", "this", "them", "th
 /** Words that make a delete or backspace press a thing the user actually asked for. */
 const ERASE_WORDS: readonly string[] = ["delete", "backspace", "erase", "remove", "clear"];
 
-export type PlanContext = { screens: number; head: boolean };
+/** `layout`: the numbered screens, so "left screen" is the one that is on the left, not screen 1. */
+export type PlanContext = { screens: number; head: boolean; layout?: Layout };
 
 export type PlanRejection =
   | "bad_reply" // not {"steps": [...]}
@@ -130,19 +131,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 interface ScreenMentions {
-  /** Screens the user named by number (or "first".."ninth", "left", "right" as best guessed without a layout). */
+  /** Screens the user named by number (or "first".."ninth", "left", "right": exact with a layout, guessed without). */
   numbers: Set<number>;
   /** "screen five" when there are only two: the user named a screen that does not exist. */
   outOfRange: boolean;
 }
 
 /** Which screens the utterance names, found anywhere in it (not only at the start or end). */
-function screenMentions(text: string, count: number): ScreenMentions {
+function screenMentions(text: string, count: number, layout: Layout | undefined): ScreenMentions {
   const words = normalise(text).split(" ").filter((w) => w.length > 0);
   const numbers = new Set<number>();
   let outOfRange = false;
   for (let i = 0; i < words.length; i += 1) {
-    const ref = parseScreenRef(words.slice(i), count);
+    const ref = parseScreenRef(words.slice(i), count, layout);
     if (ref && typeof ref.screen === "number") numbers.add(ref.screen);
     if (NOUNS.has(words[i]!)) {
       const next = words[i + 1] === "number" ? words[i + 2] : words[i + 1];
@@ -217,7 +218,7 @@ export function validatePlan(raw: unknown, utterance: string, ctx: PlanContext):
   if (raw.steps.length > MAX_STEPS) return { ok: false, reason: "invalid" };
 
   const count = Math.max(1, Math.floor(ctx.screens));
-  const mentions = screenMentions(utterance, count);
+  const mentions = screenMentions(utterance, count, ctx.layout);
   if (mentions.outOfRange) return { ok: false, reason: "screen" };
 
   const rawSteps: Record<string, unknown>[] = [];
