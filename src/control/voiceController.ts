@@ -70,7 +70,8 @@ export interface VoiceControllerDeps {
   createOverlay(screen: ScreenInfo, role: VoiceOverlayRole, onFailed: (error: string) => void): VoiceOverlayPort;
   spawnHelper(): HelperProcess;
   transcribe(samples: Float32Array): Promise<string>;
-  speechModel: { ready(): boolean; download(): Promise<void> };
+  /** `warm`: starts loading the model, so the first command is not kept waiting for it. */
+  speechModel: { ready(): boolean; download(): Promise<void>; warm?(): void };
   /** The local AI; null when the user switched it off. */
   brain: VoiceBrain | null;
   open(what: string): Promise<OpenResult>;
@@ -384,6 +385,8 @@ export class VoiceController {
   private beginListening(s: Session): void {
     s.listening = true;
     s.lastCommandAt = this.deps.now();
+    // Loading takes about a second, and longer on a busy PC: do it now, not when the first phrase ends.
+    this.deps.speechModel.warm?.();
     s.listener = new UtteranceListener({
       transcribe: (samples) => this.deps.transcribe(samples),
       now: () => this.deps.now(),

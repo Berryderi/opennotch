@@ -178,6 +178,7 @@ function rig(options: RigOptions = {}) {
   const pointerCommands: string[] = [];
   let cancelledCue = 0;
   const download = { resolve: () => {}, reject: (_e: Error) => {}, calls: 0 };
+  const warmed = { n: 0 };
   let speechReady = options.speechReady ?? true;
   const screens = options.screens ?? SCREENS;
 
@@ -222,6 +223,7 @@ function rig(options: RigOptions = {}) {
       return next ?? "";
     },
     speechModel: {
+      warm: () => void warmed.n++,
       ready: () => speechReady,
       download: () =>
         new Promise<void>((resolve, reject) => {
@@ -271,7 +273,7 @@ function rig(options: RigOptions = {}) {
 
   const logged = () => JSON.stringify(events);
   const written = () => procs.flatMap((p) => p.written);
-  return { controller, timers, events, overlays, procs, transcripts, changes, notices, opened, brainCalls, download, pointerCommands, logged, written, start, say, cancelledCue: () => cancelledCue, helped: () => helped };
+  return { controller, timers, events, overlays, procs, transcripts, changes, notices, opened, brainCalls, download, warmed, pointerCommands, logged, written, start, say, cancelledCue: () => cancelledCue, helped: () => helped };
 }
 
 describe("turning on and off", () => {
@@ -376,6 +378,18 @@ describe("turning on and off", () => {
 });
 
 describe("the speech model", () => {
+  it("starts loading as the microphone opens, so the first command does not wait for it", async () => {
+    const r = rig();
+    await r.start();
+    expect(r.warmed.n).toBe(1);
+    const missing = rig({ speechReady: false });
+    await missing.start();
+    expect(missing.warmed.n).toBe(0); // nothing to load until the download is in
+    missing.download.resolve();
+    await settle();
+    expect(missing.warmed.n).toBe(1);
+  });
+
   it("downloads a missing one first, with the pill saying so, and opens the microphone only when it is in", async () => {
     const r = rig({ speechReady: false });
     await r.start();

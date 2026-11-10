@@ -587,7 +587,7 @@ async function start(): Promise<void> {
           throw err;
         }
       },
-      speechModel: { ready: () => modelReady(voiceDir), download: () => startVoiceDownload() },
+      speechModel: { ready: () => modelReady(voiceDir), download: () => startVoiceDownload(), warm: () => voice.warm() },
       get brain() {
         return voiceBrain();
       },
