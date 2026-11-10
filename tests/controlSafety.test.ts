@@ -58,7 +58,7 @@ describe("isRiskyName", () => {
 describe("REFUSALS", () => {
   const SPEC_CODES = [
     "elevated", "blocked", "changed", "password", "gone", "not_found", "unsure_open", "none_open", "launch_failed",
-    "no_window", "cancelled", "mouse", "timeout", "helper", "not_understood", "no_pointer",
+    "no_window", "cancelled", "mouse", "timeout", "helper", "not_understood", "no_pointer", "moved", "unreadable",
   ];
 
   it("has exactly the spec's codes, each with a short plain pill text", () => {
