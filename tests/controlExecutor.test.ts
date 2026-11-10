@@ -126,7 +126,7 @@ function rig(options: { head?: boolean } = {}) {
   const logs: string[] = [];
   const pointerCommands: { command: CursorCommand; heardAt: number }[] = [];
   const state = {
-    open: { status: "launched", count: 1 } as OpenResult,
+    open: { status: "launched", count: 1, inBrowser: false } as OpenResult,
     ground: ((_t: string, els: UiElement[]) => ({ kind: "one", index: els.length > 0 ? 0 : 0, by: "name" })) as (t: string, e: UiElement[]) => GroundResult,
     pointerReady: true,
     helps: 0,
@@ -334,6 +334,8 @@ describe("open, then a step that needs the app's window", () => {
 
   it("takes the front window when the launch changed its title (a new tab in the browser that was in front)", async () => {
     const r = rig();
+    r.state.open = { status: "launched", count: 1, inBrowser: true };
+    r.helper.wins[0]!.process = "chrome";
     r.helper.onWindows = (n) => {
       if (n >= 2) r.helper.wins[0]!.title = "A new page";
     };
@@ -343,6 +345,23 @@ describe("open, then a step that needs the app's window", () => {
     await r.tick(2000);
     expect(await promise).toEqual({ ok: true });
     expect(r.helper.typed).toEqual([{ text: "lofi", hwnd: 1 }]);
+  });
+
+  it("never takes a front window that only renamed itself for an app launch, or for a page when it is not Chrome", async () => {
+    // Discord in front adds "(1)" to its title while Notepad is still starting: the note must not go to Discord.
+    for (const [open, process] of [[{ status: "launched", count: 1, inBrowser: false }, "chrome"], [{ status: "launched", count: 1, inBrowser: true }, "Discord.exe"]] as const) {
+      const r = rig();
+      r.state.open = open;
+      r.helper.wins[0]!.process = process;
+      r.helper.onWindows = (n) => {
+        if (n >= 2) r.helper.wins[0]!.title = "(1) Discord";
+      };
+      const { promise } = r.start([{ op: "open", what: "notepad" }, { op: "type", text: "my note" }, { op: "press", keys: "enter" }]);
+      await r.tick(OPEN_WINDOW_WAIT_MS + 1000);
+      expect(await promise).toEqual({ ok: false, reason: "no_window" });
+      expect(r.helper.typed).toEqual([]);
+      expect(r.helper.keyed).toEqual([]);
+    }
   });
 
   it("stops with no_window when nothing new shows up, and never types into the window that was in front", async () => {

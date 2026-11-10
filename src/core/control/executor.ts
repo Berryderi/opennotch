@@ -23,7 +23,8 @@ export interface ControlUi {
 }
 export type Outcome = { ok: true } | { ok: false; reason: string }; // reason: a fixed code, never screen text
 
-export type OpenResult = { status: "launched"; count: number } | { status: "unsure" } | { status: "none" } | { status: "failed" };
+/** `inBrowser`: everything launched was a website or page, so it may have opened as a new tab in a Chrome window. */
+export type OpenResult = { status: "launched"; count: number; inBrowser: boolean } | { status: "unsure" } | { status: "none" } | { status: "failed" };
 
 export interface ExecutorPorts {
   helper: ControlHelperPort;
@@ -137,6 +138,11 @@ interface Numbered extends ClickTarget {
  */
 function needsConfirm(element: Pick<UiElement, "name" | "cut">): boolean {
   return element.cut === true || isRiskyName(element.name);
+}
+
+/** Chrome's windows (the helper sends the process name without ".exe"; either form is accepted). */
+function isChrome(win: WindowInfo): boolean {
+  return win.process.toLowerCase().replace(/\.exe$/, "") === "chrome";
 }
 
 function centre(rect: Rect): Point {
@@ -442,7 +448,7 @@ export class Executor {
       await this.sleep(s, OPEN_SETTLE_MS);
       return;
     }
-    const win = await this.openedWindow(s, before);
+    const win = await this.openedWindow(s, before, result.inBrowser);
     if (!win) {
       // Never carry on against the window that was in front before the launch.
       if (follow) throw new Stop("no_window");
@@ -459,8 +465,10 @@ export class Executor {
    * The window a launch produced, looked for every OPEN_POLL_MS up to OPEN_WINDOW_WAIT_MS: a window that was not
    * there before; else another window that has come to the front and stayed there (an app that reused its window);
    * else, after OPEN_SAME_WINDOW_MS, the same front window with a new title (a new tab). Null when nothing changed.
+   * The new-title rule holds only for a page launch into a Chrome window: chat apps, players and terminals rename
+   * themselves on their own, and text meant for the launched app must never go to one of them.
    */
-  private async openedWindow(s: Session, before: WindowInfo[]): Promise<WindowInfo | null> {
+  private async openedWindow(s: Session, before: WindowInfo[], inBrowser: boolean): Promise<WindowInfo | null> {
     const known = new Set(before.map((w) => w.hwnd));
     const frontBefore = before.find((w) => w.foreground);
     let lastFront: number | null = null;
@@ -474,7 +482,7 @@ export class Executor {
         lastFront = front.hwnd;
       } else {
         lastFront = null;
-        if (front && front.title !== frontBefore?.title && waited >= OPEN_SAME_WINDOW_MS) return front;
+        if (inBrowser && front && isChrome(front) && front.title !== frontBefore?.title && waited >= OPEN_SAME_WINDOW_MS) return front;
       }
       await this.sleep(s, OPEN_POLL_MS);
     }

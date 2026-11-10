@@ -549,7 +549,8 @@ async function start(): Promise<void> {
       const outcomes = launchAll(targets, chromeExe, quiet, (cmd) => spawnDetached(cmd, () => log.error("control_spawn_failed", {})));
       const launched = outcomes.filter((o) => o.ok).length;
       log.info("control_open", { items: resolutions.length, launched, failed: outcomes.length - launched });
-      return launched > 0 ? { status: "launched", count: launched } : { status: "failed" };
+      const inBrowser = targets.every((t) => t.entry.launch.type === "website" || t.entry.launch.type === "page");
+      return launched > 0 ? { status: "launched", count: launched, inBrowser } : { status: "failed" };
     } catch (err) {
       log.error("control_open_failed", { error: String(err) });
       return { status: "failed" };

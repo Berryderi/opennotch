@@ -238,7 +238,7 @@ function rig(options: RigOptions = {}) {
     brain,
     open: async (what): Promise<OpenResult> => {
       opened.push(what);
-      return { status: "launched", count: 1 };
+      return { status: "launched", count: 1, inBrowser: false };
     },
     pointerCommand: options.head ? (command) => (pointerCommands.push(command), true) : undefined,
     cancelPointerCue: options.head ? () => void cancelledCue++ : undefined,

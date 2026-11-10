@@ -177,7 +177,7 @@ class Desktop {
     };
     if (this.spawnDelayMs === 0) make();
     else if (Number.isFinite(this.spawnDelayMs)) this.after(this.spawnDelayMs, make);
-    return { status: "launched", count: 1 };
+    return { status: "launched", count: 1, inBrowser: false };
   }
 
   // ----- the commands the helper wire protocol maps to -----
