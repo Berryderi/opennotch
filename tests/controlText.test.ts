@@ -85,10 +85,27 @@ describe("stripFillers", () => {
 });
 
 describe("typedTextFromUtterance (guardrail 4)", () => {
-  it("accepts the words the user said, ignoring case and punctuation", () => {
-    expect(typedTextFromUtterance("Hello, world!", "type hello world")).toBe(true);
+  it("accepts the words the user said, ignoring case, with the punctuation that was heard", () => {
+    expect(typedTextFromUtterance("Hello World", "type hello world")).toBe(true);
     expect(typedTextFromUtterance("hello world", "Type hello world and press enter")).toBe(true);
     expect(typedTextFromUtterance("github.com", "type github.com")).toBe(true);
+    expect(typedTextFromUtterance("Hello, world", "Type hello, world")).toBe(true);
+  });
+
+  it("rejects characters that were never heard, even next to words that were (what is typed is checked, not a cleaned copy)", () => {
+    expect(typedTextFromUtterance("Hello, world!", "type hello world")).toBe(false);
+    expect(typedTextFromUtterance("hello; world", "type hello world")).toBe(false);
+    expect(typedTextFromUtterance("hello | world", "type hello world")).toBe(false);
+    expect(typedTextFromUtterance("hello world && x", "type hello world")).toBe(false);
+    expect(typedTextFromUtterance("$(hello) world", "type hello world")).toBe(false);
+  });
+
+  it("rejects line breaks, tabs and other control characters (a line break would press Enter)", () => {
+    expect(typedTextFromUtterance("hello\nworld", "type hello world")).toBe(false);
+    expect(typedTextFromUtterance("hello world\r\n", "type hello world")).toBe(false);
+    expect(typedTextFromUtterance("hello\tworld", "type hello world")).toBe(false);
+    expect(typedTextFromUtterance("hello\u0000world", "type hello world")).toBe(false);
+    expect(typedTextFromUtterance("hello\u0085world", "type hello world")).toBe(false);
   });
 
   it("accepts a subset of words in the same order", () => {

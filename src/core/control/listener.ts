@@ -38,6 +38,13 @@ const ENDPOINTER_WINDOW_MS = 20;
 const ENDPOINTER_PRE_ROLL_MS = 300;
 const ENDPOINTER_TAIL_MS = 300;
 
+/**
+ * Quiet left either side of the speech handed to the recogniser. The speech model hears nothing in a short phrase
+ * that sits in too much silence: on 94 synthetic command phrases it lost 0-2 with 150 ms either side, 0-6 with the
+ * endpointer's 300 ms, and 28-41 with 1 s (measured 2026-11-09, docs/superpowers/specs/2026-11-09-voice-control-TODO.md).
+ */
+const ASR_PAD_MS = 150;
+
 /** Loudness above which a 20 ms stretch counts as someone speaking, for the on-screen cue only. */
 const SPEAKING_RMS = 0.01;
 /** The cue stays on through the dips between syllables for this long. */
@@ -115,13 +122,21 @@ export class UtteranceListener {
       ? finishPos
       : finishPos - (Math.ceil(this.pauseMs / ENDPOINTER_WINDOW_MS) * WINDOW_SAMPLES - samplesOf(ENDPOINTER_TAIL_MS));
     const startPos = endPos - phrase.length;
-    const onsetPos = Math.min(endPos, startPos + this.preRollSamples(startPos));
+    const lead = Math.min(phrase.length, this.preRollSamples(startPos));
+    const onsetPos = Math.min(endPos, startPos + lead);
     const speechEndPos = wasCut ? endPos : endPos - samplesOf(ENDPOINTER_TAIL_MS);
     // The newest audio is `batchEnd`, which arrived at `arrivedAt`; anything earlier is that much older.
     const timeOf = (pos: number) => arrivedAt - msOf(batchEnd - pos);
     this.lastFinish = finishPos;
     this.lastFinishWasCut = wasCut;
-    this.recognise(phrase, { startedAt: timeOf(onsetPos), endedAt: Math.max(timeOf(speechEndPos), timeOf(onsetPos)) });
+    // The phrase is [quiet kept from before][speech][tail]: both ends are known, so the quiet is cut by position.
+    const keep = samplesOf(ASR_PAD_MS);
+    const tail = wasCut ? 0 : samplesOf(ENDPOINTER_TAIL_MS);
+    const from = Math.max(0, lead - keep);
+    const to = Math.max(from, phrase.length - Math.max(0, tail - keep));
+    // slice(), not subarray(): the speech worker is sent the samples, and a view would carry the whole phrase.
+    const tight = from === 0 && to === phrase.length ? phrase : phrase.slice(from, to);
+    this.recognise(tight, phrase, { startedAt: timeOf(onsetPos), endedAt: Math.max(timeOf(speechEndPos), timeOf(onsetPos)) });
   }
 
   /**
@@ -138,20 +153,28 @@ export class UtteranceListener {
     return Math.round(full / 2);
   }
 
-  private recognise(samples: Float32Array, times: { startedAt: number; endedAt: number }): void {
+  /** `samples`: the tightly trimmed phrase. `wider`: the same phrase with the endpointer's full padding, for one retry. */
+  private recognise(samples: Float32Array, wider: Float32Array, times: { startedAt: number; endedAt: number }): void {
     const generation = this.generation;
     const began = this.deps.now();
     const audioMs = Math.round(msOf(samples.length));
-    let recognition: Promise<string>;
-    try {
-      recognition = this.deps.transcribe(samples);
-    } catch (err) {
-      recognition = Promise.reject(err);
-    }
-    const settled = recognition.then(
-      (text) => ({ ok: true as const, text }),
-      (err: unknown) => ({ ok: false as const, error: err instanceof Error ? err.name : "unknown" }),
-    );
+    const transcribe = (audio: Float32Array): Promise<string> => {
+      try {
+        return this.deps.transcribe(audio);
+      } catch (err) {
+        return Promise.reject(err);
+      }
+    };
+    const settled = transcribe(samples)
+      .then(async (first) => {
+        if (first.trim() !== "" || wider.length <= samples.length || generation !== this.generation) return { text: first, retried: false };
+        // Nothing heard: one more try with more quiet around it, which brings back some one-word commands.
+        return { text: await transcribe(wider), retried: true };
+      })
+      .then(
+        (heard) => ({ ok: true as const, ...heard }),
+        (err: unknown) => ({ ok: false as const, error: err instanceof Error ? err.name : "unknown" }),
+      );
     // Recognition starts at once (the speech worker queues its own jobs); only delivery waits its turn.
     this.delivery = this.delivery.then(async () => {
       const result = await settled;
@@ -163,7 +186,7 @@ export class UtteranceListener {
       }
       const text = result.text.trim();
       if (text === "") return;
-      this.deps.log.info("control_heard", { audioMs, recogniseMs: Math.max(0, this.deps.now() - began), chars: text.length });
+      this.deps.log.info("control_heard", { audioMs, recogniseMs: Math.max(0, this.deps.now() - began), chars: text.length, retried: result.retried });
       try {
         this.deps.onUtterance({ text, ...times });
       } catch (err) {

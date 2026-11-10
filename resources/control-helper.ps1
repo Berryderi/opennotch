@@ -89,7 +89,7 @@ public static class ControlHelper {
   const uint GA_ROOT = 2, GW_OWNER = 4;
   const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000, TOKEN_QUERY = 0x0008;
   const int GWL_EXSTYLE = -20;
-  const int WS_EX_TOOLWINDOW = 0x00000080, WS_EX_APPWINDOW = 0x00040000;
+  const int WS_EX_TOOLWINDOW = 0x00000080, WS_EX_APPWINDOW = 0x00040000, WS_EX_TRANSPARENT = 0x00000020;
   const int DWMWA_CLOAKED = 14, DWMWA_EXTENDED_FRAME_BOUNDS = 9;
   const int SW_MAXIMIZE = 3, SW_MINIMIZE = 6, SW_RESTORE = 9;
   const uint WM_CLOSE = 0x0010;
@@ -393,7 +393,8 @@ public static class ControlHelper {
     POINT at; at.X = Int(a[2]); at.Y = Int(a[3]);
     INPUT[] inputs = ButtonInputs(a[4]);
     if (inputs == null) return Fail(id, "bad");
-    if (AboveUs(at)) return Fail(id, "elevated");
+    string refused = PointRefuse(at);
+    if (refused != null) return Fail(id, refused);
     if (!SetCursorPos(at.X, at.Y)) return Fail(id, "blocked");
     return Send(id, inputs);
   }
@@ -403,7 +404,8 @@ public static class ControlHelper {
     if (inputs == null) return Fail(id, "bad");
     POINT at;
     if (!GetCursorPos(out at)) return Fail(id, "blocked");
-    if (AboveUs(at)) return Fail(id, "elevated");
+    string refused = PointRefuse(at);
+    if (refused != null) return Fail(id, refused);
     return Send(id, inputs);
   }
 
@@ -416,7 +418,8 @@ public static class ControlHelper {
     else { at.X = 0; at.Y = 0; notches = Int(a[3]); }
     if (notches == 0 || Math.Abs(notches) > MAX_NOTCHES) return Fail(id, "bad");
     if (!move && !GetCursorPos(out at)) return Fail(id, "blocked");
-    if (AboveUs(at)) return Fail(id, "elevated");
+    string refused = PointRefuse(at);
+    if (refused != null) return Fail(id, refused);
     if (move && !SetCursorPos(at.X, at.Y)) return Fail(id, "blocked");
     return Send(id, new INPUT[] { Mouse(MOUSEEVENTF_WHEEL, notches * WHEEL_DELTA) });
   }
@@ -550,12 +553,17 @@ public static class ControlHelper {
 
   // UIPI: Windows silently drops input sent to a window of a higher integrity level (an admin window), so it is
   // refused here instead, where the launcher can say so.
-  static bool AboveUs(POINT at) {
+  // The mouse's gate, to match Refuse and InputBlock for the keyboard: null when a click or scroll may go to what
+  // is at `at`. The launcher's own windows (the home window with its AI switch, the launcher bar) are "blocked", so
+  // neither speech nor the AI can change the launcher's settings by clicking them. Its click-through overlays cover
+  // every screen and pass the mouse on: they are not what is at the point, so one that turns up here is let through.
+  static string PointRefuse(POINT at) {
     IntPtr window = GetAncestor(WindowFromPoint(at), GA_ROOT);
-    if (window == IntPtr.Zero) return false;
+    if (window == IntPtr.Zero) return null;
     uint pid;
     GetWindowThreadProcessId(window, out pid);
-    return Above(pid);
+    if (pid == ownerPid || pid == ownPid) return (GetWindowLong(window, GWL_EXSTYLE) & WS_EX_TRANSPARENT) != 0 ? null : "blocked";
+    return Above(pid) ? "elevated" : null;
   }
 
   static bool Above(uint pid) {

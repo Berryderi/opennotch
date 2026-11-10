@@ -130,6 +130,10 @@ export function stripFillers(text: string): string {
  * Guardrail 4: true when every word of `text` (normalised) appears in `utterance` (normalised), in the same order.
  * Empty text is false. The words may be spread out ("type hello and press enter" contains "hello"), so a plan can
  * drop words but never add one the user did not say.
+ *
+ * The words are compared on a cleaned copy, but what gets typed is `text` itself. So `text` is checked too: no
+ * control characters (a line break would press Enter), and every character of it that is not a space must be in
+ * what was heard, in order, ignoring case. A plan cannot slip ";", "|" or a line break in beside the user's words.
  */
 export function typedTextFromUtterance(text: string, utterance: string): boolean {
   const wanted = normalise(text);
@@ -141,5 +145,18 @@ export function typedTextFromUtterance(text: string, utterance: string): boolean
     if (at >= heard.length) return false;
     at += 1;
   }
+  if (CONTROL_CHARACTER.test(text)) return false;
+  const said = utterance.toLowerCase();
+  let from = 0;
+  for (const character of text.toLowerCase()) {
+    if (character === " ") continue;
+    const found = said.indexOf(character, from);
+    if (found < 0) return false;
+    from = found + character.length;
+  }
   return true;
 }
+
+/** C0 controls, DEL and the C1 controls: none of them is something a person says, and several act as keys. */
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARACTER = /[\u0000-\u001f\u007f-\u009f]/;
