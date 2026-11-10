@@ -21,6 +21,9 @@ await Promise.all([
   build({ ...common, entryPoints: ["src/renderer/capture-worklet.ts"], outfile: "dist/gaze/capture-worklet.js", platform: "browser", format: "iife", target: "chrome130" }),
   build({ ...node, entryPoints: ["src/gaze/aimPreload.ts"], outfile: "dist/gazeAimPreload.js" }),
   build({ ...common, entryPoints: ["src/gaze/page/aim.ts"], outfile: "dist/gaze/aim.js", platform: "browser", format: "iife", target: "chrome130" }),
+  // Voice control's overlay page (served as gaze://app/voice.html from the control session; no MediaPipe in this bundle).
+  build({ ...node, entryPoints: ["src/control/preload.ts"], outfile: "dist/controlPreload.js" }),
+  build({ ...common, entryPoints: ["src/control/page/voice.ts"], outfile: "dist/gaze/voice.js", platform: "browser", format: "iife", target: "chrome130" }),
 ]);
 await mkdir("dist/renderer", { recursive: true });
 await cp("src/renderer/popup.html", "dist/renderer/popup.html");
@@ -30,3 +33,5 @@ await cp("src/gaze/page/overlay.css", "dist/gaze/overlay.css");
 await cp("src/gaze/page/cursor.html", "dist/gaze/cursor.html");
 await cp("src/gaze/page/aim.html", "dist/gaze/aim.html");
 await cp("src/gaze/page/aim.css", "dist/gaze/aim.css");
+await cp("src/control/page/voice.html", "dist/gaze/voice.html");
+await cp("src/control/page/voice.css", "dist/gaze/voice.css");
