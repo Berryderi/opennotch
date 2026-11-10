@@ -116,7 +116,7 @@ public static class ControlHelper {
   const int FOCUS_READ_RETRY_MS = 40;
   // A hit test names the element at the point and the clickable things around it: this many, this far up.
   const int MAX_HIT_NAMES = 8;
-  const int MAX_HIT_DEPTH = 12;
+  const int MAX_HIT_DEPTH = 64;
   const string CONTROL_TYPE_PREFIX = "ControlType.";
 
   // The only key chords this helper presses. The launcher checks the same list (KEY_CHORDS in steps.ts) and a
@@ -424,12 +424,15 @@ public static class ControlHelper {
     try {
       AutomationElement e = AutomationElement.FromPoint(new System.Windows.Point(at.X, at.Y));
       TreeWalker walker = TreeWalker.ControlViewWalker;
-      for (int depth = 0; e != null && depth < MAX_HIT_DEPTH && count < MAX_HIT_NAMES; depth++) {
+      bool ended = false;
+      for (int depth = 0; depth < MAX_HIT_DEPTH; depth++) {
+        if (e == null) { ended = true; break; }
         AutomationElement.AutomationElementInformation info = e.Current;
         if (info.ProcessId == (int)ownerPid || info.ProcessId == (int)ownPid) return Fail(id, "blocked");
-        if (info.ControlType == ControlType.Window) break;
+        if (info.ControlType == ControlType.Window) { ended = true; break; }
         string name = info.Name;
-        if ((depth == 0 || ClickableTypes.Contains(info.ControlType)) && !String.IsNullOrWhiteSpace(name)) {
+        if ((depth == 0 || Activates(e, info)) && !String.IsNullOrWhiteSpace(name)) {
+          if (count >= MAX_HIT_NAMES) break;
           if (name.Length > MAX_TEXT) cut = true;
           if (count > 0) names.Append(',');
           names.Append(Quote(name));
@@ -437,11 +440,21 @@ public static class ControlHelper {
         }
         e = walker.GetParent(e);
       }
+      // The walk stopped before it reached the window (too deep, or more names than fit): what was not read may
+      // be risky, so the launcher is told the names are incomplete and asks before it clicks.
+      if (!ended) cut = true;
     } catch (Exception) {
       // What is there could not be read: the launcher must not click on a guess.
       return Fail(id, "blocked");
     }
     return "{\"id\":" + id + ",\"ok\":true,\"hwnd\":" + root.ToInt64().ToString(CultureInfo.InvariantCulture) + ",\"names\":[" + names + "],\"cut\":" + Bool(cut) + "}";
+  }
+
+  // Something a click inside it can activate: the kinds a scan lists as clickable, a text box, or anything that
+  // can be invoked. Panes, groups and documents are left out (a page's title is not what gets clicked).
+  static bool Activates(AutomationElement e, AutomationElement.AutomationElementInformation info) {
+    if (ClickableTypes.Contains(info.ControlType) || info.ControlType == ControlType.Edit) return true;
+    return (bool)e.GetCurrentPropertyValue(AutomationElement.IsInvokePatternAvailableProperty);
   }
 
   // The top-level window a click at the point would reach. The launcher's click-through overlays cover every

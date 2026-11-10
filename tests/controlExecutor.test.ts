@@ -573,6 +573,31 @@ describe("click", () => {
     expect(late.helper.clicks).toEqual([]);
   });
 
+  it("a confirm counts only for what it was asked about: something else there by click time ends the run", async () => {
+    // Confirmed "Delete draft", but the point now holds another button.
+    const r = rig();
+    withButtons(r, ["Delete draft"]);
+    const { promise } = r.start([{ op: "click", what: "delete draft", button: "left" }]);
+    await r.tick(1000);
+    r.helper.hitReply = () => ({ ok: true, hwnd: 1, names: ["Delete account"], cut: false });
+    r.exec.confirm();
+    await r.tick(CUE_MS + 10);
+    expect(await promise).toEqual({ ok: false, reason: "changed" });
+    expect(r.helper.clicks).toEqual([]);
+
+    // Asked late about "Pay now"; by the time the yes came, something else again is there.
+    const late = rig();
+    withButtons(late, ["Next"]);
+    late.helper.hitReply = () => ({ ok: true, hwnd: 1, names: ["Pay now"], cut: false });
+    const waiting = late.start([{ op: "click", what: "next", button: "left" }]);
+    await late.tick(CUE_MS + 100);
+    late.helper.hitReply = () => ({ ok: true, hwnd: 1, names: ["Transfer all"], cut: false });
+    late.exec.confirm();
+    await late.tick(10);
+    expect(await waiting.promise).toEqual({ ok: false, reason: "changed" });
+    expect(late.helper.clicks).toEqual([]);
+  });
+
   it("a confirmed risky click is not asked about twice", async () => {
     const r = rig();
     withButtons(r, ["Delete account"]);

@@ -121,6 +121,8 @@ interface Session {
 /** Something chosen to be clicked: where it is, the window it was read from, and whether it needs "confirm". */
 interface ClickTarget {
   rect: Rect;
+  /** Kept in memory to check the thing is still there at click time; never logged or shown. */
+  name: string;
   hwnd: number;
   risky: boolean;
 }
@@ -304,7 +306,7 @@ export class Executor {
   }
 
   private target(hwnd: number, element: UiElement): ClickTarget {
-    return { rect: element.rect, hwnd, risky: needsConfirm(element) };
+    return { rect: element.rect, name: element.name, hwnd, risky: needsConfirm(element) };
   }
 
   // ---------- the steps ----------
@@ -563,6 +565,7 @@ export class Executor {
    * Risky-name confirm, the ring, the mouse check, then the click. The confirm and the ring take time, and the
    * target was read before them, so right before the click the helper is asked what is at the point now: another
    * window there ends the run ("changed"), and something risky there that was not confirmed is asked about first.
+   * A "confirm" counts only for what it was asked about: if that is no longer what is at the point, the run ends.
    * The click itself is sent for the window the target was read from, and the helper refuses it for any other.
    */
   private async clickElement(s: Session, target: ClickTarget, button: MouseButton): Promise<void> {
@@ -574,9 +577,14 @@ export class Executor {
     }
     await this.ring(s, target.rect);
     const there = await this.hitAt(s, at, target.hwnd);
-    if (!confirmed && (there.cut || there.names.some(isRiskyName))) {
+    if (confirmed) {
+      // The user said yes to this thing by its name: it must still be what the click would reach.
+      if (!there.names.includes(target.name)) throw new Stop("changed");
+    } else if (there.cut || there.names.some(isRiskyName)) {
       await this.askConfirm(s, target.rect);
-      await this.hitAt(s, at, target.hwnd);
+      // The yes was for what was there when it was asked; anything different by now is not what was confirmed.
+      const now = await this.hitAt(s, at, target.hwnd);
+      if (now.cut !== there.cut || now.names.length !== there.names.length || now.names.some((n, i) => n !== there.names[i])) throw new Stop("changed");
     }
     await this.input(s, () => this.ports.helper.click(at, button, target.hwnd));
     this.clearNumbers();

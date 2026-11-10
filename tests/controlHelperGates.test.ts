@@ -72,6 +72,8 @@ describe("control helper: every input path is gated", () => {
     expect(text).toMatch(/Refuse\(root, true\)/);
     expect(text).toMatch(/info\.ProcessId == \(int\)ownerPid \|\| info\.ProcessId == \(int\)ownPid\) return Fail\(id, "blocked"\)/);
     expect(text).toMatch(/catch \(Exception\) \{[^}]*return Fail\(id, "blocked"\);/);
+    // A walk that stopped early (too deep, too many names) says so, and the launcher treats that as risky.
+    expect(text).toMatch(/if \(!ended\) cut = true;/);
   });
 
   it("stays pure ASCII", () => {
