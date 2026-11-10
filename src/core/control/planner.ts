@@ -1,0 +1,274 @@
+// The AI planner: the user's own words -> a short list of steps from the fixed menu (guardrails 1, 2, 4, 5).
+// The model sees only what was said and how many screens there are, never screen content. Whatever it answers is
+// untrusted: every plan is re-checked in code before it is returned, and a plan with anything wrong is dropped whole.
+// Pure: no node, electron or DOM imports; the model is injected as a `Brain`.
+import type { Brain } from "./brain";
+import { parseScreenRef } from "./screens";
+import { KEY_CHORDS, MAX_SCREEN, MAX_STEPS, parseSteps, type Step } from "./steps";
+import { normalise, numberFromWords, typedTextFromUtterance } from "./text";
+
+/** Room for six steps with every field (the spike's longest plan was 92 tokens); a cut-off reply is not parseable. */
+const PLAN_MAX_TOKENS = 400;
+/** Longer than any 15 s phrase the listener can deliver; refusing it keeps the prompt inside the model's context. */
+const MAX_REQUEST_CHARS = 800;
+
+/** The ops the model may emit. Number badges and help are the grammar's: the model never sees the screen. */
+const PLANNER_OPS = ["open", "focus", "focusScreen", "click", "clickHere", "type", "press", "scroll", "window"] as const;
+
+/** Guardrail 5: the Windows key is only for snapping, and that is the `window` step's job. */
+const PLANNER_KEYS: readonly string[] = KEY_CHORDS.filter((k) => !k.startsWith("win+") && k !== "alt+tab");
+
+const PLANNER_KEY_SET: ReadonlySet<string> = new Set(PLANNER_KEYS);
+
+const NOUNS: ReadonlySet<string> = new Set(["screen", "monitor", "display"]);
+/** Typing only a pronoun is the model misreading a command ("copy that" -> type "that"), never a request. */
+const PRONOUNS: ReadonlySet<string> = new Set(["that", "it", "this", "them", "these", "those", "there", "here"]);
+/** Words that make a delete or backspace press a thing the user actually asked for. */
+const ERASE_WORDS: readonly string[] = ["delete", "backspace", "erase", "remove", "clear"];
+
+export type PlanContext = { screens: number; head: boolean };
+
+export type PlanRejection =
+  | "bad_reply" // not {"steps": [...]}
+  | "empty" // the model decided there is nothing to do: a valid answer, not a failure
+  | "too_long"
+  | "bad_op" // an op the planner may not emit
+  | "invalid" // parseSteps refused a step or the count
+  | "screen" // a screen the user did not say, or one that does not exist
+  | "typed_text" // typed words that were not spoken (guardrail 4)
+  | "keys"; // an erase the user did not ask for, or select-all then erase
+
+export type PlanCheck = { ok: true; steps: Step[] } | { ok: false; reason: PlanRejection };
+
+// ---------- prompt and schema ----------
+
+export function plannerSystemPrompt(ctx: PlanContext): string {
+  const screens = Math.max(1, Math.min(MAX_SCREEN, Math.floor(ctx.screens)));
+  const screenLine =
+    screens === 1
+      ? "The PC has 1 screen. Never use a screen number."
+      : `The PC has ${screens} screens, numbered 1 to ${screens}.`;
+  return `You turn one spoken request into steps that control a Windows PC. Reply with JSON {"steps": [...]} and nothing else.
+Each step has "op" and only the fields that op needs:
+- open: start an app, website, game or folder. "what" = its name as the user said it, with obvious speech-recogniser mistakes fixed ("no pad" is "notepad"). "screen" only if the user named a screen.
+- focus: switch to a window that is already open. "what" = app name.
+- focusScreen: make the window on one screen the active one. "screen".
+- click: click a named thing on screen. "what" = the user's words for it. "button" = left, right or double.
+- clickHere: click where the mouse pointer is. "button".
+- type: type text. "text" = the user's own words, copied exactly. Never add or change words.
+- press: press one key or shortcut. "keys" = one of: ${PLANNER_KEYS.join(", ")}.
+- scroll: "direction" up or down; "amount" little, normal, lot, top or bottom.
+- window: act on the active window. "action" = close, minimize, maximize, restore, snapLeft, snapRight or move; move needs "screen".
+Rules:
+- Use as few steps as possible, at most ${MAX_STEPS}.
+- Leave "screen" out entirely unless the user said a screen ("screen two", "second screen"). Never pick one yourself.
+- A request that is a question, asks for facts, news, weather, time, jokes or chat, or needs anything these steps cannot do: reply {"steps": []}. Never guess an app or a site for it.
+- Keys, never typed words: "go back" is alt+left, "go forward" alt+right, "refresh" f5, "copy that" ctrl+c, "paste" ctrl+v, "undo" ctrl+z, "save" ctrl+s, "new tab" ctrl+t, "close the tab" ctrl+w (close window is the window step), "reopen the closed tab" ctrl+shift+t, "next tab" ctrl+tab, "zoom in" ctrl+plus, "zoom out" ctrl+minus, "address bar" ctrl+l.
+- Never type the words of a command: "copy this and paste it into word" has no type step; it is ctrl+c, open word, ctrl+v.
+- "find X on the page": press ctrl+f, type X, press enter.
+- "open" and "opened" (a recogniser slip) always mean the open step, even when the app name is misspelled. To go to a website use open with the site name; "dot com" is written .com.
+- "click it" or "click here" with no target is clickHere. Words after "click" that name something are a click step.
+- "move this to screen two" is one window step with action move and screen 2. Do not add focusScreen to it.
+- Only type words the user told you to type. Never press delete or backspace unless asked.
+- To search inside an app or site: open it, click its search box, type the words, press enter.
+${screenLine}
+Examples:
+Request: open steam on the second screen
+{"steps":[{"op":"open","what":"steam","screen":2}]}
+Request: write thanks for the update and hit enter
+{"steps":[{"op":"type","text":"thanks for the update"},{"op":"press","keys":"enter"}]}
+Request: search amazon for headphones
+{"steps":[{"op":"open","what":"amazon"},{"op":"click","what":"search box","button":"left"},{"op":"type","text":"headphones"},{"op":"press","keys":"enter"}]}
+Request: put this window on screen one
+{"steps":[{"op":"window","action":"move","screen":1}]}
+Request: opened photo shop on screen too
+{"steps":[{"op":"open","what":"photoshop","screen":2}]}
+Request: go to wikipedia dot org
+{"steps":[{"op":"open","what":"wikipedia.org"}]}
+Request: open the calculator
+{"steps":[{"op":"open","what":"calculator"}]}
+Request: what is the capital of france
+{"steps":[]}
+Request: tell me about black holes
+{"steps":[]}`;
+}
+
+/** The shape the model is held to. Looser than `Step` on purpose: the code picks the fields each op needs. */
+export function plannerSchema(ctx: PlanContext): object {
+  const maxScreen = Math.max(1, Math.min(MAX_SCREEN, Math.floor(ctx.screens)));
+  return {
+    type: "object",
+    properties: {
+      steps: {
+        type: "array",
+        maxItems: MAX_STEPS,
+        items: {
+          type: "object",
+          properties: {
+            op: { type: "string", enum: [...PLANNER_OPS] },
+            what: { type: "string" },
+            screen: { type: "integer", minimum: 1, maximum: maxScreen },
+            button: { type: "string", enum: ["left", "right", "double"] },
+            text: { type: "string" },
+            keys: { type: "string", enum: [...PLANNER_KEYS] },
+            direction: { type: "string", enum: ["up", "down"] },
+            amount: { type: "string", enum: ["little", "normal", "lot", "top", "bottom"] },
+            action: { type: "string", enum: ["close", "minimize", "maximize", "restore", "move", "snapLeft", "snapRight"] },
+          },
+          required: ["op"],
+        },
+      },
+    },
+    required: ["steps"],
+  };
+}
+
+// ---------- validation (code, not prompt) ----------
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+interface ScreenMentions {
+  /** Screens the user named by number (or "first".."ninth", "left", "right" as best guessed without a layout). */
+  numbers: Set<number>;
+  /** "screen five" when there are only two: the user named a screen that does not exist. */
+  outOfRange: boolean;
+}
+
+/** Which screens the utterance names, found anywhere in it (not only at the start or end). */
+function screenMentions(text: string, count: number): ScreenMentions {
+  const words = normalise(text).split(" ").filter((w) => w.length > 0);
+  const numbers = new Set<number>();
+  let outOfRange = false;
+  for (let i = 0; i < words.length; i += 1) {
+    const ref = parseScreenRef(words.slice(i), count);
+    if (ref && typeof ref.screen === "number") numbers.add(ref.screen);
+    if (NOUNS.has(words[i]!)) {
+      const next = words[i + 1] === "number" ? words[i + 2] : words[i + 1];
+      const value = next === undefined ? null : numberFromWords(next);
+      if (value !== null && value > count) outOfRange = true;
+    }
+  }
+  return { numbers, outOfRange };
+}
+
+/** One model step -> the strict shape `parseSteps` checks, with only the fields its op uses. Null: not an allowed op. */
+function toRawStep(item: unknown): Record<string, unknown> | null {
+  if (!isRecord(item) || typeof item.op !== "string") return null;
+  const op = item.op;
+  const screen = item.screen === null ? undefined : item.screen;
+  switch (op) {
+    case "open":
+      return { op, what: item.what, screen };
+    case "focus":
+      return { op, what: item.what };
+    case "focusScreen":
+      return { op, screen };
+    case "click":
+      return { op, what: item.what, button: item.button ?? "left" };
+    case "clickHere":
+      return { op, button: item.button ?? "left" };
+    case "type":
+      return { op, text: item.text };
+    case "press":
+      return { op, keys: item.keys };
+    case "scroll":
+      return { op, direction: item.direction, amount: item.amount ?? "normal" };
+    case "window":
+      return { op, action: item.action, screen };
+    default:
+      return null;
+  }
+}
+
+/** The model likes to follow "move this to screen two" with "go to screen two"; the move already did that. */
+function dropRedundantFocusScreen(steps: Step[]): Step[] {
+  return steps.filter((step, i) => {
+    const before = steps[i - 1];
+    return !(step.op === "focusScreen" && before?.op === "window" && before.action === "move" && before.screen === step.screen);
+  });
+}
+
+/** True when the plan's key presses are ones the user asked for. */
+function keysAreAsked(steps: readonly Step[], utterance: string): boolean {
+  const heard = new Set(normalise(utterance).split(" "));
+  let selectedAll = false;
+  for (const step of steps) {
+    if (step.op === "press" && step.keys === "ctrl+a") selectedAll = true;
+    const erases = step.op === "press" && (step.keys === "delete" || step.keys === "backspace");
+    if (!erases) continue;
+    // Select-all then erase empties a document or a folder view: never from a guess, whatever was said.
+    if (selectedAll) return false;
+    if (!ERASE_WORDS.some((w) => heard.has(w))) return false;
+  }
+  return true;
+}
+
+/**
+ * Checks a model answer against the user's words. Pure, so tests and the live eval can see why a plan was refused.
+ * Steps: the answer must be {"steps": [...]}; each step is cut down to its op's own fields; screens the user did not
+ * name are dropped (and a move that lost its screen takes the one screen the user did name); `parseSteps` has the
+ * final word; typed text must be spoken; erasing keys must be asked for.
+ */
+export function validatePlan(raw: unknown, utterance: string, ctx: PlanContext): PlanCheck {
+  if (!isRecord(raw) || !Array.isArray(raw.steps)) return { ok: false, reason: "bad_reply" };
+  if (raw.steps.length === 0) return { ok: false, reason: "empty" };
+  if (raw.steps.length > MAX_STEPS) return { ok: false, reason: "invalid" };
+
+  const count = Math.max(1, Math.floor(ctx.screens));
+  const mentions = screenMentions(utterance, count);
+  if (mentions.outOfRange) return { ok: false, reason: "screen" };
+
+  const rawSteps: Record<string, unknown>[] = [];
+  for (const item of raw.steps) {
+    const step = toRawStep(item);
+    if (step === null) return { ok: false, reason: "bad_op" };
+    // Guardrail: a screen only counts when the user named it. The model invents "screen 1" otherwise.
+    if (step.screen !== undefined && !(typeof step.screen === "number" && mentions.numbers.has(step.screen))) {
+      delete step.screen;
+    }
+    // "move this to screen two" must keep its screen; one named screen is unambiguous, anything else is not a plan.
+    if (step.op === "window" && step.action === "move" && step.screen === undefined && mentions.numbers.size === 1) {
+      step.screen = [...mentions.numbers][0];
+    }
+    rawSteps.push(step);
+  }
+
+  const parsed = parseSteps(rawSteps);
+  if (parsed === null) return { ok: false, reason: "invalid" };
+  const steps = dropRedundantFocusScreen(parsed);
+  for (const step of steps) {
+    if (step.op === "window" && step.action === "move" && step.screen === undefined) return { ok: false, reason: "screen" };
+    if (step.op === "type") {
+      const words = normalise(step.text).split(" ");
+      const onlyPronouns = words.every((w) => PRONOUNS.has(w));
+      if (onlyPronouns || !typedTextFromUtterance(step.text, utterance)) return { ok: false, reason: "typed_text" };
+    }
+  }
+  if (steps.some((s) => s.op === "press" && !PLANNER_KEY_SET.has(s.keys))) return { ok: false, reason: "keys" };
+  if (!keysAreAsked(steps, utterance)) return { ok: false, reason: "keys" };
+  return { ok: true, steps };
+}
+
+/**
+ * The user's words -> steps, or null when there is nothing to do: the model said so, it failed or timed out, or its
+ * plan broke a rule. The caller shows "I didn't understand that" for null.
+ */
+export async function planWithBrain(text: string, ctx: PlanContext, brain: Brain): Promise<Step[] | null> {
+  const request = text.trim();
+  if (request === "" || request.length > MAX_REQUEST_CHARS) return null;
+  let answer: unknown;
+  try {
+    answer = await brain.ask({
+      system: plannerSystemPrompt(ctx),
+      user: `Request: ${request}`,
+      schema: plannerSchema(ctx),
+      maxTokens: PLAN_MAX_TOKENS,
+    });
+  } catch {
+    return null; // OllamaBrain has already logged the failure code
+  }
+  const check = validatePlan(answer, request, ctx);
+  return check.ok ? check.steps : null;
+}
