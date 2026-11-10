@@ -39,3 +39,28 @@ describe("gazeMenuItems", () => {
     expect(items).toEqual([{ label: "Gaze mode (not available on this desktop)", enabled: false }]);
   });
 });
+
+describe("gazeMenuItems: control modes", () => {
+  it("voice control: its own name, no recalibrate, and a Control mode item that opens the home window", () => {
+    const h = handlers();
+    const openHome = vi.fn();
+    const items = gazeMenuItems({ platform: "win32", on: true, hotkey: "Control+Alt+G", kind: "voice", openHome, ...h });
+    expect(items.map((i) => i.label)).toEqual(["Voice control (Ctrl+Alt+G)", "Control mode…"]);
+    expect(items[0]).toMatchObject({ type: "checkbox", checked: true });
+    click(items[1]);
+    expect(openHome).toHaveBeenCalledTimes(1);
+  });
+
+  it("head pointer: its own name and its own recalibrate item", () => {
+    const h = handlers();
+    const items = gazeMenuItems({ platform: "win32", on: false, hotkey: "Control+Alt+G", kind: "head", openHome: vi.fn(), ...h });
+    expect(items.map((i) => i.label)).toEqual(["Head pointer (Ctrl+Alt+G)", "Recalibrate head pointer", "Control mode…"]);
+    click(items[1]);
+    expect(h.recalibrate).toHaveBeenCalledTimes(1);
+  });
+
+  it("icon mode keeps v1's names", () => {
+    const items = gazeMenuItems({ platform: "win32", on: false, hotkey: "Control+Alt+G", kind: "icons", ...handlers() });
+    expect(items.map((i) => i.label)).toEqual(["Gaze mode (Ctrl+Alt+G)", "Recalibrate gaze"]);
+  });
+});
