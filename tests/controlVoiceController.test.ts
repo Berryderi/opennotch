@@ -451,6 +451,15 @@ describe("what is said", () => {
     expect(r.events).toContainEqual({ level: "info", event: "control_understood", data: { via: "grammar", steps: 1 } });
   });
 
+  it("'the other screen' at the end of an open is a screen, not part of the app's name", async () => {
+    const r = rig();
+    await r.start();
+    await r.say("open spotify on the other screen");
+    await settle();
+    expect(r.opened).toEqual(["spotify"]);
+    expect(r.events).toContainEqual({ level: "info", event: "control_understood", data: { via: "grammar", steps: 1 } });
+  });
+
   it("'the other screen' with one screen is not a command", async () => {
     const r = rig({ screens: ONE_SCREEN });
     await r.start();

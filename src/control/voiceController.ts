@@ -448,8 +448,9 @@ export class VoiceController {
     // Only a phrase that is acted on supersedes a plan the AI is still working on: background speech does not.
     const seq = ++s.seq;
     this.say(s, `“${clip(text, HEARD_CHARS)}”`, "info");
-    if (parsed === null && s.helperReady && needsCurrentScreen(text, ctx)) {
-      // "The other screen": which one depends on where the user is, so ask the helper, then parse again.
+    if (s.helperReady && needsCurrentScreen(text, ctx)) {
+      // "The other screen": which one depends on where the user is, so ask the helper, then parse again. Asked even
+      // when the grammar read something: without the screen, "open spotify on the other screen" reads as an app name.
       this.currentScreen(s).then((currentScreen) =>
         this.whenCurrent(s, () => {
           if (s.seq !== seq) return; // a newer phrase, or "stop", came while the helper was asked
