@@ -236,8 +236,10 @@ function rig(options: RigOptions = {}) {
         }),
     },
     brain,
-    open: async (what): Promise<OpenResult> => {
-      opened.push(what);
+    openFile: async (): Promise<OpenResult> => ({ status: "none" }),
+    open: async (what, pick): Promise<OpenResult> => {
+      if (what === "note" && pick === undefined) return { status: "unsure", choices: ["Notepad", "Notepad++"] };
+      opened.push(pick === undefined ? what : `${what}#${pick}`);
       return { status: "launched", count: 1, inBrowser: false };
     },
     pointerCommand: options.head ? (command) => (pointerCommands.push(command), true) : undefined,
@@ -394,7 +396,8 @@ describe("the speech model", () => {
     const r = rig({ speechReady: false });
     await r.start();
     expect(r.download.calls).toBe(1);
-    expect(r.overlays[0]!.pill()).toBe("Downloading the speech model (124 MB)…");
+    // The size comes from the pinned model, so it cannot go stale when the model changes (Parakeet: 661 MB).
+    expect(r.overlays[0]!.pill()).toBe("Downloading the speech model (661 MB)…");
     expect(r.overlays[0]!.inits()).toEqual([{ mic: false }]);
     r.timers.advance(IDLE_MS + 1000); // downloading is not idle
     expect(r.controller.on).toBe(true);
@@ -458,6 +461,17 @@ describe("what is said", () => {
     await settle();
     expect(r.opened).toEqual(["spotify"]);
     expect(r.events).toContainEqual({ level: "info", event: "control_understood", data: { via: "grammar", steps: 1 } });
+  });
+
+  it("an unsure open reads out the choices, and a bare number said next opens that one", async () => {
+    const r = rig();
+    await r.start();
+    await r.say("open note");
+    await settle();
+    expect(r.overlays[0]!.pill()).toBe("Which one? 1 Notepad, 2 Notepad++. Say a number");
+    await r.say("two");
+    await settle();
+    expect(r.opened).toEqual(["note#1"]);
   });
 
   it("'the other screen' with one screen is not a command", async () => {
@@ -616,6 +630,26 @@ describe("the AI planner", () => {
     r.timers.advance(IDLE_MS + 2000);
     expect(r.controller.on).toBe(false);
     expect(r.events).toContainEqual({ level: "info", event: "control_off", data: { reason: "idle" } });
+  });
+
+  it("a bare 'stop' cancels a phrase that is still asking which screen is 'the other one'", async () => {
+    const r = rig({ wakeWord: "jev" });
+    await r.start();
+    // The helper is slow to say which window is in front: hold its answer.
+    const proc = r.procs[0]!;
+    const write = proc.write.bind(proc);
+    let release: () => void = () => {};
+    proc.write = (line) => {
+      if (line.split(" ")[1] === "wins") release = () => write(line);
+      else write(line);
+    };
+    await r.say("jev move this to the other screen");
+    await r.say("stop");
+    expect(r.events).not.toContainEqual({ level: "info", event: "control_ignored", data: { reason: "wake" } });
+    expect(r.overlays[0]!.pill()).toBe("Stopped");
+    release();
+    await settle();
+    expect(r.written().some((l) => / movewin /.test(l))).toBe(false);
   });
 
   it("a phrase ignored for lacking the wake word neither drops the plan nor strands the AI's turn", async () => {

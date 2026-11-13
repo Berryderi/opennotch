@@ -88,9 +88,24 @@ describe("parseCommand", () => {
     expect(parseCommand("move this to the other screen", ctx)).toBeNull();
   });
 
-  it("refuses a plan of more than six steps", () => {
-    expect(parseCommand("open ann and lee and cat and dan and eve and fay and gus", ctx)).toBeNull();
-    expect(parseCommand("open ann and lee and cat and dan and eve and fay", ctx)?.kind).toBe("steps");
+  it("opens on a named monitor however it is said, including the recogniser's 'to', 'too' and 'won'", () => {
+    for (const [phrase, screen] of [
+      ["open notepad on monitor two", 2], ["open notepad on my second monitor", 2], ["open notepad on display two", 2],
+      ["open notepad on screen to", 2], ["open notepad on screen won", 1], ["screen two open notepad", 2],
+    ] as const) {
+      expect(parseCommand(phrase, ctx), phrase).toEqual({ kind: "steps", steps: [{ op: "open", what: "notepad", screen }] });
+    }
+  });
+
+  it("reads 'save this file' and 'save it' as save, without the AI", () => {
+    for (const phrase of ["save this file", "save the file", "save it", "save my document", "save"]) {
+      expect(parseCommand(phrase, ctx), phrase).toEqual({ kind: "steps", steps: [{ op: "press", keys: "ctrl+s" }] });
+    }
+  });
+
+  it("refuses a plan of more than ten steps", () => {
+    expect(parseCommand("open ann and lee and cat and dan and eve and fay and gus and hal and ivy and jo and kim", ctx)).toBeNull();
+    expect(parseCommand("open ann and lee and cat and dan and eve and fay and gus and hal and ivy and jo", ctx)?.kind).toBe("steps");
   });
 
   it("leaves 'open X and <another command>' to the planner instead of opening the rest as an app", () => {
@@ -102,6 +117,12 @@ describe("parseCommand", () => {
       "open spotify and click play",
       "open notepad and press enter",
       "open chrome and scroll down",
+      "open notepad and then type hello",
+      "open notepad and also type hello",
+      "open spotify and play lofi",
+      "open word and make a new document",
+      "open the downloads folder and sort by date",
+      "open notepad and save",
     ]) {
       expect(parseCommand(said, ctx), said).toBeNull();
     }

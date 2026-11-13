@@ -24,8 +24,22 @@ const INVISIBLE = /[̀-ͯ­​-‏⁠﻿]/g;
 const WORD_PARTS = /[._\-/:@]/;
 const PLURAL_ENDINGS = ["s", "es"] as const;
 
+/**
+ * Cyrillic and Greek lower-case letters that look like Latin ones, so "Dеlete" (Cyrillic e) is still "delete".
+ * Folding only adds matches: at worst a name in those alphabets asks for "confirm" when it did not need to.
+ */
+const LOOKALIKES: Readonly<Record<string, string>> = {
+  "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "у": "y", "х": "x",
+  "і": "i", "ј": "j", "ѕ": "s", "ԁ": "d", "ӏ": "l", "ԛ": "q", "ԝ": "w",
+  "в": "b", "к": "k", "м": "m", "н": "h", "т": "t", "є": "e", "ї": "i",
+  "α": "a", "ε": "e", "ο": "o", "ρ": "p", "τ": "t", "ι": "i", "κ": "k",
+  "ν": "v", "υ": "u", "χ": "x", "β": "b", "η": "n", "μ": "u", "ω": "w",
+};
+const LOOKALIKE = new RegExp(`[${Object.keys(LOOKALIKES).join("")}]`, "g");
+
 function tokensOf(name: string): string[] {
-  const flat = normalise(name.normalize("NFKD").replace(INVISIBLE, ""));
+  const folded = name.toLowerCase().replace(LOOKALIKE, (ch) => LOOKALIKES[ch] ?? ch);
+  const flat = normalise(folded.normalize("NFKD").replace(INVISIBLE, ""));
   if (flat === "") return [];
   const out: string[] = [];
   for (const token of flat.split(" ")) {

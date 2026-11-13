@@ -4,6 +4,7 @@ import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
+import { SAMPLE_RATE } from "./voice";
 
 export interface ModelFile {
   name: string;
@@ -33,21 +34,46 @@ export function fileUrl(model: VoiceModel, f: ModelFile): string {
 }
 
 /**
- * Moonshine tiny (English, int8; MIT, Useful Sensors) packaged for sherpa-onnx. Chosen in the spike
- * (spec §2): fewest word errors and fastest of the four tried, and it punctuates.
+ * Parakeet TDT 0.6B v2 (English, int8; CC-BY-4.0, NVIDIA) packaged for sherpa-onnx. Replaced Moonshine tiny on
+ * 2026-11-12 after both were run on Andrei's own 46 recordings: 38/40 commands understood against 30/40, and a fifth
+ * of the word errors (spec 2026-11-10-speech-accuracy-and-open-anything-design.md). It punctuates, like Moonshine.
  */
 export const VOICE_MODEL: VoiceModel = {
-  id: "moonshine-tiny-en-int8",
-  repo: "csukuangfj/sherpa-onnx-moonshine-tiny-en-int8",
-  revision: "bf2b762c076d8ea61e2af0b3851c9564fb77552e",
+  id: "parakeet-tdt-0.6b-v2-int8",
+  repo: "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
+  revision: "84b478d541cdbf0c296a7ab5f1e20a6f8f998114",
   files: [
-    { name: "preprocess.onnx", bytes: 6_800_738, sha256: "f33addce61a143460fe753b5ee5b7db255e5140b5b779c065b94f6c83ff0bf4e" },
-    { name: "encode.int8.onnx", bytes: 18_249_187, sha256: "8774dfba578de027ec6595c2c654a0836434489bc963a0db124a7f181f571acb" },
-    { name: "uncached_decode.int8.onnx", bytes: 53_216_096, sha256: "216737000dd5881a17aa043f6bbd286add33e4c3b0ae257153e2ec15438bdc41" },
-    { name: "cached_decode.int8.onnx", bytes: 45_264_830, sha256: "2aff28bba6a03d8dcf5c9feac45462629bae37317442299f28115ad09da773f6" },
-    { name: "tokens.txt", bytes: 436_688, sha256: "1165c2aeb9f72f457a83be2d459a09054f27490acd9b41bd43794dfd25e296ea" },
+    { name: "encoder.int8.onnx", bytes: 652_282_309, sha256: "92a10bd9c23936ea0566c29f963bc57c2a5df4261b6a8921c39abea66557ca8b" },
+    { name: "decoder.int8.onnx", bytes: 7_257_753, sha256: "4d097bae3bac5c96018d5293ba39f1b657296102b142affda40378f38b020f41" },
+    { name: "joiner.int8.onnx", bytes: 1_739_080, sha256: "77a29f3e5ac7d37074e0af465391b80f314015d5b97f0f90c6c7767f1d56f428" },
+    { name: "tokens.txt", bytes: 9_384, sha256: "ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d" },
   ],
 };
+
+/** Parakeet's feature size, as sherpa-onnx's own examples configure it. */
+const FEATURE_DIM = 80;
+/** Two threads decode a command in ~180 ms (p95 ~360 ms) on Andrei's PC without hogging the CPU. */
+const THREADS = 2;
+
+/**
+ * The sherpa-onnx settings that load VOICE_MODEL from `dir`. Greedy decoding and no hotwords: in sherpa-onnx 1.13.8
+ * hotwords do not encode correctly for this model.
+ */
+export function recogniserConfig(dir: string): unknown {
+  const file = (name: string) => path.join(dir, name);
+  return {
+    featConfig: { sampleRate: SAMPLE_RATE, featureDim: FEATURE_DIM },
+    modelConfig: {
+      transducer: { encoder: file("encoder.int8.onnx"), decoder: file("decoder.int8.onnx"), joiner: file("joiner.int8.onnx") },
+      tokens: file("tokens.txt"),
+      modelType: "nemo_transducer",
+      numThreads: THREADS,
+      provider: "cpu",
+      debug: 0,
+    },
+    decodingMethod: "greedy_search",
+  };
+}
 
 export const modelBytes = (model: VoiceModel = VOICE_MODEL): number => model.files.reduce((sum, f) => sum + f.bytes, 0);
 

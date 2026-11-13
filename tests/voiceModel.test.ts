@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { downloadModel, fileUrl, modelReady, removeCorruptFiles, VOICE_MODEL, type VoiceModel } from "../src/core/voiceModel";
+import { downloadModel, fileUrl, modelReady, recogniserConfig, removeCorruptFiles, VOICE_MODEL, type VoiceModel } from "../src/core/voiceModel";
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 const content: Record<string, string> = { "a.onnx": "alpha model bytes", "tokens.txt": "tok" };
@@ -32,6 +32,43 @@ describe("VOICE_MODEL", () => {
       expect(f.sha256).toMatch(/^[0-9a-f]{64}$/);
       expect(f.bytes).toBeGreaterThan(0);
     }
+  });
+
+  it("is Parakeet TDT 0.6B v2 int8 at the checked commit, with exactly the checked files", () => {
+    expect(VOICE_MODEL.repo).toBe("csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8");
+    expect(VOICE_MODEL.revision).toBe("84b478d541cdbf0c296a7ab5f1e20a6f8f998114");
+    expect(VOICE_MODEL.files).toEqual([
+      { name: "encoder.int8.onnx", bytes: 652_282_309, sha256: "92a10bd9c23936ea0566c29f963bc57c2a5df4261b6a8921c39abea66557ca8b" },
+      { name: "decoder.int8.onnx", bytes: 7_257_753, sha256: "4d097bae3bac5c96018d5293ba39f1b657296102b142affda40378f38b020f41" },
+      { name: "joiner.int8.onnx", bytes: 1_739_080, sha256: "77a29f3e5ac7d37074e0af465391b80f314015d5b97f0f90c6c7767f1d56f428" },
+      { name: "tokens.txt", bytes: 9_384, sha256: "ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d" },
+    ]);
+  });
+});
+
+describe("recogniserConfig", () => {
+  it("loads the pinned files as a NeMo transducer, greedy, 2 threads on the CPU, no hotwords", () => {
+    const dir = path.join("C:", "models", "parakeet");
+    const config = recogniserConfig(dir) as {
+      featConfig: unknown;
+      modelConfig: { transducer: Record<string, string>; tokens: string; modelType: string; numThreads: number; provider: string };
+      decodingMethod: string;
+    };
+    expect(config.featConfig).toEqual({ sampleRate: 16_000, featureDim: 80 });
+    expect(config.modelConfig.transducer).toEqual({
+      encoder: path.join(dir, "encoder.int8.onnx"),
+      decoder: path.join(dir, "decoder.int8.onnx"),
+      joiner: path.join(dir, "joiner.int8.onnx"),
+    });
+    expect(config.modelConfig.tokens).toBe(path.join(dir, "tokens.txt"));
+    expect(config.modelConfig.modelType).toBe("nemo_transducer");
+    expect(config.modelConfig.numThreads).toBe(2);
+    expect(config.modelConfig.provider).toBe("cpu");
+    expect(config.decodingMethod).toBe("greedy_search");
+    expect(JSON.stringify(config)).not.toMatch(/hotword/i);
+    // Every file the config names is a pinned file, so a ready model folder is a loadable one.
+    const named = [...Object.values(config.modelConfig.transducer), config.modelConfig.tokens].map((p) => path.basename(p));
+    expect(named.sort()).toEqual(VOICE_MODEL.files.map((f) => f.name).sort());
   });
 });
 

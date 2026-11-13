@@ -21,6 +21,7 @@ import { contains, sameRects, type Rect } from "../core/gaze/displays";
 import type { Point } from "../core/gaze/pointer";
 import { scrubError } from "../core/gaze/scrub";
 import type { Logger } from "../core/log";
+import { modelBytes } from "../core/voiceModel";
 import type { OverlayPort } from "../gaze/controller";
 
 /** How often the idle timeout and the pill's message expiry are checked while voice control is on. */
@@ -33,7 +34,8 @@ const BANNER_MS = 2000;
 const HEARD_CHARS = 100;
 
 const LISTENING_PILL = "Listening · say help";
-const DOWNLOADING_PILL = "Downloading the speech model (124 MB)…";
+const BYTES_PER_MB = 1_000_000;
+const DOWNLOADING_PILL = `Downloading the speech model (${Math.round(modelBytes() / BYTES_PER_MB)} MB)…`;
 const STARTING_PILL = "Starting up, one moment";
 const WORKING_PILL = "Working it out…";
 const NOTHING_TO_CONFIRM = "Nothing is waiting for a yes";
@@ -74,7 +76,8 @@ export interface VoiceControllerDeps {
   speechModel: { ready(): boolean; download(): Promise<void>; warm?(): void };
   /** The local AI; null when the user switched it off. */
   brain: VoiceBrain | null;
-  open(what: string): Promise<OpenResult>;
+  open(what: string, pick?: number): Promise<OpenResult>;
+  openFile(path: string, folder: boolean): Promise<OpenResult>;
   /** Head mode: acts where the head pointer was before the phrase began; false when it is not ready. */
   pointerCommand?(command: CursorCommand, heardAt: number): boolean;
   /** Head mode: a spoken "stop" also drops a click that is waiting on its cue. */
@@ -119,9 +122,9 @@ interface Session {
   banners: Set<number>;
   /** Counts utterances: a plan from the AI that comes back after a newer utterance (or a "stop") is dropped. */
   seq: number;
-  /** The AI is working on a plan. */
+  /** The AI is working on a plan, or the helper is asked which screen "the other screen" is. */
   planning: boolean;
-  /** The `seq` of the newest request sent to the AI: only its answer (or failure) ends `planning`. */
+  /** The `seq` of the newest request sent to the AI (or the helper): only its answer (or failure) ends `planning`. */
   planSeq: number;
   lastCommandAt: number;
   /** The last picture sent to each screen, so an unchanged one isn't sent again. */
@@ -212,7 +215,8 @@ export class VoiceController {
     s.executor = new Executor({
       helper: s.helper,
       screens: () => s.screens,
-      open: (what) => this.deps.open(what),
+      open: (what, pick) => this.deps.open(what, pick),
+      openFile: (path, folder) => this.deps.openFile(path, folder),
       ground: (target, elements) => this.ground(s, target, elements),
       ui: this.uiFor(s),
       pointerCommand: this.deps.pointerCommand ? (command, heardAt) => this.deps.pointerCommand!(command, heardAt) : undefined,
@@ -411,7 +415,8 @@ export class VoiceController {
     return {
       screens: s.screens.length,
       head: this.deps.head,
-      numbersShown: s.executor.numbersShown,
+      // A number is also an answer while an unsure "open" lists its choices.
+      numbersShown: s.executor.numbersShown || s.executor.awaitingNumber,
       awaitingConfirm: s.executor.awaitingConfirm,
       layout: s.screens,
     };
@@ -451,9 +456,12 @@ export class VoiceController {
     if (s.helperReady && needsCurrentScreen(text, ctx)) {
       // "The other screen": which one depends on where the user is, so ask the helper, then parse again. Asked even
       // when the grammar read something: without the screen, "open spotify on the other screen" reads as an app name.
+      // Counted as planning, so a bare "stop" (no wake word) is taken as an answer while the helper is asked.
+      s.planning = true;
+      s.planSeq = seq;
       this.currentScreen(s).then((currentScreen) =>
         this.whenCurrent(s, () => {
-          if (s.seq !== seq) return; // a newer phrase, or "stop", came while the helper was asked
+          if (this.endPlanning(s, seq)) return; // a newer phrase, or "stop", came while the helper was asked
           this.act(s, parseCommand(text, { ...this.grammarContext(s), currentScreen }), text, seq, utterance.startedAt);
         }),
       );

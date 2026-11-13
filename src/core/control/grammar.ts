@@ -29,8 +29,10 @@ const OPEN_VERBS: ReadonlySet<string> = new Set(["open", "launch", "start", "run
 /** A word that starts another command: "open notepad and type hi" is two commands, not two apps. */
 const FOLLOW_ON_COMMANDS: ReadonlySet<string> = new Set([
   "type", "write", "dictate", "press", "click", "tap", "select", "choose", "scroll", "close", "minimize", "minimise",
-  "maximize", "maximise", "restore", "go", "search", "paste", "copy",
+  "maximize", "maximise", "restore", "go", "search", "paste", "copy", "play", "save", "make", "create", "sort",
 ]);
+/** Joining words said before the second command: "open notepad and then type hi". */
+const FOLLOW_ON_JOINERS: ReadonlySet<string> = new Set(["then", "also"]);
 /** Dropped from the edges of a command (and "um"/"uh" anywhere outside typed text). */
 const EDGE_FILLERS: readonly (readonly string[])[] = [["could", "you"], ["can", "you"], ["please"], ["hey"], ["okay"], ["um"], ["uh"]];
 const HESITATIONS: ReadonlySet<string> = new Set(["um", "uh"]);
@@ -200,7 +202,7 @@ function keyFromWords(words: string[]): KeyChord | null {
 /** Fixed phrases (after dropping "the/this/that/my") that press a key. Bare one-word forms are the common ones. */
 const SHORTCUTS: Record<string, KeyChord> = {
   copy: "ctrl+c", paste: "ctrl+v", cut: "ctrl+x", undo: "ctrl+z", redo: "ctrl+y", "select all": "ctrl+a",
-  save: "ctrl+s", find: "ctrl+f", print: "ctrl+p",
+  save: "ctrl+s", "save file": "ctrl+s", "save it": "ctrl+s", "save document": "ctrl+s", find: "ctrl+f", print: "ctrl+p",
   "new tab": "ctrl+t", "open new tab": "ctrl+t", "close tab": "ctrl+w", "reopen tab": "ctrl+shift+t",
   "reopen closed tab": "ctrl+shift+t", "restore closed tab": "ctrl+shift+t", "next tab": "ctrl+tab",
   "previous tab": "ctrl+shift+tab", "prior tab": "ctrl+shift+tab", "new window": "ctrl+n",
@@ -387,7 +389,8 @@ function openSteps(words: string[]): Step[] | null {
     else parts[parts.length - 1]!.push(w);
   }
   // Not an app list: the planner gets the whole phrase, so no part of it is opened as an app by mistake.
-  if (parts.slice(1).some((part) => part[0] !== undefined && FOLLOW_ON_COMMANDS.has(part[0]))) return null;
+  const lead = (part: string[]): string | undefined => (part[0] !== undefined && FOLLOW_ON_JOINERS.has(part[0]) ? part[1] : part[0]);
+  if (parts.slice(1).some((part) => { const w = lead(part); return w !== undefined && FOLLOW_ON_COMMANDS.has(w); })) return null;
   const steps: Step[] = [];
   for (const part of parts) {
     let p = part;

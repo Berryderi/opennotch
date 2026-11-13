@@ -61,6 +61,19 @@ describe("pinnedModelUrl", () => {
     expect(pinnedModelUrl(FACE_MODEL.files[0]!.url!.replace("https://", "http://"))).toBe(false);
   });
 
+  it("allows each Parakeet file at its pinned revision, and nothing of the old Moonshine pin", () => {
+    for (const f of VOICE_MODEL.files) {
+      expect(pinnedModelUrl(`https://huggingface.co/${VOICE_MODEL.repo}/resolve/${VOICE_MODEL.revision}/${f.name}`)).toBe(true);
+    }
+    expect(pinnedModelUrl(`https://huggingface.co/${VOICE_MODEL.repo}/resolve/main/encoder.int8.onnx`)).toBe(false);
+    expect(pinnedModelUrl(`https://huggingface.co/${VOICE_MODEL.repo}/resolve/${VOICE_MODEL.revision}/encoder.onnx`)).toBe(false);
+    expect(
+      pinnedModelUrl(
+        "https://huggingface.co/csukuangfj/sherpa-onnx-moonshine-tiny-en-int8/resolve/bf2b762c076d8ea61e2af0b3851c9564fb77552e/encode.int8.onnx",
+      ),
+    ).toBe(false);
+  });
+
   it("allows each pinned KWS_MODEL file at its pinned revision", () => {
     for (const f of KWS_MODEL.files) {
       expect(pinnedModelUrl(`https://huggingface.co/${KWS_MODEL.repo}/resolve/${KWS_MODEL.revision}/${f.name}`)).toBe(true);

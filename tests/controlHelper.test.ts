@@ -5,9 +5,11 @@ import {
   ControlHelper,
   controlRequestLine,
   parseElements,
+  parseFind,
   parseScanReply,
   parseWindows,
   MAX_ELEMENTS,
+  MAX_NAME_CHARS,
   MAX_TEXT_CHARS,
 } from "../src/core/control/helper";
 import { KEY_CHORDS, MAX_TYPE_CHARS } from "../src/core/control/steps";
@@ -102,7 +104,7 @@ describe("parseElements", () => {
 
   it.each([
     ["a type that isn't a word", { ...ELEMENT, type: "Button 1" }],
-    ["a name that is too long", { ...ELEMENT, name: "x".repeat(MAX_TEXT_CHARS + 1) }],
+    ["a name that is too long", { ...ELEMENT, name: "x".repeat(MAX_NAME_CHARS + 1) }],
     ["a name that isn't text", { ...ELEMENT, name: 5 }],
     ["no width", { ...ELEMENT, rect: { ...RECT, w: 0 } }],
     ["a fractional coordinate", { ...ELEMENT, rect: { ...RECT, x: 0.5 } }],
@@ -111,6 +113,13 @@ describe("parseElements", () => {
     ["a missing flag", { type: "Button", name: "a", rect: RECT, enabled: true, editable: false }],
   ])("refuses %s", (_what, element) => {
     expect(parseElements([element])).toBeNull();
+  });
+
+  it("reads element names up to 200 characters (a long link or video title), while titles stay at 80", () => {
+    expect(MAX_NAME_CHARS).toBe(200);
+    expect(MAX_TEXT_CHARS).toBe(80);
+    const name = "v".repeat(MAX_NAME_CHARS);
+    expect(parseElements([{ ...ELEMENT, name }])).toEqual([{ ...ELEMENT, name, cut: false }]);
   });
 
   it("reads the helper's cut flag, and an element without one was not cut", () => {
@@ -158,6 +167,7 @@ describe("controlRequestLine", () => {
     expect(controlRequestLine(3, { cmd: "pos" })).toBe("3 pos");
     expect(controlRequestLine(4, { cmd: "click", at: { x: -1919.6, y: 2.4 }, button: "double", hwnd: 55 })).toBe("4 click -1920 2 double 55");
     expect(controlRequestLine(14, { cmd: "hit", at: { x: 10.4, y: -20 } })).toBe("14 hit 10 -20");
+    expect(controlRequestLine(15, { cmd: "find", words: ["english", "essay"] })).toBe("15 find english essay");
     expect(controlRequestLine(5, { cmd: "clickhere", button: "right" })).toBe("5 clickhere right");
     expect(controlRequestLine(6, { cmd: "scroll", at: { x: 10, y: 20 }, notches: -3 })).toBe("6 scroll 10 20 -3");
     expect(controlRequestLine(7, { cmd: "scroll", at: null, notches: 5 })).toBe("7 scroll - 5");
@@ -293,6 +303,14 @@ describe("ControlHelper", () => {
     await expect(reply).resolves.toEqual({ ok: true, hwnd: 197_000, names: ["Pay now", "Checkout"], cut: false });
   });
 
+  it("a hit-test name may be as long as a scanned one", async () => {
+    const { helper, proc } = await started();
+    const name = "v".repeat(MAX_NAME_CHARS);
+    const reply = helper.hit({ x: 10, y: 20 });
+    proc.say(`{"id":1,"ok":true,"hwnd":5,"names":["${name}"],"cut":false}`);
+    await expect(reply).resolves.toEqual({ ok: true, hwnd: 5, names: [name], cut: false });
+  });
+
   it("a hit test the helper refuses is a refusal, and a malformed one is an error", async () => {
     const { helper, proc } = await started();
     const refused = helper.hit({ x: 1, y: 1 });
@@ -300,7 +318,7 @@ describe("ControlHelper", () => {
     await expect(refused).resolves.toEqual({ ok: false, reason: "elevated" });
     const bad = [
       '{"id":2,"ok":true,"hwnd":0,"names":[],"cut":false}',
-      `{"id":3,"ok":true,"hwnd":5,"names":["${"x".repeat(MAX_TEXT_CHARS + 1)}"],"cut":false}`,
+      `{"id":3,"ok":true,"hwnd":5,"names":["${"x".repeat(MAX_NAME_CHARS + 1)}"],"cut":false}`,
       '{"id":4,"ok":true,"hwnd":5,"names":"Pay","cut":false}',
       '{"id":5,"ok":true,"hwnd":5,"names":[],"cut":"no"}',
       `{"id":6,"ok":true,"hwnd":5,"names":[${Array.from({ length: 20 }, () => '"a"').join(",")}],"cut":false}`,
@@ -413,5 +431,27 @@ describe("resources/control-helper.ps1 (read as text; nothing is run)", () => {
     for (const forbidden of ["WriteProcessMemory", "VirtualAllocEx", "CreateRemoteThread", "Start-Process", "Invoke-Expression", "keybd_event", "mouse_event"]) {
       expect(script).not.toContain(forbidden);
     }
+  });
+});
+
+describe("find (files and folders by name)", () => {
+  it("sends only 1 to 4 plain lower-case words", () => {
+    for (const words of [[], ["a"], ["Essay"], ["es'say"], ["one", "two", "three", "four", "five"], ["x".repeat(31)]]) {
+      expect(() => controlRequestLine(1, { cmd: "find", words }), words.join(" ")).toThrow(RangeError);
+    }
+  });
+
+  it("parses absolute paths with a folder flag, within the caps", () => {
+    const pdf = String.raw`C:\a\b.pdf`;
+    const dir = String.raw`D:\x`;
+    expect(parseFind({ items: [{ path: pdf, folder: false }, { path: dir, folder: true }] })).toEqual({
+      ok: true,
+      items: [{ path: pdf, folder: false }, { path: dir, folder: true }],
+    });
+    expect(parseFind({ items: [] })).toEqual({ ok: true, items: [] });
+    expect(parseFind({ items: [{ path: dir, folder: "yes" }] })).toBeNull();
+    expect(parseFind({ items: [{ path: "x".repeat(401), folder: false }] })).toBeNull();
+    expect(parseFind({ items: Array.from({ length: 21 }, () => ({ path: dir, folder: true })) })).toBeNull();
+    expect(parseFind({})).toBeNull();
   });
 });

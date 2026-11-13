@@ -51,8 +51,6 @@ export interface WorkerHandle {
 export interface VoiceEngineOptions {
   /** A recognition taking longer than this means the worker is stuck. */
   timeoutMs: number;
-  /** The loaded model holds ~280 MB, so an unused worker is stopped after this long. */
-  idleMs: number;
 }
 
 interface Pending {
@@ -61,12 +59,14 @@ interface Pending {
   timer: ReturnType<typeof setTimeout>;
 }
 
-/** Owns the speech worker: starts it on demand, times out stuck work, stops it when idle. */
+/**
+ * Owns the speech worker: starts it on first use, times out stuck work. Once loaded the model is kept until the app
+ * quits (about 0.9 GB): loading it takes 6-7 s, too long to repeat when the bar or voice control is next used.
+ */
 export class VoiceEngine {
   private worker: WorkerHandle | null = null;
   private readonly pending = new Map<number, Pending>();
   private nextId = 1;
-  private idleTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
     private readonly spawn: () => WorkerHandle,
@@ -77,12 +77,10 @@ export class VoiceEngine {
   /** Called when listening starts, so the model loads while the user speaks. */
   warm(): void {
     this.ensureWorker();
-    this.armIdle();
   }
 
   transcribe(samples: Float32Array): Promise<string> {
     const worker = this.ensureWorker();
-    clearTimeout(this.idleTimer);
     const id = this.nextId++;
     return new Promise<string>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -98,7 +96,6 @@ export class VoiceEngine {
   stop(reason: Error = new Error("Speech recognition was stopped.")): void {
     const worker = this.worker;
     this.worker = null;
-    clearTimeout(this.idleTimer);
     this.rejectAll(reason);
     worker?.kill();
   }
@@ -111,7 +108,6 @@ export class VoiceEngine {
     worker.onExit((code) => {
       if (this.worker !== worker) return; // An old worker we already replaced or stopped.
       this.worker = null;
-      clearTimeout(this.idleTimer);
       this.log.warn("voice_worker_exit", { code });
       this.rejectAll(new Error("Speech recognition stopped unexpectedly."));
     });
@@ -125,7 +121,6 @@ export class VoiceEngine {
     clearTimeout(p.timer);
     if ("error" in reply) p.reject(new Error(reply.error));
     else p.resolve(cleanTranscript(reply.text));
-    if (this.pending.size === 0) this.armIdle();
   }
 
   private rejectAll(err: Error): void {
@@ -134,14 +129,5 @@ export class VoiceEngine {
       p.reject(err);
     }
     this.pending.clear();
-  }
-
-  private armIdle(): void {
-    clearTimeout(this.idleTimer);
-    this.idleTimer = setTimeout(() => {
-      if (this.pending.size > 0) return;
-      this.log.info("voice_worker_idle_stop", { idleMs: this.options.idleMs });
-      this.stop();
-    }, this.options.idleMs);
   }
 }

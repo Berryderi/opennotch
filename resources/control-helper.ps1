@@ -4,6 +4,8 @@
 #   <id> scan <hwnd>                   named clickable and editable elements of a window, in reading order
 #   <id> pos                           where the pointer is
 #   <id> hit <x> <y>                   what a click there would reach: its window and the names at the point (reads only)
+#   <id> find <word> [<word>...]       files and folders whose names hold every word, newest first (Windows Search;
+#                                      reads only; 1-4 words of a-z0-9; paths outside AppData, up to 400 characters)
 #   <id> click <x> <y> left|right|double <hwnd>   move the pointer there, then press, only while <hwnd> is at the point
 #   <id> clickhere left|right|double   press where the pointer is
 #   <id> scroll <x> <y> <notches>      or "scroll - <notches>": turn the wheel (+ is up), at (x, y) or where it is
@@ -24,11 +26,12 @@ param([Parameter(Mandatory = $true)][int]$OwnerPid)
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $ErrorActionPreference = "Stop"
 # The UI Automation client ships with .NET Framework (WPF); HashSet is in System.Core. The compiler needs full paths.
-$references = "UIAutomationClient", "UIAutomationTypes", "WindowsBase", "System.Core" | ForEach-Object { [System.Reflection.Assembly]::LoadWithPartialName($_).Location }
+$references = "UIAutomationClient", "UIAutomationTypes", "WindowsBase", "System.Core", "System.Data" | ForEach-Object { [System.Reflection.Assembly]::LoadWithPartialName($_).Location }
 Add-Type -ReferencedAssemblies $references -TypeDefinition @'
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Data.OleDb;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
@@ -100,8 +103,10 @@ public static class ControlHelper {
   // TOKEN_MANDATORY_LABEL (a SID pointer and flags) followed by the SID itself: well under this.
   const int TOKEN_LABEL_BYTES = 64;
   const int UNKNOWN_INTEGRITY = -1;
-  // Names, titles and process names are cut to this many characters before they leave the helper.
+  // Window titles and process names are cut to this many characters before they leave the helper.
   const int MAX_TEXT = 80;
+  // Element names (scan and hit) get more room: a long link or video title cut at 80 would always count as risky.
+  const int MAX_NAME = 200;
   // The client refuses more than this per reply (and 200 windows).
   const int MAX_ELEMENTS = 200;
   const int MAX_WINDOWS = 100;
@@ -116,6 +121,10 @@ public static class ControlHelper {
   const int FOCUS_READ_RETRY_MS = 40;
   // A hit test names the element at the point and the clickable things around it: this many, this far up.
   const int MAX_HIT_NAMES = 8;
+  // A file search: at most this many words, results and characters in a path (the launcher's MAX_FIND_ITEMS etc.).
+  const int MAX_FIND_WORDS = 4;
+  const int MAX_FIND = 20;
+  const int MAX_PATH_TEXT = 400;
   const int MAX_HIT_DEPTH = 64;
   const string CONTROL_TYPE_PREFIX = "ControlType.";
 
@@ -190,6 +199,7 @@ public static class ControlHelper {
     switch (a[1]) {
       case "wins":
       case "hit":
+      case "find":
       case "scan": Lookups.Add(a); return;
       case "type":
       case "keys":
@@ -241,7 +251,7 @@ public static class ControlHelper {
     Condition wanted = new OrCondition(any.ToArray());
     foreach (string[] a in Lookups.GetConsumingEnumerable()) {
       string ids = a[0];
-      Write(Guarded(ids, delegate { return a[1] == "wins" ? Windows(ids) : a[1] == "hit" ? Hit(ids, a) : Scan(ids, a, cache, wanted); }));
+      Write(Guarded(ids, delegate { return a[1] == "wins" ? Windows(ids) : a[1] == "hit" ? Hit(ids, a) : a[1] == "find" ? Find(ids, a) : Scan(ids, a, cache, wanted); }));
     }
   }
 
@@ -269,7 +279,8 @@ public static class ControlHelper {
     int count = 0;
     foreach (IntPtr w in handles) {
       if (count >= MAX_WINDOWS) break;
-      if (!Listable(w)) continue;
+      // An owned window (a Save As dialog) is listed only while it is in front: then it is where the user is working.
+      if (!Listable(w, w == foreground)) continue;
       string json = WindowJson(w, w == foreground);
       if (json == null) continue;
       if (count > 0) list.Append(',');
@@ -279,10 +290,10 @@ public static class ControlHelper {
     return "{\"id\":" + id + ",\"ok\":true,\"windows\":[" + list + "]}";
   }
 
-  // A window the user would call a window: visible, not an owned popup or tool window, not hidden by Windows
-  // (cloaked: other virtual desktops, suspended apps), not the desktop, with a title, and not ours.
-  static bool Listable(IntPtr w) {
-    if (!IsWindowVisible(w) || GetWindow(w, GW_OWNER) != IntPtr.Zero) return false;
+  // A window the user would call a window: visible, not an owned popup (unless `owned` allows it) or tool window,
+  // not hidden by Windows (cloaked: other virtual desktops, suspended apps), not the desktop, with a title, not ours.
+  static bool Listable(IntPtr w, bool owned) {
+    if (!IsWindowVisible(w) || (!owned && GetWindow(w, GW_OWNER) != IntPtr.Zero)) return false;
     int style = GetWindowLong(w, GWL_EXSTYLE);
     if ((style & WS_EX_TOOLWINDOW) != 0 && (style & WS_EX_APPWINDOW) == 0) return false;
     int cloaked;
@@ -362,8 +373,8 @@ public static class ControlHelper {
         total++;
         Found f = new Found();
         f.X = Round(b.X); f.Y = Round(b.Y);
-        f.Json = "{\"type\":\"" + TypeName(info.ControlType) + "\",\"name\":" + Quote(name) + ",\"rect\":" + RectJson(f.X, f.Y, Round(b.Width), Round(b.Height)) +
-          ",\"enabled\":" + Bool(info.IsEnabled) + ",\"editable\":" + Bool(editable) + ",\"password\":" + Bool(info.IsPassword) + ",\"cut\":" + Bool(name != null && name.Length > MAX_TEXT) + "}";
+        f.Json = "{\"type\":\"" + TypeName(info.ControlType) + "\",\"name\":" + Quote(name, MAX_NAME) + ",\"rect\":" + RectJson(f.X, f.Y, Round(b.Width), Round(b.Height)) +
+          ",\"enabled\":" + Bool(info.IsEnabled) + ",\"editable\":" + Bool(editable) + ",\"password\":" + Bool(info.IsPassword) + ",\"cut\":" + Bool(name != null && name.Length > MAX_NAME) + "}";
         found.Add(f);
       }
     }
@@ -410,6 +421,45 @@ public static class ControlHelper {
     return Send(id, inputs);
   }
 
+  // "find <word>...": files and folders whose names hold every word, newest first, from the Windows Search index.
+  // Reads only; opening is the launcher's job (and only for the types it allows). The words are checked to be
+  // a-z0-9 here as well, so nothing but plain words can reach the query.
+  static string Find(string id, string[] a) {
+    if (a.Length < 3 || a.Length > 2 + MAX_FIND_WORDS) return Fail(id, "bad");
+    List<string> terms = new List<string>();
+    for (int i = 2; i < a.Length; i++) {
+      string w = a[i];
+      if (w.Length < 2 || w.Length > 30) return Fail(id, "bad");
+      foreach (char c in w) if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))) return Fail(id, "bad");
+      terms.Add("\"" + w + "*\"");
+    }
+    string sql = "SELECT TOP " + (MAX_FIND * 2).ToString(CultureInfo.InvariantCulture) +
+      " System.ItemPathDisplay, System.ItemType FROM SystemIndex WHERE CONTAINS(System.FileName, '" + String.Join(" AND ", terms.ToArray()) +
+      "') AND System.ItemPathDisplay NOT LIKE '%\\AppData\\%' ORDER BY System.DateModified DESC";
+    StringBuilder items = new StringBuilder();
+    int count = 0;
+    try {
+      using (OleDbConnection conn = new OleDbConnection("Provider=Search.CollatorDSO;Extended Properties='Application=Windows';")) {
+        conn.Open();
+        using (OleDbCommand cmd = new OleDbCommand(sql, conn))
+        using (OleDbDataReader r = cmd.ExecuteReader()) {
+          while (count < MAX_FIND && r.Read()) {
+            string path = r.IsDBNull(0) ? null : r.GetValue(0) as string;
+            string type = r.IsDBNull(1) ? "" : (r.GetValue(1) as string ?? "");
+            if (String.IsNullOrEmpty(path) || path.Length > MAX_PATH_TEXT) continue;
+            if (count > 0) items.Append(',');
+            items.Append("{\"path\":").Append(Quote(path, MAX_PATH_TEXT)).Append(",\"folder\":").Append(Bool(type == "Directory")).Append('}');
+            count++;
+          }
+        }
+      }
+    } catch (Exception) {
+      // The index is off or refused the query: no list rather than a guess.
+      return Fail(id, "blocked");
+    }
+    return "{\"id\":" + id + ",\"ok\":true,\"items\":[" + items + "]}";
+  }
+
   // "hit <x> <y>": what a click at the point would reach right now. The launcher asks this just before it clicks
   // and runs its risky-name rule again on the names, so a page that changed after it was read cannot get an
   // unconfirmed click on something else. Names: the element at the point, then the clickable things it sits in.
@@ -418,6 +468,8 @@ public static class ControlHelper {
     IntPtr root = RootAt(at);
     string refused = Refuse(root, true);
     if (refused != null) return Fail(id, refused);
+    uint rootPid;
+    GetWindowThreadProcessId(root, out rootPid);
     StringBuilder names = new StringBuilder();
     bool cut = false;
     int count = 0;
@@ -429,13 +481,17 @@ public static class ControlHelper {
         if (e == null) { ended = true; break; }
         AutomationElement.AutomationElementInformation info = e.Current;
         if (info.ProcessId == (int)ownerPid || info.ProcessId == (int)ownPid) return Fail(id, "blocked");
+        // UI Automation may answer for a window RootAt skipped (a click-through window on top): an element that is
+        // not tied to the window the click reaches is not proof of what is clicked, so the launcher asks first.
+        // Another process alone is not enough: Calculator's buttons belong to Calculator inside ApplicationFrameHost.
+        if (info.ProcessId != (int)rootPid && !InRoot(e, root)) cut = true;
         if (info.ControlType == ControlType.Window) { ended = true; break; }
         string name = info.Name;
         if ((depth == 0 || Activates(e, info)) && !String.IsNullOrWhiteSpace(name)) {
           if (count >= MAX_HIT_NAMES) break;
-          if (name.Length > MAX_TEXT) cut = true;
+          if (name.Length > MAX_NAME) cut = true;
           if (count > 0) names.Append(',');
-          names.Append(Quote(name));
+          names.Append(Quote(name, MAX_NAME));
           count++;
         }
         e = walker.GetParent(e);
@@ -448,6 +504,18 @@ public static class ControlHelper {
       return Fail(id, "blocked");
     }
     return "{\"id\":" + id + ",\"ok\":true,\"hwnd\":" + root.ToInt64().ToString(CultureInfo.InvariantCulture) + ",\"names\":[" + names + "],\"cut\":" + Bool(cut) + "}";
+  }
+
+  // Whether an element sits in the top-level window `root`: its own window handle, or else its nearest ancestor's,
+  // has `root` as its top-level window. Reads only. No handle within MAX_HIT_DEPTH steps is not tied (fail closed).
+  static bool InRoot(AutomationElement e, IntPtr root) {
+    TreeWalker raw = TreeWalker.RawViewWalker;
+    for (int depth = 0; depth < MAX_HIT_DEPTH && e != null; depth++) {
+      int handle = e.Current.NativeWindowHandle;
+      if (handle != 0) return GetAncestor(new IntPtr(handle), GA_ROOT) == root;
+      e = raw.GetParent(e);
+    }
+    return false;
   }
 
   // Something a click inside it can activate: the kinds a scan lists as clickable, a text box, or anything that
@@ -725,9 +793,11 @@ public static class ControlHelper {
 
   // A JSON string literal, cut to MAX_TEXT characters, ASCII only: anything outside 0x20-0x7E, the quote and the
   // backslash become \uXXXX, so the line can neither break out of its string nor carry raw control characters.
-  static string Quote(string s) {
+  static string Quote(string s) { return Quote(s, MAX_TEXT); }
+
+  static string Quote(string s, int max) {
     if (s == null) s = "";
-    if (s.Length > MAX_TEXT) s = s.Substring(0, MAX_TEXT);
+    if (s.Length > max) s = s.Substring(0, max);
     StringBuilder q = new StringBuilder("\"");
     foreach (char c in s) {
       if (c < 0x20 || c > 0x7E || c == '"' || c == '\\') q.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));

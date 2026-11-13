@@ -38,7 +38,7 @@ export type Meta = "cancel" | "confirm" | "off";
 export type Parsed = { kind: "steps"; steps: Step[] } | { kind: "meta"; meta: Meta };
 
 /** A plan longer than this is dropped whole, so a confused model cannot queue a long run of actions. */
-export const MAX_STEPS = 6;
+export const MAX_STEPS = 10;
 /** Longest text a type step may carry; the helper enforces the same limit independently. */
 export const MAX_TYPE_CHARS = 500;
 /** Longest app, window or element name in a step (what the user asked for, not what is on screen). */

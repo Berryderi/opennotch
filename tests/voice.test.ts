@@ -50,7 +50,6 @@ class FakeWorker implements WorkerHandle {
 }
 
 const TIMEOUT_MS = 15_000;
-const IDLE_MS = 300_000;
 const samples = new Float32Array([0.1, -0.1]);
 
 describe("VoiceEngine", () => {
@@ -63,7 +62,7 @@ describe("VoiceEngine", () => {
       const w = new FakeWorker();
       workers.push(w);
       return w;
-    }, nullLogger, { timeoutMs: TIMEOUT_MS, idleMs: IDLE_MS });
+    }, nullLogger, { timeoutMs: TIMEOUT_MS });
   });
   afterEach(() => vi.useRealTimers());
 
@@ -98,23 +97,18 @@ describe("VoiceEngine", () => {
     await expect(text).rejects.toThrow(/stopped/);
   });
 
-  it("stops the worker after the idle time, but not while it is working", async () => {
-    const shortIdleMs = 1000;
-    const quick = new VoiceEngine(() => {
-      const w = new FakeWorker();
-      workers.push(w);
-      return w;
-    }, nullLogger, { timeoutMs: TIMEOUT_MS, idleMs: shortIdleMs });
-    quick.warm();
-    const text = quick.transcribe(samples);
-    vi.advanceTimersByTime(shortIdleMs * 2);
-    expect(workers[0]!.killed).toBe(false);
+  it("loads the model once and keeps it however long it sits unused (a load takes 6-7 s)", async () => {
+    engine.warm();
+    const first = engine.transcribe(samples);
     workers[0]!.reply({ id: workers[0]!.sent[0]!.id, text: "notepad" });
-    await text;
-    vi.advanceTimersByTime(shortIdleMs - 1);
+    await first;
+    vi.advanceTimersByTime(24 * 60 * 60_000);
     expect(workers[0]!.killed).toBe(false);
-    vi.advanceTimersByTime(1);
-    expect(workers[0]!.killed).toBe(true);
+    engine.warm();
+    const second = engine.transcribe(samples);
+    workers[0]!.reply({ id: workers[0]!.sent[1]!.id, text: "steam" });
+    await expect(second).resolves.toBe("steam");
+    expect(workers).toHaveLength(1);
   });
 
   it("ignores the exit of a worker it already replaced", async () => {

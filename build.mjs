@@ -9,6 +9,7 @@ await Promise.all([
   build({ ...node, entryPoints: ["src/preload.ts"], outfile: "dist/preload.js" }),
   build({ ...node, entryPoints: ["src/eval.ts"], outfile: "dist/eval.js" }),
   build({ ...node, entryPoints: ["src/evalVoice.ts"], outfile: "dist/evalVoice.js" }),
+  build({ ...node, entryPoints: ["src/seedVoice.ts"], outfile: "dist/seedVoice.js" }),
   build({ ...node, entryPoints: ["src/voice/worker.ts"], outfile: "dist/voiceWorker.js" }),
   build({ ...node, entryPoints: ["src/gaze/preload.ts"], outfile: "dist/gazePreload.js" }),
   build({ ...node, entryPoints: ["src/gaze/kwsWorker.ts"], outfile: "dist/kwsWorker.js" }),

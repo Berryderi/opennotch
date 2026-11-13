@@ -13,7 +13,7 @@ import {
   type Outcome,
 } from "../src/core/control/executor";
 import type { GroundResult } from "../src/core/control/ground";
-import type { ControlHelperPort, HitReply, InputReply, ScanReply, UiElement, WindowInfo } from "../src/core/control/helper";
+import type { ControlHelperPort, FindReply, HitReply, InputReply, ScanReply, UiElement, WindowInfo } from "../src/core/control/helper";
 import { REFUSALS } from "../src/core/control/safety";
 import type { ScreenInfo } from "../src/core/control/screens";
 import type { Step } from "../src/core/control/steps";
@@ -61,6 +61,14 @@ class FakeHelper implements ControlHelperPort {
   }
   async pointer(): Promise<Point> {
     return { ...this.pointerAt };
+  }
+  /** What a file search answers; the words asked for are recorded. */
+  findReply: FindReply | "throw" = { ok: true, items: [] };
+  finds: string[][] = [];
+  async find(words: string[]): Promise<FindReply> {
+    this.finds.push(words);
+    if (this.findReply === "throw") throw new Error("helper does not know find");
+    return this.findReply;
   }
   /** What the executor is told is at a point right before a click. Null: the front-most window there and its elements' names. */
   hitReply: ((at: Point) => HitReply) | null = null;
@@ -131,6 +139,8 @@ function rig(options: { head?: boolean } = {}) {
     pointerReady: true,
     helps: 0,
     opened: [] as string[],
+    picks: [] as [string, number][],
+    files: [] as string[],
   };
   const log: Logger = {
     info: (e, d) => logs.push(JSON.stringify([e, d])),
@@ -140,9 +150,17 @@ function rig(options: { head?: boolean } = {}) {
   const ports: ExecutorPorts = {
     helper,
     screens: () => [SCREEN_1, SCREEN_2],
-    open: async (what) => {
+    open: async (what, pick) => {
+      if (pick !== undefined) {
+        state.picks.push([what, pick]);
+        return { status: "launched", count: 1, inBrowser: false } as OpenResult;
+      }
       state.opened.push(what);
       return state.open;
+    },
+    openFile: async (path) => {
+      state.files.push(path);
+      return { status: "launched", count: 1, inBrowser: false };
     },
     ground: async (t, els) => state.ground(t, els),
     ui: {
@@ -397,9 +415,117 @@ describe("open", () => {
   it("maps the launcher's answers to fixed codes", async () => {
     const r = rig();
     for (const [status, reason] of [["unsure", "unsure_open"], ["none", "none_open"], ["failed", "launch_failed"]] as const) {
-      r.state.open = { status };
+      r.state.open = status === "unsure" ? { status, choices: [] } : { status };
       expect(await r.start([{ op: "open", what: "x" }]).promise).toEqual({ ok: false, reason });
     }
+  });
+
+  it("when not sure, lists the choices and opens the one whose number is said", async () => {
+    const r = rig();
+    r.state.open = { status: "unsure", choices: ["Notepad", "Notepad++"] };
+    const { promise } = r.start([{ op: "open", what: "no pad" }]);
+    await r.tick(10);
+    expect(r.said.at(-1)).toEqual({ text: "Which one? 1 Notepad, 2 Notepad++. Say a number", tone: "info" });
+    expect(r.exec.awaitingNumber).toBe(true);
+    expect(await r.exec.run([{ op: "clickNumber", n: 2, button: "left" }], { source: "grammar", heardAt: 0 })).toEqual({ ok: true });
+    await r.tick(5000);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.state.picks).toEqual([["no pad", 1]]);
+    expect(r.exec.awaitingNumber).toBe(false);
+  });
+
+  it("a choice not answered in time, or a number not on the list, opens nothing", async () => {
+    const r = rig();
+    r.state.open = { status: "unsure", choices: ["Notepad", "Notepad++"] };
+    const late = r.start([{ op: "open", what: "no pad" }]);
+    await r.tick(ANSWER_WAIT_MS + 100);
+    expect(await late.promise).toEqual({ ok: false, reason: "timeout" });
+
+    const wrong = r.start([{ op: "open", what: "no pad" }]);
+    await r.tick(10);
+    await r.exec.run([{ op: "clickNumber", n: 3, button: "left" }], { source: "grammar", heardAt: 0 });
+    expect(await wrong.promise).toEqual({ ok: false, reason: "unsure_open" });
+    expect(r.state.picks).toEqual([]);
+  });
+
+  it("finds a file by name when the launcher has nothing: one openable match opens and the pill says which", async () => {
+    const r = rig();
+    r.state.open = { status: "none" };
+    r.helper.findReply = { ok: true, items: [{ path: String.raw`C:\Users\a\Documents\English essay.docx`, folder: false }] };
+    const { promise } = r.start([{ op: "open", what: "my english essay" }]);
+    await r.tick(5000);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.helper.finds).toEqual([["english", "essay"]]);
+    expect(r.state.files).toEqual([String.raw`C:\Users\a\Documents\English essay.docx`]);
+    expect(r.said.at(-1)).toEqual({ text: "Opened English essay.docx (Documents)", tone: "ok" });
+  });
+
+  it("'open my essay in word' searches for the essay and opens it with its default app", async () => {
+    const r = rig();
+    r.state.open = { status: "none" };
+    r.helper.findReply = { ok: true, items: [{ path: String.raw`C:\Users\a\Documents\English essay.docx`, folder: false }] };
+    const { promise } = r.start([{ op: "open", what: "english essay in word" }]);
+    await r.tick(5000);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.helper.finds).toEqual([["english", "essay"]]);
+    expect(r.state.files).toEqual([String.raw`C:\Users\a\Documents\English essay.docx`]);
+  });
+
+  it("several matches, or apps and files together, are numbered choices (apps first)", async () => {
+    const r = rig();
+    r.state.open = { status: "unsure", choices: ["Notepad"] };
+    r.helper.findReply = {
+      ok: true,
+      items: [
+        { path: String.raw`C:\a\notes.txt`, folder: false },
+        { path: String.raw`D:\notes`, folder: true },
+      ],
+    };
+    const first = r.start([{ op: "open", what: "notes" }]);
+    await r.tick(10);
+    expect(r.said.at(-1)?.text).toBe("Which one? 1 Notepad, 2 notes.txt (a), 3 notes. Say a number");
+    await r.exec.run([{ op: "clickNumber", n: 3, button: "left" }], { source: "grammar", heardAt: 0 });
+    await r.tick(5000);
+    expect(await first.promise).toEqual({ ok: true });
+    expect(r.state.files).toEqual([String.raw`D:\notes`]);
+
+    const second = r.start([{ op: "open", what: "notes" }]);
+    await r.tick(10);
+    await r.exec.run([{ op: "clickNumber", n: 1, button: "left" }], { source: "grammar", heardAt: 0 });
+    await r.tick(5000);
+    expect(await second.promise).toEqual({ ok: true });
+    expect(r.state.picks).toEqual([["notes", 0]]);
+  });
+
+  it("never offers or opens programs, scripts or shortcuts found by name", async () => {
+    const r = rig();
+    r.state.open = { status: "none" };
+    r.helper.findReply = {
+      ok: true,
+      items: ["setup.exe", "run.bat", "x.ps1", "x.lnk", "essay.docx.exe", "x.pdf:evil.exe"].map((n) => ({ path: "C:\\a\\" + n, folder: false })),
+    };
+    const { promise } = r.start([{ op: "open", what: "setup" }]);
+    await r.tick(5000);
+    expect(await promise).toEqual({ ok: false, reason: "none_open" });
+    expect(r.state.files).toEqual([]);
+  });
+
+  it("without a usable search (index off, or only filler words) it answers as before", async () => {
+    const r = rig();
+    r.state.open = { status: "none" };
+    r.helper.findReply = { ok: false, reason: "blocked" };
+    expect(await r.start([{ op: "open", what: "essay" }]).promise).toEqual({ ok: false, reason: "none_open" });
+    expect(await r.start([{ op: "open", what: "my file" }]).promise).toEqual({ ok: false, reason: "none_open" });
+    expect(r.helper.finds).toEqual([["essay"]]);
+    // A search that fails outright is no files, not a broken helper: the app choices still work.
+    r.helper.findReply = "throw";
+    expect(await r.start([{ op: "open", what: "essay" }]).promise).toEqual({ ok: false, reason: "none_open" });
+    r.state.open = { status: "unsure", choices: ["Notepad", "Notepad++"] };
+    const choosing = r.start([{ op: "open", what: "note" }]);
+    await r.tick(10);
+    expect(r.said.at(-1)?.text).toBe("Which one? 1 Notepad, 2 Notepad++. Say a number");
+    r.exec.cancel("voice");
+    await choosing.promise;
   });
 
   it("with a screen waits for the new window and moves it onto the screen's work area", async () => {
@@ -411,6 +537,30 @@ describe("open", () => {
     await r.tick(2000);
     expect(await promise).toEqual({ ok: true });
     expect(r.helper.moved).toEqual([{ hwnd: 9, to: SCREEN_2.work }]);
+  });
+
+  it("a file found by name, or a numbered choice, also lands on the screen that was asked for", async () => {
+    const file = rig();
+    file.state.open = { status: "none" };
+    file.helper.findReply = { ok: true, items: [{ path: String.raw`C:\a\Essay.docx`, folder: false }] };
+    file.helper.onWindows = (n) => {
+      if (n === 3) file.helper.wins.unshift(win(9, { x: 10, y: 10, w: 500, h: 400 }));
+    };
+    const opened = file.start([{ op: "open", what: "essay", screen: 2 }]);
+    await file.tick(3000);
+    expect(await opened.promise).toEqual({ ok: true });
+    expect(file.helper.moved).toEqual([{ hwnd: 9, to: SCREEN_2.work }]);
+
+    const choice = rig();
+    choice.state.open = { status: "unsure", choices: ["Notepad", "Notepad++"] };
+    const picking = choice.start([{ op: "open", what: "note", screen: 2 }]);
+    await choice.tick(10);
+    choice.helper.wins.unshift(win(9, { x: 10, y: 10, w: 500, h: 400 }));
+    await choice.exec.run([{ op: "clickNumber", n: 1, button: "left" }], { source: "grammar", heardAt: 0 });
+    await choice.tick(3000);
+    expect(await picking.promise).toEqual({ ok: true });
+    expect(choice.state.picks).toEqual([["note", 0]]);
+    expect(choice.helper.moved).toEqual([{ hwnd: 9, to: SCREEN_2.work }]);
   });
 
   it("moves the window that took the foreground when no new window shows up", async () => {
@@ -561,7 +711,7 @@ describe("click", () => {
     expect(r.exec.awaitingConfirm).toBe(true);
     expect(r.helper.clicks).toEqual([]);
     expect(r.exec.confirm()).toBe(true);
-    await r.tick(10);
+    await r.tick(CUE_MS + 10);
     expect(await promise).toEqual({ ok: true });
     expect(r.helper.clicks).toHaveLength(1);
 
@@ -572,6 +722,23 @@ describe("click", () => {
     await again.tick(CUE_MS + ANSWER_WAIT_MS + 100);
     expect(await unanswered.promise).toEqual({ ok: false, reason: "timeout" });
     expect(again.helper.clicks).toEqual([]);
+  });
+
+  it("after a late confirm the ring shows again, and moving the mouse then still stops the click", async () => {
+    const r = rig();
+    withButtons(r, ["Next"]);
+    r.helper.hitReply = () => ({ ok: true, hwnd: 1, names: ["Pay now"], cut: false });
+    const { promise } = r.start([{ op: "click", what: "next", button: "left" }]);
+    await r.tick(CUE_MS + 100);
+    expect(r.exec.awaitingConfirm).toBe(true);
+    const cuesBefore = r.cues.length;
+    r.exec.confirm();
+    await r.tick(10);
+    expect(r.cues.length).toBeGreaterThan(cuesBefore); // the ring again, before the click
+    r.helper.pointerAt = { x: 900, y: 900 };
+    await r.tick(CUE_MS + 10);
+    expect(await promise).toEqual({ ok: false, reason: "mouse" });
+    expect(r.helper.clicks).toEqual([]);
   });
 
   it("a name the helper had to cut needs confirm: a risky word may be past the cut", async () => {
@@ -616,7 +783,7 @@ describe("click", () => {
     await late.tick(CUE_MS + 100);
     late.helper.hitReply = () => ({ ok: true, hwnd: 1, names: ["Transfer all"], cut: false });
     late.exec.confirm();
-    await late.tick(10);
+    await late.tick(CUE_MS + 10);
     expect(await waiting.promise).toEqual({ ok: false, reason: "moved" });
     expect(late.helper.clicks).toEqual([]);
   });
@@ -677,6 +844,19 @@ describe("show numbers", () => {
     expect(await promise).toEqual({ ok: true });
     expect(r.helper.clicks).toEqual([{ at: { x: 220, y: 20 }, button: "right" }]);
     expect(r.exec.numbersShown).toBe(false);
+  });
+
+  it("scrolling or a key press removes them: what they pointed at has moved", async () => {
+    for (const step of [{ op: "scroll", direction: "down", amount: "normal" }, { op: "press", keys: "pagedown" }] as Step[]) {
+      const r = rig();
+      r.helper.elements.set(1, [el("One"), el("Two", 200, 10)]);
+      await r.start([{ op: "showNumbers" }]).promise;
+      await r.start([step]).promise;
+      expect(r.exec.numbersShown, step.op).toBe(false);
+      expect(r.badges.at(-1)).toBeNull();
+      expect(await r.start([{ op: "clickNumber", n: 2, button: "left" }]).promise).toEqual({ ok: false, reason: "not_found" });
+      expect(r.helper.clicks).toEqual([]);
+    }
   });
 
   it("numbers at most 99 things", async () => {

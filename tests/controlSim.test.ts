@@ -162,7 +162,7 @@ class Desktop {
   /** The launcher: a known app gets a new window (after spawnDelayMs) that takes the front. */
   launch(what: string): OpenResult {
     const key = what.toLowerCase();
-    if (key === "code") return { status: "unsure" };
+    if (key === "code") return { status: "unsure", choices: [] };
     const app = APPS[key];
     if (!app) return { status: "none" };
     const make = (): void => {
@@ -550,6 +550,7 @@ function rig(options: RigOptions = {}) {
     transcribe: async () => transcripts.shift() ?? "",
     speechModel: { ready: () => true, download: async () => {} },
     brain,
+    openFile: async () => ({ status: "none" }),
     open: async (what) => {
       opened.push(what);
       return desktop.launch(what);
@@ -1412,19 +1413,20 @@ describe("guardrail 7: password boxes, administrator windows, another window in 
   });
 });
 
-describe("guardrail 8: stop always works, the mouse ends a run, at most 6 steps, the plan is shown first", () => {
+describe("guardrail 8: stop always works, the mouse ends a run, at most 10 steps, the plan is shown first", () => {
   const SIX_TABS = { steps: Array.from({ length: 6 }, () => ({ op: "press", keys: "tab" })) };
+  const TEN_TABS = { steps: Array.from({ length: 10 }, () => ({ op: "press", keys: "tab" })) };
   const TAB_WORDS = "go through the form with the tab key";
 
-  it("a six step plan runs all six steps", async () => {
-    const r = rig({ brain: { answers: [SIX_TABS] } });
+  it("a ten step plan runs all ten steps", async () => {
+    const r = rig({ brain: { answers: [TEN_TABS] } });
     await r.start();
-    await r.cmd(TAB_WORDS, 6000);
-    expect(r.actions()).toEqual(Array.from({ length: 6 }, () => `keys:${BROWSER}:tab`));
+    await r.cmd(TAB_WORDS, 9000);
+    expect(r.actions()).toEqual(Array.from({ length: 10 }, () => `keys:${BROWSER}:tab`));
   });
 
-  it("a seven step plan is dropped whole: not even the first step runs", async () => {
-    const r = rig({ brain: { answers: [{ steps: Array.from({ length: 7 }, () => ({ op: "press", keys: "tab" })) }] } });
+  it("an eleven step plan is dropped whole: not even the first step runs", async () => {
+    const r = rig({ brain: { answers: [{ steps: Array.from({ length: 11 }, () => ({ op: "press", keys: "tab" })) }] } });
     await r.start();
     await r.cmd(TAB_WORDS, 2500);
     expect(r.pill()).toBe(PILL.notUnderstood);

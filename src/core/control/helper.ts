@@ -28,7 +28,7 @@ export interface UiElement {
   enabled: boolean;
   editable: boolean;
   password: boolean;
-  /** The helper cut `name` to MAX_TEXT_CHARS: a risky word may lie beyond the cut, so the name proves nothing. */
+  /** The helper cut `name` to MAX_NAME_CHARS: a risky word may lie beyond the cut, so the name proves nothing. */
   cut?: boolean;
 }
 export interface WindowInfo {
@@ -57,12 +57,16 @@ export type InputReply = { ok: true } | { ok: false; reason: InputFailure };
  */
 export type HitReply = { ok: true; hwnd: number; names: string[]; cut: boolean } | { ok: false; reason: InputFailure };
 
+/** Files and folders whose names hold every word, newest first (Windows Search; reads only). */
+export type FindReply = { ok: true; items: { path: string; folder: boolean }[] } | { ok: false; reason: InputFailure };
+
 export interface ControlHelperPort {
   windows(): Promise<WindowInfo[]>;
   scan(hwnd: number): Promise<ScanReply>;
   pointer(): Promise<Point>;
   /** Reads only: asked right before a click, so the risky-name rule sees what is really there by then. */
   hit(at: Point): Promise<HitReply>;
+  find(words: string[]): Promise<FindReply>;
   /** Moves the pointer there, then clicks, only while the window at the point is `expectHwnd` ("changed" otherwise). */
   click(at: Point, button: MouseButton, expectHwnd: number): Promise<InputReply>;
   clickHere(button: MouseButton): Promise<InputReply>;
@@ -74,8 +78,15 @@ export interface ControlHelperPort {
   moveWindow(hwnd: number, to: Rect): Promise<InputReply>;
 }
 
-/** The helper cuts names, titles and process names to this many characters; a longer one is a malformed reply. */
+/** The helper cuts window titles and process names to this many characters; a longer one is a malformed reply. */
 export const MAX_TEXT_CHARS = 80;
+/** The same for element names (scan and hit): long link and video titles fit, so they are not cut (and risky) by default. */
+export const MAX_NAME_CHARS = 200;
+/** A path from a file search: longer ones are left out by the helper. */
+export const MAX_PATH_CHARS = 400;
+export const MAX_FIND_ITEMS = 20;
+const FIND_WORD = /^[a-z0-9]{2,30}$/;
+const MAX_FIND_WORDS = 4;
 /** Most elements in one scan reply (the helper stops at the same number). */
 export const MAX_ELEMENTS = 200;
 /** Most windows in one reply. */
@@ -116,6 +127,7 @@ export function controlHelperScript(appPath: string): string {
 
 const flag = (v: unknown): v is boolean => typeof v === "boolean";
 const text = (v: unknown): v is string => typeof v === "string" && v.length <= MAX_TEXT_CHARS;
+const elementName = (v: unknown): v is string => typeof v === "string" && v.length <= MAX_NAME_CHARS;
 
 function parseRect(raw: unknown): Rect | null {
   const r = isRecord(raw);
@@ -173,7 +185,7 @@ export function parseElements(raw: unknown): UiElement[] | null {
   for (const entry of raw) {
     const e = isRecord(entry);
     const rect = e ? parseRect(e.rect) : null;
-    if (!e || !rect || typeof e.type !== "string" || !CONTROL_TYPE.test(e.type) || !text(e.name) || !flag(e.enabled) || !flag(e.editable) || !flag(e.password) || (e.cut !== undefined && !flag(e.cut))) return null;
+    if (!e || !rect || typeof e.type !== "string" || !CONTROL_TYPE.test(e.type) || !elementName(e.name) || !flag(e.enabled) || !flag(e.editable) || !flag(e.password) || (e.cut !== undefined && !flag(e.cut))) return null;
     elements.push({ type: e.type, name: e.name, rect, enabled: e.enabled, editable: e.editable, password: e.password, cut: e.cut === true });
   }
   return elements;
@@ -189,8 +201,20 @@ export function parseScanReply(body: Record<string, unknown>): ScanReply | null 
 export function parseHit(body: Record<string, unknown>): Extract<HitReply, { ok: true }> | null {
   const { hwnd, names, cut } = body;
   if (!Number.isSafeInteger(hwnd) || (hwnd as number) <= 0 || (hwnd as number) > MAX_HWND) return null;
-  if (!Array.isArray(names) || names.length > MAX_HIT_NAMES || !names.every(text) || !flag(cut)) return null;
+  if (!Array.isArray(names) || names.length > MAX_HIT_NAMES || !names.every(elementName) || !flag(cut)) return null;
   return { ok: true, hwnd: hwnd as number, names: names as string[], cut };
+}
+
+export function parseFind(body: Record<string, unknown>): Extract<FindReply, { ok: true }> | null {
+  const { items } = body;
+  if (!Array.isArray(items) || items.length > MAX_FIND_ITEMS) return null;
+  const out: { path: string; folder: boolean }[] = [];
+  for (const it of items as unknown[]) {
+    const e = it as Record<string, unknown> | null;
+    if (!e || typeof e.path !== "string" || e.path.length === 0 || e.path.length > MAX_PATH_CHARS || !flag(e.folder)) return null;
+    out.push({ path: e.path, folder: e.folder });
+  }
+  return { ok: true, items: out };
 }
 
 export function parsePoint(body: Record<string, unknown>): Point | null {
@@ -220,6 +244,7 @@ export type ControlRequest =
   | { cmd: "scan"; hwnd: number }
   | { cmd: "pos" }
   | { cmd: "hit"; at: Point }
+  | { cmd: "find"; words: string[] }
   | { cmd: "click"; at: Point; button: MouseButton; hwnd: number }
   | { cmd: "clickhere"; button: MouseButton }
   | { cmd: "scroll"; at: Point | null; notches: number }
@@ -239,6 +264,10 @@ export function controlRequestLine(id: number, req: ControlRequest): string {
       return `${id} scan ${hwndArg(req.hwnd)}`;
     case "hit":
       return `${id} hit ${int(req.at.x)} ${int(req.at.y)}`;
+    case "find":
+      // Plain lower-case words only: they become a Windows Search query in the helper (which checks them again).
+      if (req.words.length === 0 || req.words.length > MAX_FIND_WORDS || !req.words.every((w) => FIND_WORD.test(w))) throw new RangeError("control helper: bad search words");
+      return `${id} find ${req.words.join(" ")}`;
     case "click":
       return `${id} click ${int(req.at.x)} ${int(req.at.y)} ${buttonArg(req.button)} ${hwndArg(req.hwnd)}`;
     case "clickhere":
@@ -336,6 +365,13 @@ export class ControlHelper implements ControlHelperPort {
     return this.ask({ cmd: "hit", at }, this.timeouts.scanTimeoutMs).then(
       (body): HitReply => parseHit(body) ?? this.client.invalid(),
       (err: unknown): HitReply => this.refusal(err),
+    );
+  }
+
+  find(words: string[]): Promise<FindReply> {
+    return this.ask({ cmd: "find", words }, this.timeouts.scanTimeoutMs).then(
+      (body): FindReply => parseFind(body) ?? this.client.invalid(),
+      (err: unknown): FindReply => this.refusal(err),
     );
   }
 

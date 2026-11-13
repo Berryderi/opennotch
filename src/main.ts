@@ -1,5 +1,6 @@
 import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, powerMonitor, screen, session, shell, Tray, utilityProcess, type NativeImage } from "electron";
 import { writeFileSync } from "node:fs";
+import { lstat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { autostartEntry, autostartFile, isAutostartEnabled, setAutostart } from "./core/autostart";
@@ -10,6 +11,8 @@ import { appDataDir, controlIdleMs, controlMode, gazeIdleMs, loadConfig, saveCon
 import { OllamaBrain, ollamaUrlAllowed } from "./core/control/brain";
 import { controlHelperScript } from "./core/control/helper";
 import type { OpenResult } from "./core/control/executor";
+import { decideOpen } from "./core/control/openChoice";
+import { openablePath } from "./core/control/files";
 import type { AiStatus, HomeState } from "./core/control/homeProtocol";
 import { numberScreens, type ScreenInfo } from "./core/control/screens";
 import { loadLlamaEmbedder } from "./core/llamaEmbedder";
@@ -61,10 +64,11 @@ const TRAY_ICON_SIZE = 32;
 const TRAY_DISC_RADIUS = 13;
 /** Rebuild the catalog in the background when the bar opens and it is older than this, so pages visited today appear. */
 const CATALOG_MAX_AGE_MS = 15 * 60_000;
-/** Recognising a spoken list takes well under a second (spec §2); this long means it is stuck. */
-const VOICE_TIMEOUT_MS = 15_000;
-/** The loaded model holds ~280 MB, so the speech process is stopped after this long unused. */
-const VOICE_IDLE_MS = 5 * 60_000;
+/**
+ * Recognising a phrase takes under 0.4 s, but the first one after start-up also waits for the model to load (6-7.6 s
+ * measured, longer on a busy PC); this long means it is stuck. Too short would kill a slow load and start it over.
+ */
+const VOICE_TIMEOUT_MS = 30_000;
 /** Slack over the bar's own cap before a recording is refused as malformed. */
 const VOICE_SLACK_MS = 5_000;
 const MS_PER_SECOND = 1000;
@@ -425,7 +429,7 @@ async function start(): Promise<void> {
   ipcMain.on("hide", () => win.hide());
 
   const voiceDir = voiceModelDir(dataDir);
-  const voice = new VoiceEngine(() => spawnVoiceWorker(voiceDir), log, { timeoutMs: VOICE_TIMEOUT_MS, idleMs: VOICE_IDLE_MS });
+  const voice = new VoiceEngine(() => spawnVoiceWorker(voiceDir), log, { timeoutMs: VOICE_TIMEOUT_MS });
   let voiceDownload: Promise<void> | null = null;
   app.on("will-quit", () => voice.stop());
 
@@ -536,14 +540,19 @@ async function start(): Promise<void> {
     }
     return brain.value;
   };
-  /** "open X": the launcher's own matcher and memory; only a sure match (green, or a remembered pick) is launched. What was said is never logged. */
-  const openForVoice = async (what: string): Promise<OpenResult> => {
+  /**
+   * "open X": the launcher's own matcher and memory; a sure match (green, or a remembered pick) is launched, an unsure
+   * one offers its readings and a pick is remembered like a pick in the bar. What was said is never logged.
+   */
+  const openForVoice = async (what: string, pick?: number): Promise<OpenResult> => {
     try {
       const resolver = new Resolver(await index.current(), judge, () => memory.remembered, log, () => words.words);
       const { resolutions } = await resolver.resolve(what);
-      if (resolutions.length === 0 || resolutions.every((r) => r.status === "none")) return { status: "none" };
-      if (resolutions.some((r) => r.status !== "green")) return { status: "unsure" };
-      const targets = resolutions.flatMap((r) => r.options[0]?.targets ?? []);
+      const decision = decideOpen(resolutions, pick);
+      if (decision.kind === "none") return { status: "none" };
+      if (decision.kind === "unsure") return { status: "unsure", choices: decision.choices };
+      const { targets, taught } = decision;
+      if (taught) memory.remember(taught.item, taught.targets.map(toWire));
       // launchAll logs the entry ids it opens; a quiet logger keeps what was opened (what was said) out of the voice session's log lines.
       const quiet: Logger = { info: () => {}, warn: (event) => log.warn(event, {}), error: (event) => log.error(event, {}) };
       const outcomes = launchAll(targets, chromeExe, quiet, (cmd) => spawnDetached(cmd, () => log.error("control_spawn_failed", {})));
@@ -551,6 +560,24 @@ async function start(): Promise<void> {
       log.info("control_open", { items: resolutions.length, launched, failed: outcomes.length - launched });
       const inBrowser = targets.every((t) => t.entry.launch.type === "website" || t.entry.launch.type === "page");
       return launched > 0 ? { status: "launched", count: launched, inBrowser } : { status: "failed" };
+    } catch (err) {
+      log.error("control_open_failed", { error: String(err) });
+      return { status: "failed" };
+    }
+  };
+  /**
+   * A file or folder a voice search found: checked again here (type, still there, file or folder as the index said),
+   * then handed to Windows to open with its default app. The path is never logged.
+   */
+  const openFileForVoice = async (filePath: string, folder: boolean): Promise<OpenResult> => {
+    try {
+      if (!openablePath(filePath, folder)) return { status: "none" };
+      // lstat: a link is refused rather than followed to whatever it points at.
+      const stat = await lstat(filePath).catch(() => null);
+      if (!stat || stat.isDirectory() !== folder || stat.isSymbolicLink()) return { status: "none" };
+      spawnDetached({ file: "explorer.exe", args: [filePath] }, () => log.error("control_spawn_failed", {}));
+      log.info("control_open_file", { folder });
+      return { status: "launched", count: 1, inBrowser: false };
     } catch (err) {
       log.error("control_open_failed", { error: String(err) });
       return { status: "failed" };
@@ -593,6 +620,7 @@ async function start(): Promise<void> {
         return voiceBrain();
       },
       open: openForVoice,
+      openFile: openFileForVoice,
       pointerCommand: wiring.pointerCommand,
       cancelPointerCue: wiring.cancelPointerCue,
       showHelp: () => showHome("help"),

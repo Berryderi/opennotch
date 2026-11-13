@@ -20,8 +20,8 @@ export type VoiceEffect = "none" | "start" | "stop" | "cancel" | "download" | "o
 
 type Step = { voice: Voice; effect: VoiceEffect };
 
-/** Rounded from the model's 123,967,539 bytes (voiceModel.ts). */
-const DOWNLOAD_MB = 124;
+/** Rounded from the model's 661,288,526 bytes (voiceModel.ts). */
+const DOWNLOAD_MB = 661;
 const PERCENT = 100;
 
 export const idleVoice = (): Voice => ({ kind: "idle", attempt: 0 });

@@ -20,6 +20,15 @@ describe("isRiskyName", () => {
     }
   });
 
+  it("sees through look-alike letters from other alphabets (Cyrillic, Greek)", () => {
+    // "Delete" with a Cyrillic e, "Pay" with a Cyrillic a, "Send" with a Greek epsilon, "POST" with Cyrillic O and C...
+    for (const name of ["Dеlete account", "Pаy now", "Sεnd", "PОЅT", "рublish", "Sign оut", "Buy nοw", "Аllow"]) {
+      expect(isRiskyName(name), JSON.stringify(name)).toBe(true);
+    }
+    // Ordinary text in those alphabets is not made risky by the fold unless it spells a risky word.
+    expect(isRiskyName("Привет")).toBe(false);
+  });
+
   it("matches whole words only", () => {
     for (const name of [
       "Payment methods", "Paypal", "Postcode", "Sender", "Reorder level", "Formatting toolbar", "Installation guide",

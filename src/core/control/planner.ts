@@ -7,8 +7,8 @@ import { parseScreenRef, type Layout } from "./screens";
 import { KEY_CHORDS, MAX_SCREEN, MAX_STEPS, parseSteps, type Step } from "./steps";
 import { normalise, numberFromWords, typedTextFromUtterance } from "./text";
 
-/** Room for six steps with every field (the spike's longest plan was 92 tokens); a cut-off reply is not parseable. */
-const PLAN_MAX_TOKENS = 400;
+/** Room for MAX_STEPS (10) steps with every field (the spike's longest six-step plan was 92 tokens); a cut-off reply is not parseable. */
+const PLAN_MAX_TOKENS = 700;
 /** Longer than any 15 s phrase the listener can deliver; refusing it keeps the prompt inside the model's context. */
 const MAX_REQUEST_CHARS = 800;
 

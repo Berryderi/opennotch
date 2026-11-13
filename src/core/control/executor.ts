@@ -8,6 +8,7 @@ import type { CursorCommand } from "../gaze/commands";
 import type { Point } from "../gaze/pointer";
 import { SCROLL_NOTCHES } from "../gaze/cursorTuning";
 import type { Logger } from "../log";
+import { fileLabel, fileQueryWords, openablePath } from "./files";
 import type { GroundResult } from "./ground";
 import type { ControlHelperPort, HitReply, InputReply, UiElement, WindowInfo } from "./helper";
 import { isRiskyName, refusalText, type RefusalCode } from "./safety";
@@ -24,12 +25,23 @@ export interface ControlUi {
 export type Outcome = { ok: true } | { ok: false; reason: string }; // reason: a fixed code, never screen text
 
 /** `inBrowser`: everything launched was a website or page, so it may have opened as a new tab in a Chrome window. */
-export type OpenResult = { status: "launched"; count: number; inBrowser: boolean } | { status: "unsure" } | { status: "none" } | { status: "failed" };
+/** `choices`: when one name was said and the matcher is not sure, the catalog's best readings (labels, best first). */
+export type OpenResult =
+  | { status: "launched"; count: number; inBrowser: boolean }
+  | { status: "unsure"; choices: string[] }
+  | { status: "none" }
+  | { status: "failed" };
+
+/** At most this many choices are read out for an unsure "open". */
+export const MAX_OPEN_CHOICES = 5;
 
 export interface ExecutorPorts {
   helper: ControlHelperPort;
   screens(): ScreenInfo[];
-  open(what: string): Promise<OpenResult>;
+  /** `pick`: launch that one of the choices an earlier "unsure" answer listed for the same words. */
+  open(what: string, pick?: number): Promise<OpenResult>;
+  /** Opens a file or folder a search found, with its default app; checks the type again before it does. */
+  openFile(path: string, folder: boolean): Promise<OpenResult>;
   /** Name match, then the AI, composed by the controller. */
   ground(target: string, elements: UiElement[]): Promise<GroundResult>;
   ui: ControlUi;
@@ -68,8 +80,11 @@ export const OPEN_SETTLE_MS = 600;
 export const OPEN_SAME_WINDOW_MS = 1500;
 /** "show numbers" badges are removed after this long without a choice: what they point at will have moved on. */
 export const NUMBERS_SHOWN_MS = 60_000;
-/** Steps that change which window is in front or where it is, so number badges no longer point at the right place. */
-const BADGE_ENDING_OPS: ReadonlySet<Step["op"]> = new Set(["open", "focus", "focusScreen", "window"]);
+/**
+ * Steps that change which window is in front, where it is, or what is at a place in it (a scroll, or a key such as
+ * Page Down), so number badges no longer point at the right thing.
+ */
+const BADGE_ENDING_OPS: ReadonlySet<Step["op"]> = new Set(["open", "focus", "focusScreen", "window", "scroll", "press"]);
 /** Steps that need no window: after an `open`, the run does not wait for the app's window before one of these. */
 const NO_WINDOW_OPS: ReadonlySet<Step["op"]> = new Set(["open", "focus", "focusScreen", "help", "hideNumbers"]);
 /** The mouse counts as moved when it is farther than this from where the run left it (physical px). */
@@ -174,6 +189,10 @@ export class Executor {
   }
   get awaitingConfirm(): boolean {
     return this.confirming;
+  }
+  /** A run waits for a number: a badge, or one of the choices for an unsure "open". */
+  get awaitingNumber(): boolean {
+    return this.session?.waiting?.kind === "number";
   }
   get numbersShown(): boolean {
     return this.numbered.length > 0;
@@ -439,7 +458,20 @@ export class Executor {
     const screen = screenNumber === undefined ? null : this.screenNumbered(screenNumber);
     const watch = screen !== null || follow;
     const before = watch ? await this.call(s, () => this.ports.helper.windows()) : [];
-    const result = await this.call(s, () => this.ports.open(what));
+    let result = await this.call(s, () => this.ports.open(what));
+    if (result.status === "unsure" || result.status === "none") {
+      // Not a sure app: files and folders with that name join the launcher's own readings (apps first).
+      const apps = result.status === "unsure" ? result.choices.slice(0, MAX_OPEN_CHOICES) : [];
+      const files = await this.findFiles(s, what);
+      const options = [...apps.map((label, i) => ({ label, app: i, file: null })), ...files.map((f) => ({ label: fileLabel(f.path), app: -1, file: f }))].slice(0, MAX_OPEN_CHOICES);
+      if (options.length > 0) {
+        // One file and nothing else: it is opened, and the pill says which.
+        const chosen = options.length === 1 && options[0]!.file ? options[0]! : options[await this.chooseOpen(s, options.map((o) => o.label))]!;
+        const file = chosen.file;
+        result = file ? await this.call(s, () => this.ports.openFile(file.path, file.folder)) : await this.call(s, () => this.ports.open(what, chosen.app));
+        if (file && result.status === "launched") s.note = `Opened ${chosen.label}`;
+      }
+    }
     if (result.status === "unsure") throw new Stop("unsure_open");
     if (result.status === "none") throw new Stop("none_open");
     if (result.status === "failed") throw new Stop("launch_failed");
@@ -459,6 +491,35 @@ export class Executor {
     if (screen) await this.input(s, () => this.ports.helper.moveWindow(win.hwnd, screen.work));
     s.target = { hwnd: win.hwnd, pid: win.pid };
     if (follow && !win.foreground) await this.input(s, () => this.ports.helper.focus(win.hwnd));
+  }
+
+  /** Openable files and folders named like `what` (none when the search is off or refuses; never a program). */
+  private async findFiles(s: Session, what: string): Promise<{ path: string; folder: boolean }[]> {
+    const words = fileQueryWords(what);
+    if (!words) return [];
+    let found;
+    try {
+      found = await this.call(s, () => this.ports.helper.find(words));
+    } catch (err) {
+      // A search that fails is no files: the launcher's own answer still stands. Stop and cancel still end the run.
+      if (err instanceof Stop && err.code === "helper") return [];
+      throw err;
+    }
+    if (!found.ok) return [];
+    const seen = new Set<string>();
+    return found.items.filter((f) => openablePath(f.path, f.folder) && !seen.has(f.path.toLowerCase()) && seen.add(f.path.toLowerCase()));
+  }
+
+  /** Reads out the choices for an unsure "open" and waits for a number; returns the chosen index. */
+  private async chooseOpen(s: Session, choices: string[]): Promise<number> {
+    const list = choices.slice(0, MAX_OPEN_CHOICES);
+    if (list.length === 0) throw new Stop("unsure_open");
+    // Catalog labels (the launcher's own list), never screen text.
+    this.ports.ui.say(`Which one? ${list.map((label, i) => `${i + 1} ${label}`).join(", ")}. Say a number`, "info");
+    const answer = await this.wait(s, ANSWER_WAIT_MS, "number");
+    if (answer === TIMEOUT) throw new Stop("timeout");
+    if (answer === "confirm" || answer.n < 1 || answer.n > list.length) throw new Stop("unsure_open");
+    return answer.n - 1;
   }
 
   /**
@@ -591,6 +652,8 @@ export class Executor {
       if (!there.names.includes(target.name)) throw new Stop("moved");
     } else if (there.cut || there.names.some(isRiskyName)) {
       await this.askConfirm(s, target.rect);
+      // As on the early path: the ring shows again after the yes, and moving the mouse during it stops the click.
+      await this.ring(s, target.rect);
       // The yes was for what was there when it was asked; anything different by now is not what was confirmed.
       const now = await this.hitAt(s, at, target.hwnd);
       if (now.cut !== there.cut || now.names.length !== there.names.length || now.names.some((n, i) => n !== there.names[i])) throw new Stop("moved");

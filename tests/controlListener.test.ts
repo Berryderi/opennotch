@@ -11,11 +11,9 @@ const ROOM_AMPLITUDE = 0.001;
 /** Speech onset must be reported this close to the truth. */
 const ONSET_TOLERANCE_MS = 150;
 const CLOCK_ORIGIN_MS = 1_000_000;
-/** Quiet the listener leaves either side of the speech it hands to the recogniser. */
-const ASR_PAD_MS = 150;
-/** Quiet the endpointer keeps either side (its pre-roll and tail): what a retry is sent. */
+/** Quiet the endpointer keeps either side (its pre-roll and tail): all of it is handed to the recogniser. */
 const ENDPOINTER_PAD_MS = 300;
-/** The endpointer works in 20 ms windows, so a trimmed length can be a few windows out. */
+/** The endpointer works in 20 ms windows, so a phrase's length can be a few windows out. */
 const TRIM_TOLERANCE_MS = 60;
 
 function random(seed: number): () => number {
@@ -149,39 +147,28 @@ describe("UtteranceListener", () => {
     expect(r.utterances[0]!.startedAt).toBeLessThan(r.utterances[1]!.startedAt);
   });
 
-  it("drops a phrase the recogniser hears nothing in, after one more try", async () => {
+  it("drops a phrase the recogniser hears nothing in, without asking again (it already had all the audio)", async () => {
     const r = rig(async () => "   ");
     await r.play(join(silence(600), burst(500), silence(1200, 3)));
-    expect(r.transcribed).toHaveLength(2);
+    expect(r.transcribed).toHaveLength(1);
     expect(r.utterances).toHaveLength(0);
   });
 
-  it("hands the recogniser the speech with 150 ms of quiet either side (it hears nothing in a short phrase padded with more)", async () => {
+  it("hands the recogniser the speech with the endpointer's 300 ms of quiet either side (a 150 ms cut lost soft first words)", async () => {
     const r = rig(async () => "stop");
     await r.play(join(silence(1000), burst(800), silence(1500, 3)));
     expect(r.transcribed).toHaveLength(1);
     const heard = r.transcribed[0]!;
-    expect(Math.abs(heard.length - samplesFor(800 + 2 * ASR_PAD_MS))).toBeLessThanOrEqual(samplesFor(TRIM_TOLERANCE_MS));
+    expect(Math.abs(heard.length - samplesFor(800 + 2 * ENDPOINTER_PAD_MS))).toBeLessThanOrEqual(samplesFor(TRIM_TOLERANCE_MS));
     // Its own buffer: the speech worker is sent the samples, and a view would drag the whole phrase along.
     expect(heard.byteOffset).toBe(0);
     expect(heard.buffer.byteLength).toBe(heard.length * Float32Array.BYTES_PER_ELEMENT);
-    // The speech itself is all there: the loud part starts ~150 ms in and ends ~150 ms before the end.
+    // The speech itself is all there: the loud part starts ~300 ms in and ends ~300 ms before the end.
     const loud = (i: number): boolean => Math.abs(heard[i]!) > SPEECH_AMPLITUDE / 4;
     const firstLoud = heard.findIndex((_, i) => loud(i));
     const lastLoud = heard.findLastIndex((_, i) => loud(i));
-    expect(Math.abs(firstLoud - samplesFor(ASR_PAD_MS))).toBeLessThanOrEqual(samplesFor(TRIM_TOLERANCE_MS));
-    expect(Math.abs(heard.length - lastLoud - samplesFor(ASR_PAD_MS))).toBeLessThanOrEqual(samplesFor(TRIM_TOLERANCE_MS));
-  });
-
-  it("tries once more with the wider padding when nothing was heard, and delivers what that hears", async () => {
-    let calls = 0;
-    const r = rig(async () => (++calls === 1 ? "" : "undo"));
-    await r.play(join(silence(1000), burst(400), silence(1500, 3)));
-    expect(r.transcribed).toHaveLength(2);
-    expect(r.transcribed[1]!.length).toBeGreaterThan(r.transcribed[0]!.length);
-    expect(Math.abs(r.transcribed[1]!.length - samplesFor(400 + 2 * ENDPOINTER_PAD_MS))).toBeLessThanOrEqual(samplesFor(TRIM_TOLERANCE_MS));
-    expect(r.utterances.map((u) => u.text)).toEqual(["undo"]);
-    expect(r.log.events.filter((e) => e.event === "control_heard")[0]?.data?.retried).toBe(true);
+    expect(Math.abs(firstLoud - samplesFor(ENDPOINTER_PAD_MS))).toBeLessThanOrEqual(samplesFor(TRIM_TOLERANCE_MS));
+    expect(Math.abs(heard.length - lastLoud - samplesFor(ENDPOINTER_PAD_MS))).toBeLessThanOrEqual(samplesFor(TRIM_TOLERANCE_MS));
   });
 
   it("keeps all of a phrase that begins right at the start of the stream", async () => {
@@ -211,7 +198,7 @@ describe("UtteranceListener", () => {
     await r.play(join(silence(600), burst(500), silence(1200, 3)));
     const heard = r.log.events.filter((e) => e.event === "control_heard");
     expect(heard).toHaveLength(1);
-    expect(Object.keys(heard[0]!.data ?? {}).sort()).toEqual(["audioMs", "chars", "recogniseMs", "retried"]);
+    expect(Object.keys(heard[0]!.data ?? {}).sort()).toEqual(["audioMs", "chars", "recogniseMs"]);
     expect(heard[0]!.data?.chars).toBe("private words".length);
     expect(JSON.stringify(r.log.events)).not.toContain("private");
   });

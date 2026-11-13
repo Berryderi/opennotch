@@ -1,6 +1,6 @@
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { ControlHelper, CONTROL_HELPER_START_TIMEOUT_MS, CONTROL_SCAN_TIMEOUT_MS, MAX_ELEMENTS, type WindowInfo } from "../src/core/control/helper";
+import { ControlHelper, CONTROL_HELPER_START_TIMEOUT_MS, CONTROL_SCAN_TIMEOUT_MS, MAX_ELEMENTS, MAX_NAME_CHARS, type WindowInfo } from "../src/core/control/helper";
 import type { HelperProcess } from "../src/core/helperClient";
 import { nullLogger } from "../src/core/log";
 import { spawnHelperProcess } from "../src/gaze/helperProcess";
@@ -80,7 +80,7 @@ describe.skipIf(process.platform !== "win32")("resources/control-helper.ps1 on t
     expect(reply.ms).toBeGreaterThanOrEqual(0);
     for (const e of reply.elements) {
       expect(e.type).toMatch(/^[A-Za-z]+$/);
-      expect(e.name.length).toBeLessThanOrEqual(80);
+      expect(e.name.length).toBeLessThanOrEqual(MAX_NAME_CHARS);
       // An unnamed element is only kept when it takes text.
       if (e.name.trim() === "") expect(e.editable).toBe(true);
     }
@@ -108,12 +108,17 @@ describe.skipIf(process.platform !== "win32")("resources/control-helper.ps1 on t
     if (hit.ok) {
       expect(hit.hwnd).toBeGreaterThan(0);
       expect(hit.names.length).toBeLessThanOrEqual(8);
-      for (const name of hit.names) expect(name.length).toBeLessThanOrEqual(80);
+      for (const name of hit.names) expect(name.length).toBeLessThanOrEqual(MAX_NAME_CHARS);
     } else {
       expect(["elevated", "blocked", "gone"]).toContain(hit.reason);
     }
     expect(await helper.pointer()).toEqual(at);
   }, CONTROL_SCAN_TIMEOUT_MS + 5000);
+
+  it("searches the file index by name: a word no file has gives an empty list (prints nothing it found)", async () => {
+    const found = await helper.find(["zqxjvkwplm"]);
+    expect(found).toEqual({ ok: true, items: [] });
+  });
 
   it("answers 'bad' to a chord outside the allowlist, bad text and unknown commands, sending nothing", async () => {
     expect(await raw(900_010, "keys ctrl+alt+delete -")).toBe('{"id":900010,"ok":false,"reason":"bad"}');
@@ -126,5 +131,8 @@ describe.skipIf(process.platform !== "win32")("resources/control-helper.ps1 on t
     expect(await raw(900_017, "scroll - 0")).toBe('{"id":900017,"ok":false,"reason":"bad"}');
     expect(await raw(900_018, "movewin 1 0 0 0 100")).toBe('{"id":900018,"ok":false,"reason":"bad"}');
     expect(await raw(900_019, "scan 99999999999")).toBe('{"id":900019,"ok":false,"reason":"bad"}');
+    expect(await raw(900_020, "find essay'")).toBe('{"id":900020,"ok":false,"reason":"bad"}');
+    expect(await raw(900_021, "find")).toBe('{"id":900021,"ok":false,"reason":"bad"}');
+    expect(await raw(900_022, "find Essay")).toBe('{"id":900022,"ok":false,"reason":"bad"}');
   });
 });

@@ -96,11 +96,14 @@ while the bar is open. The pause is found by loudness against the room's own noi
 noise such as a fan is learned within about 3 seconds; talking or a TV nearby can still add words,
 which you can remove from the text before pressing Enter.
 
-Speech is recognised **on your device** (Moonshine tiny through sherpa-onnx); no audio leaves the
-computer and no audio is saved. Until the model is on the computer, the bar offers a one-time **124 MB**
-download of the model (from a pinned version, checked against its published checksums) into
-`voice\` next to your settings. After that it works offline. While the model is loaded it uses about
-280 MB of memory; it is unloaded after 5 minutes without use.
+Speech is recognised **on your device** (NVIDIA's Parakeet TDT 0.6B v2, int8, through sherpa-onnx); no
+audio leaves the computer and no audio is saved. Until the model is on the computer, the bar (or voice control)
+offers a one-time **661 MB** download of the model (from a pinned version, checked against its published
+checksums) into `voice\` next to your settings. After that it works offline. The model takes 6-8 seconds to
+load, so it loads the first time voice is used (the bar opening with its microphone on, or voice control turning
+on) and then
+**stays loaded until the launcher quits, using about 0.9 GB of memory**. Recognising a phrase takes about
+0.2 s (p95 0.4 s).
 
 If the microphone is blocked: Windows Settings › Privacy & security › Microphone ("Let desktop apps
 access your microphone"); Ubuntu Settings › Privacy › Microphone.
@@ -145,6 +148,9 @@ it is listening, what it heard, what it is doing, and why something was refused.
 | Say | Does |
 |---|---|
 | "open chrome", "open spotify and discord" | Opens what the launcher bar would open (same matcher, same memory) |
+| "open my english essay", "open the budget spreadsheet", "open my projects folder" | Finds files and folders by name (Windows Search) and opens one with its default app |
+| (when it is not sure) "two" | Picks from the numbered choices it lists ("Which one? 1 Notepad, 2 Notepad++"); the pick is remembered for those words |
+| "save this file", "save it" | Presses Ctrl+S |
 | "open notepad on screen two", "screen one, open youtube", "open spotify on the left screen" | Opens it and moves its window to that screen |
 | "switch to discord" | Brings an open window to the front |
 | "screen two", "the other screen" | Makes the front window on that screen the active one |
@@ -161,8 +167,9 @@ it is listening, what it heard, what it is doing, and why something was refused.
 | "help", "what can I say" | Opens the home window on this list |
 | anything else, e.g. "search youtube for lofi beats" | The local AI turns it into steps from this list; the pill shows the plan for 1.2 s, then it runs |
 
-One-word commands are the ones the speech model misses most; the two-word forms ("stop that", "copy that") are heard
-more reliably. "Left" and "right" screen mean where the screens really are, and "the other screen" means the one the
+One-word commands were the ones the earlier speech model (Moonshine tiny) missed most. The current one heard all of
+Andrei's recorded "minimize", "maximize" and "confirm", but that is three phrases, so the two-word forms ("stop that",
+"copy that") are still the safer choice. "Left" and "right" screen mean where the screens really are, and "the other screen" means the one the
 front window is not on.
 
 **How it understands you.** A fixed grammar reads the commands above at once. Anything else goes to an AI that runs
@@ -172,8 +179,10 @@ AI is switched off in the home window, every command in the table still works an
 understand that".
 
 **What it will not do.**
-- Only the steps above exist: no shell commands, no file operations. "Open" uses the launcher's own list of apps and
-  only when the match is sure.
+- Only the steps above exist: no shell commands, and no moving, renaming or deleting files. Apps open only from the
+  launcher's own list. A file search opens only folders and documents, pictures, music, video and text files: never
+  programs, scripts, shortcuts, macro-enabled Office files or files on a network share. When the match is not sure, it
+  lists numbered choices and waits for you.
 - Typed text is only words you said. Keys come from a fixed list.
 - A click on something named delete, remove, send, submit, pay, buy, order, install, sign out and similar waits for
   you to say **"confirm"** (10 seconds). So does a name too long to read in full. The name is checked again at the
@@ -181,7 +190,7 @@ understand that".
 - A click lands only in the window that was read. Typing and keys go only to the window the command started in (or
   the same app's own dialog). If another app's window comes to the front, it stops and says so.
 - Never types into a password box, never acts on an administrator window, never clicks the launcher's own windows.
-- "Stop" always works; moving the mouse ends a multi-step command; at most 6 steps per request.
+- "Stop" always works; moving the mouse ends a multi-step command; at most 10 steps per request.
 - Commands are ignored while the launcher bar is showing.
 
 Settings in `config.json`: `controlMode` (`voice` or `head`), `voiceAi` (`true`/`false`), `voiceAiModel` (default
@@ -229,8 +238,9 @@ Nothing about you. What you type or say, your app list, your Chrome history and 
 words and remembered picks all stay on the PC. Speech and matching both run on the device.
 
 The only network requests the launcher makes are two one-time model downloads from Hugging Face, each a
-pinned file at a pinned version, checked against its published SHA-256: the speech model (124 MB, when
-you first use voice) and the matching model (37 MB, at first start). The app enforces this: requests
+pinned file at a pinned version, checked against its published SHA-256: the speech model (661 MB, four files of
+`csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8` at commit `84b478d`, when you first use voice) and the
+matching model (37 MB, at first start). The app enforces this: requests
 from its main process go through one function that allows only those files, the bar's own page may
 load only its local files, and anything else is blocked and logged as `network_blocked` with the host
 name. Spell-check is off, because on Linux it would download dictionaries from Google. Chrome's history
@@ -289,10 +299,28 @@ or a one-letter typo of a filler or profile word ("acount"): on the laptop, one 
 had taught "docs" and "school" as words for the Google Account page. How the matcher was chosen, and what else was
 tried: `docs/superpowers/plans/2026-09-26-local-matching.md`.
 
+### Speech model (2026-11-12, Andrei's own recordings, 46 phrases)
+
+Andrei recorded 46 phrases on his own microphone (commands and longer requests). Both models were run on them on the
+Windows PC, CPU, 2 threads. Command counts go through the voice-control grammar.
+
+| | Moonshine tiny (before) | Parakeet TDT 0.6B v2 int8 (now) |
+|---|---|---|
+| Commands understood (grammar as of that day: 40 of the 46 are commands) | 30/40 | 38/40 |
+| Word errors, all phrases / long phrases | 14.6% / 13.7% | 2.9% / 3.9% |
+| Recognition p50 / p95 | 34 / 88 ms | 182 / 362 ms |
+| Memory / load time | 233 MB / 1.2 s | 857 MB / 6-7.6 s |
+
+The same recordings through the real voice-control listener (pause detection and padding) and the app's own engine
+code, with the current grammar (37 of the 46 are commands): 37/37 commands, word errors 3.5%. Moonshine needed the
+listener to cut the quiet around a phrase to 150 ms; Parakeet does not mind quiet (with 1 s of it, the same commands were understood), and that
+cut lost a soft first word ("double click downloads" heard as "click downloads"), so the listener now keeps the
+endpointer's 300 ms.
+
 ### Voice control (2026-11-09, Windows PC, RTX 2080 SUPER)
 
 Speech here was synthetic (Windows text-to-speech fed in as the microphone), so these are best cases. Not yet
-measured with a real microphone or a real face.
+measured with a real microphone or a real face. The speech model then was Moonshine tiny.
 
 | What | Result |
 |---|---|
@@ -310,12 +338,13 @@ npm test          # unit tests (Vitest)
 npm run typecheck
 npm run eval -- --judge local   # matching eval on this device (or --judge fuzzy)
 npm run eval:voice [-- <folder>]   # offline speech eval: word errors, item splits, latency
+npm run seed:voice -- <folder>     # dev only: copy a local copy of the speech model into place (hash-checked), no 661 MB download
 ```
 
 `eval:voice` reads `cases.json` (`[{ "file": "x.wav", "text": "what was said" }]`) and 16 kHz mono
 16-bit WAVs from the folder, default `voice-samples\` in the settings folder.
 `scripts\voice-samples.ps1` makes a set with Windows text-to-speech (cleaner than a real microphone,
-so a best case). Measured 2026-09-23 on that set, 16 phrases:
+so a best case). Measured 2026-09-23 on that set, 16 phrases, with the speech model of the time (Moonshine tiny):
 
 | Platform | Word errors | Same item count | Recognition p50 / p95 |
 |---|---|---|---|
@@ -334,7 +363,14 @@ Logs: `%APPDATA%\jev-launcher\logs\YYYY-MM-DD.jsonl` (one JSON object per line; 
 - The sure-enough threshold (0.90) and the no-match floor are set for bge-small-en-v1.5; re-run the eval before changing the model.
 - Abbreviations work for 2–5 letters typed on their own ("rl", "ppt"); two names with the same initials ("gd": Geometry Dash, Google Drive) stay unsure.
 - Voice control and the head pointer are Windows only and English only.
-- One-word commands ("copy", "undo", "help") are the ones the speech model misses most; say the two-word forms ("copy that").
+- One-word commands ("copy", "undo", "help") give the speech model the least to go on; the two-word forms ("copy that") are safer.
+- The speech model holds about 0.9 GB of memory from the first time voice is used until the launcher quits.
 - Free-form requests need Ollama running with `qwen3:8b`; without it only the fixed commands work. The AI is weaker at long, many-part requests than at short ones.
 - The AI is not told which screen is on the left; if it names a screen you did not say, the app opens without being moved.
 - "open X" on its own does not wait for or focus the new window; it does when another step follows ("open notepad and type hi").
+
+## Credits
+
+- Speech recognition: [Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) by NVIDIA, licensed
+  [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/); int8 ONNX export by the sherpa-onnx maintainer
+  (`csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8`), run with [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx).
