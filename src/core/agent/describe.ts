@@ -159,6 +159,21 @@ function appLabel(process: string): string {
   return APP_NAMES[raw.toLowerCase()] ?? (raw.slice(0, MAX_APP_LABEL) || "an unknown app");
 }
 
+/** Store apps (Calculator, Microsoft Store…) draw inside ApplicationFrameHost: only the title names the app. */
+function isFrameHost(process: string): boolean {
+  return oneLine(process).replace(/\.exe$/i, "").toLowerCase() === "applicationframehost";
+}
+
+/**
+ * The app a window belongs to, for the pill. A Store app is named by its title, but the title is set by the app
+ * itself, so it is always quoted after a fixed "the Store app" the app can't change (security review of 963c515).
+ */
+function windowAppLabel(win: { process: string; title: string }): string {
+  if (!isFrameHost(win.process)) return appLabel(win.process);
+  const title = cutAtWord(oneLine(win.title).replace(HIDDEN_OR_REORDERING_ALL, ""), MAX_APP_LABEL);
+  return title === "" ? "a Store app" : `the Store app “${title}”`;
+}
+
 /** Characters of the front window's title in a send's confirm: enough to tell the chat or the mail. */
 const SEND_TITLE_CHARS = 60;
 const SEND_TAIL = ": this sends what is typed";
@@ -183,7 +198,7 @@ export function sendConfirmText(call: ToolCall, front: FrontWindow | null): Retu
       // Enter outside the allow list (sends.ts): it may run or submit something, so the owner hears which app.
       if (call.name !== "press_keys") return plain;
       // In a browser that is not a chat or mail site, Enter asks only because the agent typed first (sends.ts).
-      head = `Press ${keys} in ${appLabel(front.process)}${isBrowser(front) ? TYPED_TAIL : ""}`;
+      head = `Press ${keys} in ${windowAppLabel(front)}${isBrowser(front) ? TYPED_TAIL : ""}`;
     } else {
       const title = cutAtWord(oneLine(front.title).replace(HIDDEN_OR_REORDERING_ALL, ""), SEND_TITLE_CHARS);
       const where = `in ${place} (“${title}”)`;
@@ -199,6 +214,8 @@ export function sendConfirmText(call: ToolCall, front: FrontWindow | null): Retu
  * the owner confirms a window. The title is screen text: one line, cut, for the pill only.
  */
 export function closeConfirmText(win: { process: string; title: string }): string {
+  // A Store app: "Close the window of the Store app “Calculator”", not "ApplicationFrameHost (“Calculator”)" (item 4).
+  if (isFrameHost(win.process)) return `Close the window of ${windowAppLabel(win)}${CONFIRM_TAIL}`;
   const app = oneLine(win.process).replace(HIDDEN_OR_REORDERING_ALL, "") || "unknown app";
   const title = cutAtWord(oneLine(win.title).replace(HIDDEN_OR_REORDERING_ALL, ""), SEND_TITLE_CHARS);
   return `Close the window ${app} (“${title}”)${CONFIRM_TAIL}`;

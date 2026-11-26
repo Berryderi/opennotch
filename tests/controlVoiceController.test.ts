@@ -755,6 +755,33 @@ describe("the PC agent (setting on)", () => {
     expect(r.events).toContainEqual({ level: "info", event: "control_understood", data: { via: "agent" } });
   });
 
+  it("'say that again' shows the last answer again, for its reading time, without asking the AI (item 6, 2026-11-25)", async () => {
+    const r = rig({ brain: refuses, agent: { turns: [SYSINFO, answer(LONG_ANSWER)] } });
+    await r.start();
+    await r.say(QUESTION);
+    await settle();
+    r.timers.advance(readingMs(LONG_ANSWER) + 1000);
+    expect(r.overlays[0]!.pill()).toBe("Listening · say help");
+    const asked = r.brainCalls.ask.length;
+    const turns = r.agentCalls.next;
+    await r.say("can you say that again");
+    await settle();
+    expect(r.overlays[0]!.draws().at(-1)!.pill).toEqual({ text: LONG_ANSWER, tone: "ok", long: true });
+    expect(r.brainCalls.ask.length).toBe(asked);
+    expect(r.agentCalls.next).toBe(turns);
+    r.timers.advance(readingMs(LONG_ANSWER) - 1000);
+    expect(r.overlays[0]!.pill()).toBe(LONG_ANSWER);
+  });
+
+  it("'repeat that' with no answer yet says there is nothing to repeat", async () => {
+    const r = rig({ brain: refuses, agent: { turns: [answer("x")] } });
+    await r.start();
+    await r.say("repeat that");
+    await settle();
+    expect(r.overlays[0]!.pill()).toBe("Nothing to repeat yet");
+    expect(r.brainCalls.ask).toEqual([]);
+  });
+
   it("grammar commands and plans the planner can make never reach the agent", async () => {
     const r = rig({ brain: { status: { ok: true, model: "qwen3:8b" }, answer: { steps: [{ op: "window", action: "close" }] } }, agent: { turns: [answer("x")] } });
     await r.start();
@@ -1056,5 +1083,68 @@ describe("a bad page message", () => {
     r.overlays[0]!.emit("control:error", { stage: "camera", error: "x" });
     expect(r.controller.on).toBe(true);
     expect(r.events.filter((e) => e.event === "control_message_invalid")).toHaveLength(2);
+  });
+});
+
+describe("typing where he says (item 2, 2026-11-25)", () => {
+  const b64 = (text: string) => Buffer.from(text, "utf8").toString("base64");
+  const typedLines = (r: ReturnType<typeof rig>) => r.written().filter((l) => / type /.test(l));
+  const aiOn = { status: { ok: true, model: "qwen3:8b" } as BrainStatus, answer: { steps: [{ op: "open", what: "notepad" }, { op: "type", text: "hello" }] } };
+
+  it("'type hello in notepad' with Notepad open focuses it and types only 'hello'", async () => {
+    const r = rig();
+    await r.start();
+    await r.say("type hello in notepad");
+    for (let i = 0; i < 5; i++) {
+      r.timers.advance(1000);
+      await settle();
+    }
+    expect(r.written().some((l) => / focus 100$/.test(l))).toBe(true);
+    expect(typedLines(r)).toHaveLength(1);
+    expect(typedLines(r)[0]).toContain(` type ${b64("hello")} `);
+    expect(r.events).toContainEqual({ level: "info", event: "control_understood", data: { via: "grammar", steps: 2 } });
+  });
+
+  it("no window of that name and the AI on: the AI reads the phrase (open it, then type)", async () => {
+    const r = rig({ brain: aiOn });
+    await r.start();
+    await r.say("type hello in discord");
+    await settle();
+    expect(r.brainCalls.ask).toEqual(["Request: type hello in discord"]);
+    expect(typedLines(r)).toEqual([]);
+  });
+
+  it("no window of that name and the AI off: the words are typed whole, as before", async () => {
+    const r = rig();
+    await r.start();
+    await r.say("type see you in the morning");
+    await settle();
+    expect(typedLines(r)).toHaveLength(1);
+    expect(typedLines(r)[0]).toContain(` type ${b64("see you in the morning")} `);
+  });
+
+  it("'type my name in the search box' types nothing and says to say the words", async () => {
+    const r = rig({ brain: aiOn });
+    await r.start();
+    await r.say("type my name in the search box");
+    await settle();
+    expect(typedLines(r)).toEqual([]);
+    expect(r.written().filter((l) => / scan /.test(l))).toEqual([]);
+    expect(r.brainCalls.ask).toEqual([]);
+    expect(r.overlays[0]!.pill()).toBe("I only type the words you say: say them, like “type hello”");
+  });
+
+  it("'click the search box and type cats' is two grammar steps: the click, then only 'cats'", async () => {
+    const r = rig({ scan: [{ type: "Edit", name: "Search box", rect: { x: 100, y: 100, w: 300, h: 30 }, enabled: true, editable: true, password: false }] });
+    await r.start();
+    await r.say("click the search box and type cats");
+    for (let i = 0; i < 3; i++) {
+      r.timers.advance(1000);
+      await settle();
+    }
+    // This rig's pointer never moves, so the run stops at "you moved the mouse" after the click (a rig limit; the
+    // executor tests cover click-then-type).
+    expect(r.written().some((l) => / click 250 115 left 100$/.test(l))).toBe(true);
+    expect(r.events).toContainEqual({ level: "info", event: "control_understood", data: { via: "grammar", steps: 2 } });
   });
 });

@@ -432,6 +432,14 @@ describe("agent loop: type_text types only words the owner said", () => {
     }
   });
 
+  it("never types a stand-in such as 'my name' (item 2, 2026-11-25)", async () => {
+    const { out, r, s } = await typed("type my name in the search box", "my name");
+    expect(r.ran).toEqual([]);
+    expect(out.invalid).toBe(1);
+    const tool = s.seen[1]![3]!;
+    expect(tool.role === "tool" && tool.content).toMatch(/^error: .*stands for text/);
+  });
+
   it("never types what was read from a file or the screen", async () => {
     const s = scripted([call("read_file", { path: "C:\\Users\\a\\notes.txt" }), call("type_text", { text: "dentist thursday 4pm" }), ANSWER]);
     const r = rig(s.brain, { run: async (c) => ({ ok: true, text: c.name === "read_file" ? "dentist thursday 4pm" : "ok" }) });

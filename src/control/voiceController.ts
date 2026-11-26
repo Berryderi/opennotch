@@ -6,16 +6,17 @@
 // logged. Logs carry fixed event names, counts, timings and outcome codes.
 import type { Brain, BrainStatus } from "../core/control/brain";
 import { Executor, type ControlUi, type OpenResult } from "../core/control/executor";
-import { needsCurrentScreen, parseCommand, type GrammarContext } from "../core/control/grammar";
+import { isRepeatRequest, needsCurrentScreen, parseCommand, typeIntoWindow, type GrammarContext } from "../core/control/grammar";
 import { groundWithBrain, matchByName, type GroundResult } from "../core/control/ground";
 import { ControlHelper, type HelperProcess, type UiElement } from "../core/control/helper";
 import { UtteranceListener, type Utterance } from "../core/control/listener";
 import { MAX_BANNER_CHARS, MAX_LONG_PILL_CHARS, MAX_PILL_CHARS, parseControlAudio, parseControlError, type ControlDrawPayload, type ControlMainToPage, type ControlPageToMain, type PillTone } from "../core/control/pageProtocol";
 import { namedCloseTarget, planWithBrain } from "../core/control/planner";
 import { REFUSALS } from "../core/control/safety";
+import { runningWindow } from "../core/control/windowMatch";
 import type { ScreenInfo } from "../core/control/screens";
 import type { Meta, Parsed, Step } from "../core/control/steps";
-import { normalise } from "../core/control/text";
+import { normalise, typedPlaceholder } from "../core/control/text";
 import type { CursorCommand } from "../core/gaze/commands";
 import { contains, sameRects, type Rect } from "../core/gaze/displays";
 import type { Point } from "../core/gaze/pointer";
@@ -41,11 +42,14 @@ const DOWNLOADING_PILL = `Downloading the speech model (${Math.round(modelBytes(
 const STARTING_PILL = "Starting up, one moment";
 const WORKING_PILL = "Working it out…";
 const NOTHING_TO_CONFIRM = "Nothing is waiting for a yes";
+const NOTHING_TO_REPEAT = "Nothing to repeat yet";
 const SPEECH_FAILED = "Couldn't download the speech model. Check the internet connection, then try again.";
 const OVERLAY_FAILED = "The voice control overlay stopped.";
 const HELPER_FAILED = "The control helper stopped.";
 const MIC_FAILED = "Couldn't start the microphone.";
 const AGENT_BUSY = "Still working on that · say stop to cancel";
+/** "type my name": only words the user says are typed, so the pill asks for the words themselves. */
+const PLACEHOLDER_PILL = "I only type the words you say: say them, like “type hello”";
 /**
  * While the agent asks to confirm, these answer "no" to that one call and the agent goes on without it. Every other
  * phrase the grammar reads as "stop" ("stop", "abort", "never mind", a mishearing) stops the agent: the safer default.
@@ -131,6 +135,8 @@ interface Session {
   message: { text: string; tone: PillTone; until: number; long?: boolean } | null;
   /** The PC agent for this session; null when the setting is off. */
   agent: AgentDriver | null;
+  /** The agent's last result pill, for "say that again" (item 6). */
+  lastAnswer: { text: string; tone: PillTone; long: boolean; ms: number } | null;
   speaking: boolean;
   cue: { rect: Rect; ms: number; id: number } | null;
   badges: { n: number; rect: Rect }[];
@@ -228,6 +234,7 @@ export class VoiceController {
       lastCommandAt: this.deps.now(),
       drawn: new Map(),
       agent: null,
+      lastAnswer: null,
     };
     s.executor = new Executor({
       helper: s.helper,
@@ -312,6 +319,7 @@ export class VoiceController {
       finished: (pill) =>
         this.whenCurrent(s, () => {
           this.touch(s);
+          s.lastAnswer = { text: pill.text, tone: pill.tone, long: pill.long, ms: pill.ms };
           this.say(s, pill.text, pill.tone, false, { long: pill.long, ms: pill.ms });
         }),
     });
@@ -531,12 +539,61 @@ export class VoiceController {
       return;
     }
     if (parsed?.kind === "steps") {
+      if (parsed.steps.some((step) => step.op === "type" && typedPlaceholder(step.text))) {
+        // "type my name": the words stand for text the user did not say, and only said words are ever typed.
+        this.deps.log.info("control_refused", { reason: "placeholder" });
+        this.say(s, PLACEHOLDER_PILL, "warn");
+        return;
+      }
+      const into = typeIntoWindow(text);
+      if (into && s.helperReady) {
+        this.typeInto(s, parsed.steps, into, text, seq, heardAt);
+        return;
+      }
+      this.runGrammar(s, parsed.steps, heardAt);
+      return;
+    }
+    if (parsed === null && isRepeatRequest(text)) {
+      // "say that again": the last answer comes back for its reading time; the AI is not asked.
       this.touch(s);
-      this.deps.log.info("control_understood", { via: "grammar", steps: parsed.steps.length });
-      this.execute(s, parsed.steps, "grammar", heardAt);
+      this.deps.log.info("control_understood", { via: "grammar", meta: "repeat" });
+      const last = s.lastAnswer;
+      if (last) this.say(s, last.text, last.tone, false, { long: last.long, ms: last.ms });
+      else this.say(s, NOTHING_TO_REPEAT, "info");
       return;
     }
     this.askBrain(s, text, seq, heardAt);
+  }
+
+  private runGrammar(s: Session, steps: Step[], heardAt: number): void {
+    this.touch(s);
+    this.deps.log.info("control_understood", { via: "grammar", steps: steps.length });
+    this.execute(s, steps, "grammar", heardAt);
+  }
+
+  /**
+   * "type hello in notepad": typed there when a window of that name is open (focus, then type). Otherwise the phrase
+   * names no window ("type see you in the morning"): the AI reads it when it is on ("open notepad, type hello"), and
+   * without it the words are typed whole, as before. Counted as planning while the windows are read, like the screen.
+   */
+  private typeInto(s: Session, literal: Step[], into: { window: string; steps: Step[] }, text: string, seq: number, heardAt: number): void {
+    s.planning = true;
+    s.planSeq = seq;
+    s.helper.windows().then(
+      (wins) =>
+        this.whenCurrent(s, () => {
+          if (this.endPlanning(s, seq)) return;
+          if (runningWindow(wins, into.window)) this.runGrammar(s, into.steps, heardAt);
+          else if (this.deps.brain && s.brainReady) this.askBrain(s, text, seq, heardAt);
+          else this.runGrammar(s, literal, heardAt);
+        }),
+      () =>
+        this.whenCurrent(s, () => {
+          if (this.endPlanning(s, seq)) return;
+          this.deps.log.warn("control_windows_failed", {});
+          this.say(s, REFUSALS.helper, "warn");
+        }),
+    );
   }
 
   /**

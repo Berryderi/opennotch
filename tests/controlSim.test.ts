@@ -723,21 +723,32 @@ afterEach(() => {
 // =====================================================================================================================
 
 describe("what you can say: open, switch, screen", () => {
-  it('"open chrome" opens what the launcher bar would open', async () => {
+  it('"open spotify" opens what the launcher bar would open', async () => {
     const r = rig();
     await r.start();
-    await r.cmd("open chrome");
-    expect(r.opened).toEqual(["chrome"]);
-    expect(r.desktop.foreground()?.process).toBe("chrome");
+    await r.cmd("open spotify");
+    expect(r.opened).toEqual(["spotify"]);
+    expect(r.desktop.foreground()?.process).toBe("spotify");
     expect(r.desktop.moves).toEqual([]); // no screen named: the window stays where the app put it
   });
 
-  it('"open spotify and discord" opens both, in order', async () => {
+  it('"open chrome" with Chrome already in front launches nothing (item 1, 2026-11-25)', async () => {
+    const r = rig();
+    await r.start();
+    await r.cmd("open chrome");
+    expect(r.opened).toEqual([]);
+    expect(r.desktop.foreground()?.hwnd).toBe(BROWSER);
+    expect(r.pill()).toBe("It was already open and in front");
+  });
+
+  it('"open spotify and discord" launches Spotify and brings the Discord already open to the front', async () => {
     const r = rig();
     await r.start();
     await r.cmd("open spotify and discord", 4000);
-    expect(r.opened).toEqual(["spotify", "discord"]);
-    expect(r.desktop.windows.filter((w) => w.hwnd >= 200).map((w) => w.process)).toEqual(["discord", "spotify"]);
+    expect(r.opened).toEqual(["spotify"]);
+    expect(r.desktop.windows.filter((w) => w.hwnd >= 200).map((w) => w.process)).toEqual(["spotify"]);
+    expect(r.desktop.foreground()?.hwnd).toBe(CHAT);
+    expect(r.pill()).toBe("It was already open: brought it to the front");
   });
 
   it('"open notepad on screen two" moves the new window onto screen 2\'s work area (its window shows up late)', async () => {

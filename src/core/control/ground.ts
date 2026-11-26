@@ -52,11 +52,38 @@ function stem(word: string): string {
   return word.length > 3 && word.endsWith("s") ? word.slice(0, -1) : word;
 }
 
+/** Digits and number words are the same word: "click 7" finds Calculator's "Seven", "click seven" a button "7". */
+const DIGIT_WORDS: ReadonlyMap<string, string> = new Map([
+  ["0", "zero"], ["1", "one"], ["2", "two"], ["3", "three"], ["4", "four"], ["5", "five"], ["6", "six"], ["7", "seven"],
+  ["8", "eight"], ["9", "nine"], ["10", "ten"],
+]);
+
+const NUMBER_WORDS: ReadonlySet<string> = new Set(DIGIT_WORDS.values());
+
+/** How a word is compared: number words for digits, plurals folded. */
+function key(word: string): string {
+  return stem(DIGIT_WORDS.get(word) ?? word);
+}
+
+/**
+ * A scroll bar's own parts ("Back by small amount", "Forward by large amount"): Windows names them like buttons, but
+ * "click back" never means one (live, 2026-11-25: a new Explorer window's disabled Back left only the scroll bar's).
+ */
+const SCROLL_PART = /^(?:back|forward) by (?:small|large) amount$/;
+
+/**
+ * Spoken words for names written another way, tried only when the words as said find nothing (live, 2026-11-25,
+ * Calculator): "times" is "Multiply by", "point" is "Decimal separator".
+ */
+const SPOKEN_ALIASES: ReadonlyMap<string, string> = new Map([
+  ["times", "multiply"], ["multiplied", "multiply"], ["point", "decimal"], ["dot", "decimal"], ["divided", "divide"],
+]);
+
 function nameWords(normalisedName: string): Set<string> {
   const out = new Set<string>();
   for (const token of normalisedName.split(" ")) {
-    out.add(stem(token));
-    for (const part of token.split(WORD_PARTS)) if (part !== "") out.add(stem(part));
+    out.add(key(token));
+    for (const part of token.split(WORD_PARTS)) if (part !== "") out.add(key(part));
   }
   return out;
 }
@@ -112,16 +139,22 @@ function find(words: string[], named: Named[]): number[] {
     // An element literally called "Menu" or "Link" is what was asked for.
     const called = named.filter((n) => n.name === fullText);
     if (called.length > 0) return called.map((n) => n.index);
-    return named.filter((n) => types!.has(n.type)).map((n) => n.index);
+    // The title bar's System menu is a menu item in nearly every window: "the menu" means the app's own.
+    return named.filter((n) => types!.has(n.type) && !(n.type === "MenuItem" && n.name === "system")).map((n) => n.index);
   }
-  const exact = named.filter((n) => n.name !== "" && (n.name === coreText || n.name === fullText));
-  const wanted = core.map(stem);
-  const contains = named.filter((n) => n.name !== "" && wanted.every((w) => n.words.has(w)));
+  const saidAmount = words.includes("amount");
+  const candidates = saidAmount ? named : named.filter((n) => !SCROLL_PART.test(n.name));
+  const exact = candidates.filter((n) => n.name !== "" && (n.name === coreText || n.name === fullText));
+  const wanted = core.map(key);
+  const contains = candidates.filter((n) => n.name !== "" && wanted.every((w) => n.words.has(w)));
+  // Every word as said, the type word too: "new tab" is "Add New Tab", not "What's new".
+  const allSaid = words.map(key);
+  const containsAll = contains.filter((n) => allSaid.every((w) => n.words.has(w)));
   const ofType = (list: Named[]): Named[] => (types ? list.filter((n) => types.has(n.type)) : []);
 
   // The asked-for kind outranks a better-named element of another kind ("notifications checkbox" is not the
   // Notifications tab), but only when there is one; otherwise the type word was just wording.
-  for (const tier of [ofType(exact), ofType(contains), exact, contains]) {
+  for (const tier of [ofType(exact), ofType(contains), exact, containsAll, contains]) {
     if (tier.length > 0) return tier.map((n) => n.index);
   }
   return [];
@@ -155,12 +188,29 @@ export function matchByName(target: string, elements: UiElement[]): GroundResult
   // Literal first, so a name that really contains an ordinal word ("first name") is still found.
   const literal = resolve(find(words, named), null);
   if (literal.kind === "one") return literal;
+  if (literal.kind === "none") {
+    const spoken = spokenForm(words);
+    if (spoken !== null) {
+      const again = resolve(find(spoken, named), null);
+      if (again.kind !== "none") return again;
+    }
+  }
 
   const at = words.findIndex((w) => ORDINALS.has(w));
   if (at < 0) return literal;
   const rest = words.filter((_, i) => i !== at);
   if (rest.length === 0) return literal;
   return resolve(find(rest, named), ORDINALS.get(words[at]!)!);
+}
+
+/**
+ * The words with spoken forms swapped for written ones ("times" -> "multiply") and a "number" before a number dropped
+ * ("the number three" -> "three"); null when nothing changed.
+ */
+function spokenForm(words: string[]): string[] | null {
+  const isNumber = (w: string | undefined): boolean => w !== undefined && (DIGIT_WORDS.has(w) || NUMBER_WORDS.has(w));
+  const out = words.filter((w, i) => !(w === "number" && isNumber(words[i + 1]))).map((w) => SPOKEN_ALIASES.get(w) ?? w);
+  return out.length > 0 && out.join(" ") !== words.join(" ") ? out : null;
 }
 
 // ---------- the AI as an index picker ----------
@@ -190,9 +240,12 @@ function oneLine(text: string, maxChars: number): string {
 export function groundPrompt(target: string, elements: UiElement[]): { user: string; listed: number[] } {
   const listed: number[] = [];
   const lines: string[] = [];
+  const saidAmount = normalise(target).split(" ").includes("amount");
   for (let i = 0; i < elements.length && listed.length < GROUND_MAX_ELEMENTS; i += 1) {
     const el = elements[i]!;
     if (!el.enabled) continue;
+    // Same rule as the name match: a scroll bar's own parts are not offered unless named in full.
+    if (!saidAmount && SCROLL_PART.test(normalise(el.name))) continue;
     const type = el.type.replace(/[^A-Za-z]/g, "");
     lines.push(`${listed.length} ${type} ${oneLine(el.name, GROUND_NAME_CHARS)}`.trimEnd());
     listed.push(i);

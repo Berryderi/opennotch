@@ -15,6 +15,7 @@ import { isRiskyName, refusalText, type RefusalCode } from "./safety";
 import type { ScreenInfo } from "./screens";
 import { describeStep, type KeyChord, type MouseButton, type ScrollAmount, type Step } from "./steps";
 import { normalise } from "./text";
+import { runningWindow } from "./windowMatch";
 
 export interface ControlUi {
   say(text: string, tone: "info" | "doing" | "ok" | "warn"): void;
@@ -80,6 +81,8 @@ export const OPEN_POLL_MS = 300;
 export const OPEN_WINDOW_WAIT_MS = 8000;
 /** After launching with nothing to follow, the run ends after this pause (the app is left to come up by itself). */
 export const OPEN_SETTLE_MS = 600;
+/** The pill when an "open" found the app already running (no screen text in it). */
+const ALREADY_OPEN = "It was already open";
 /**
  * A launch that only changed the front window's title (a new tab in the browser that was already in front) is
  * taken as that window only after this long, so a real new window has had its chance to appear first.
@@ -487,7 +490,16 @@ export class Executor {
   private async open(s: Session, what: string, screenNumber: number | undefined, follow: boolean, last: boolean): Promise<void> {
     const screen = screenNumber === undefined ? null : this.screenNumbered(screenNumber);
     const watch = screen !== null || follow || last;
-    const before = watch ? await this.call(s, () => this.ports.helper.windows()) : [];
+    const before = await this.windowsBeforeOpen(s, watch);
+    const running = runningWindow(before, what);
+    if (running) {
+      // Already open (behind other windows, or minimized): that window comes forward instead of a launch that would
+      // reuse it and leave it behind. Matched by whole words of its app name or title (windowMatch.ts).
+      s.note = ALREADY_OPEN;
+      await this.bringForward(s, running, screen, follow);
+      if (s.note === ALREADY_OPEN) s.note = running.foreground ? `${ALREADY_OPEN} and in front` : `${ALREADY_OPEN}: brought it to the front`;
+      return;
+    }
     let result = await this.call(s, () => this.ports.open(what));
     if (result.status === "unsure" || result.status === "none") {
       // Not a sure app: files and folders with that name join the launcher's own readings (apps first).
@@ -517,6 +529,14 @@ export class Executor {
       s.note = screen ? "Opened, but couldn't find its window to move" : `${s.note ?? "Opened"}, but its window didn't come to the front`;
       return;
     }
+    await this.bringForward(s, win, screen, follow);
+  }
+
+  /**
+   * The window an open launched or found running: moved to the named screen, made the run's target, and brought to
+   * the front. With a following step a refused focus ends the run; otherwise the pill says it is behind.
+   */
+  private async bringForward(s: Session, win: WindowInfo, screen: ScreenInfo | null, follow: boolean): Promise<void> {
     if (win.elevated) {
       // An administrator window can't be moved or focused from here; one that just opened by itself is left as it is.
       if (screen || follow) throw new Stop("elevated");
@@ -531,6 +551,20 @@ export class Executor {
     }
     const focused = await this.call(s, () => this.ports.helper.focus(win.hwnd));
     if (!focused.ok) s.note = `${s.note ?? "Opened"}, but it is behind another window`;
+  }
+
+  /**
+   * The windows before an open, to find one already running and, when the run watches the launch, to tell a new
+   * window from the old ones. A lone open in a list ("open spotify and discord") did not read them before: there a
+   * failed read is no windows, and the app is launched as before.
+   */
+  private async windowsBeforeOpen(s: Session, watch: boolean): Promise<WindowInfo[]> {
+    try {
+      return await this.call(s, () => this.ports.helper.windows());
+    } catch (err) {
+      if (!watch && err instanceof Stop && err.code === "helper") return [];
+      throw err;
+    }
   }
 
   /** Openable files and folders named like `what` (none when the search is off or refuses; never a program). */
@@ -599,10 +633,14 @@ export class Executor {
   private async focus(s: Session, what: string): Promise<void> {
     const words = normalise(what).split(" ").filter((w) => w !== "");
     const wins = await this.call(s, () => this.ports.helper.windows());
-    const win = wins.find((w) => {
-      const hay = normalise(`${w.process} ${w.title}`);
-      return words.length > 0 && words.every((word) => hay.includes(word));
-    });
+    // The window an "open" of the same name would bring forward (whole words, never a tab title) comes first, so
+    // "type hello in notepad" types into the window the controller found; then any window holding the words.
+    const win =
+      runningWindow(wins, what) ??
+      wins.find((w) => {
+        const hay = normalise(`${w.process} ${w.title}`);
+        return words.length > 0 && words.every((word) => hay.includes(word));
+      });
     if (!win) throw new Stop("not_found");
     if (win.elevated) throw new Stop("elevated");
     await this.input(s, () => this.ports.helper.focus(win.hwnd));

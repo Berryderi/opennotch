@@ -1,0 +1,846 @@
+{
+ "notepad": [
+  {
+   "type": "Button",
+   "name": "Minimize",
+   "rect": {
+    "x": -145,
+    "y": 4,
+    "w": 47,
+    "h": 30
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Maximize",
+   "rect": {
+    "x": -98,
+    "y": 4,
+    "w": 46,
+    "h": 30
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Close",
+   "rect": {
+    "x": -52,
+    "y": 4,
+    "w": 47,
+    "h": 30
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "MenuItem",
+   "name": "System",
+   "rect": {
+    "x": -1912,
+    "y": 11,
+    "w": 22,
+    "h": 22
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Close Tab",
+   "rect": {
+    "x": -256,
+    "y": 17,
+    "w": 32,
+    "h": 24
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Add New Tab",
+   "rect": {
+    "x": -212,
+    "y": 19,
+    "w": 30,
+    "h": 24
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "MenuItem",
+   "name": "File",
+   "rect": {
+    "x": -1910,
+    "y": 45,
+    "w": 41,
+    "h": 32
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "MenuItem",
+   "name": "Edit",
+   "rect": {
+    "x": -1861,
+    "y": 45,
+    "w": 44,
+    "h": 32
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "MenuItem",
+   "name": "View",
+   "rect": {
+    "x": -1809,
+    "y": 45,
+    "w": 50,
+    "h": 32
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Headings",
+   "rect": {
+    "x": -1124,
+    "y": 45,
+    "w": 56,
+    "h": 32
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Lists",
+   "rect": {
+    "x": -1068,
+    "y": 45,
+    "w": 56,
+    "h": 32
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Bold (Ctrl+B)",
+   "rect": {
+    "x": -1012,
+    "y": 45,
+    "w": 32,
+    "h": 32
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Italic (Ctrl+I)",
+   "rect": {
+    "x": -980,
+    "y": 45,
+    "w": 32,
+    "h": 32
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Strikethrough (Ctrl+Shift+X)",
+   "rect": {
+    "x": -948,
+    "y": 45,
+    "w": 32,
+    "h": 32
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Link (Ctrl+K)",
+   "rect": {
+    "x": -916,
+    "y": 45,
+    "w": 32,
+    "h": 32
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Table",
+   "rect": {
+    "x": -884,
+    "y": 45,
+    "w": 56,
+    "h": 32
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Clear formatting (Ctrl+Space)",
+   "rect": {
+    "x": -828,
+    "y": 45,
+    "w": 32,
+    "h": 32
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Writing tools",
+   "rect": {
+    "x": -172,
+    "y": 45,
+    "w": 56,
+    "h": 32
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "User avatar",
+   "rect": {
+    "x": -78,
+    "y": 45,
+    "w": 30,
+    "h": 32
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Settings",
+   "rect": {
+    "x": -44,
+    "y": 45,
+    "w": 30,
+    "h": 32
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "What's new",
+   "rect": {
+    "x": -112,
+    "y": 46,
+    "w": 30,
+    "h": 30
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Document",
+   "name": "Text editor",
+   "rect": {
+    "x": -1914,
+    "y": 78,
+    "w": 1908,
+    "h": 967
+   },
+   "enabled": true,
+   "editable": true,
+   "password": false,
+   "cut": false
+  }
+ ],
+ "calculator": [
+  {
+   "type": "Button",
+   "name": "Minimize Calculator",
+   "rect": {
+    "x": -146,
+    "y": 4,
+    "w": 46,
+    "h": 32
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Maximize Calculator",
+   "rect": {
+    "x": -100,
+    "y": 4,
+    "w": 46,
+    "h": 32
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Close Calculator",
+   "rect": {
+    "x": -54,
+    "y": 4,
+    "w": 46,
+    "h": 32
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "MenuItem",
+   "name": "System",
+   "rect": {
+    "x": -1912,
+    "y": 11,
+    "w": 22,
+    "h": 22
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "TabItem",
+   "name": "There’s no history yet. History",
+   "rect": {
+    "x": -328,
+    "y": 33,
+    "w": 68,
+    "h": 48
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "TabItem",
+   "name": "There’s nothing saved in memory. Memory",
+   "rect": {
+    "x": -260,
+    "y": 33,
+    "w": 76,
+    "h": 48
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Open Navigation",
+   "rect": {
+    "x": -1908,
+    "y": 42,
+    "w": 40,
+    "h": 36
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Keep on top",
+   "rect": {
+    "x": -1772,
+    "y": 44,
+    "w": 32,
+    "h": 32
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Text",
+   "name": "Display is 0",
+   "rect": {
+    "x": -1912,
+    "y": 134,
+    "w": 1584,
+    "h": 165
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Clear all memory",
+   "rect": {
+    "x": -1908,
+    "y": 300,
+    "w": 78,
+    "h": 71
+   },
+   "enabled": false,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Memory recall",
+   "rect": {
+    "x": -1828,
+    "y": 300,
+    "w": 78,
+    "h": 71
+   },
+   "enabled": false,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Memory add",
+   "rect": {
+    "x": -1748,
+    "y": 300,
+    "w": 78,
+    "h": 71
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Memory subtract",
+   "rect": {
+    "x": -1668,
+    "y": 300,
+    "w": 78,
+    "h": 71
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Memory store",
+   "rect": {
+    "x": -1588,
+    "y": 300,
+    "w": 78,
+    "h": 71
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Percent",
+   "rect": {
+    "x": -1908,
+    "y": 373,
+    "w": 393,
+    "h": 115
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Clear entry",
+   "rect": {
+    "x": -1513,
+    "y": 373,
+    "w": 392,
+    "h": 115
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Clear",
+   "rect": {
+    "x": -1119,
+    "y": 373,
+    "w": 393,
+    "h": 115
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Backspace",
+   "rect": {
+    "x": -724,
+    "y": 373,
+    "w": 392,
+    "h": 115
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Reciprocal",
+   "rect": {
+    "x": -1908,
+    "y": 490,
+    "w": 393,
+    "h": 115
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Square",
+   "rect": {
+    "x": -1513,
+    "y": 490,
+    "w": 392,
+    "h": 115
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Square root",
+   "rect": {
+    "x": -1119,
+    "y": 490,
+    "w": 393,
+    "h": 115
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Divide by",
+   "rect": {
+    "x": -724,
+    "y": 490,
+    "w": 392,
+    "h": 115
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Seven",
+   "rect": {
+    "x": -1908,
+    "y": 607,
+    "w": 393,
+    "h": 115
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Eight",
+   "rect": {
+    "x": -1513,
+    "y": 607,
+    "w": 393,
+    "h": 115
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Nine",
+   "rect": {
+    "x": -1118,
+    "y": 607,
+    "w": 392,
+    "h": 115
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Multiply by",
+   "rect": {
+    "x": -724,
+    "y": 607,
+    "w": 392,
+    "h": 115
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Four",
+   "rect": {
+    "x": -1908,
+    "y": 724,
+    "w": 393,
+    "h": 114
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Five",
+   "rect": {
+    "x": -1513,
+    "y": 724,
+    "w": 393,
+    "h": 114
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Six",
+   "rect": {
+    "x": -1118,
+    "y": 724,
+    "w": 392,
+    "h": 114
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Minus",
+   "rect": {
+    "x": -724,
+    "y": 724,
+    "w": 392,
+    "h": 114
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "One",
+   "rect": {
+    "x": -1908,
+    "y": 840,
+    "w": 393,
+    "h": 115
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Two",
+   "rect": {
+    "x": -1513,
+    "y": 840,
+    "w": 393,
+    "h": 115
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Three",
+   "rect": {
+    "x": -1118,
+    "y": 840,
+    "w": 392,
+    "h": 115
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Plus",
+   "rect": {
+    "x": -724,
+    "y": 840,
+    "w": 392,
+    "h": 115
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Positive negative",
+   "rect": {
+    "x": -1908,
+    "y": 957,
+    "w": 393,
+    "h": 114
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Zero",
+   "rect": {
+    "x": -1513,
+    "y": 957,
+    "w": 393,
+    "h": 114
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Decimal separator",
+   "rect": {
+    "x": -1118,
+    "y": 957,
+    "w": 392,
+    "h": 114
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  },
+  {
+   "type": "Button",
+   "name": "Equals",
+   "rect": {
+    "x": -724,
+    "y": 957,
+    "w": 392,
+    "h": 114
+   },
+   "enabled": true,
+   "editable": false,
+   "password": false,
+   "cut": false
+  }
+ ]
+}

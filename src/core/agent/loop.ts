@@ -4,7 +4,7 @@
 // confirm() said yes to that exact call.
 import { keysAreAsked } from "../control/planner";
 import { isKeyChord, type Step } from "../control/steps";
-import { typedTextFromUtterance } from "../control/text";
+import { typedPlaceholder, typedTextFromUtterance } from "../control/text";
 import type { Logger } from "../log";
 import { AGENT_HISTORY_CHARS, AGENT_RESULT_CHARS, fitHistory } from "./budget";
 import { capText, checkArgs, type ToolRunner } from "./readTools";
@@ -113,6 +113,9 @@ function ruleBroken(c: ToolCall, say: string, ran: readonly AgentStep[]): string
   // made up by the model, can never be typed anywhere.
   if (c.name === "type_text" && !typedTextFromUtterance(String(c.args.text), say)) {
     return "type_text may only type words the owner said, in the order said: nothing added, nothing read from files or screens.";
+  }
+  if (c.name === "type_text" && typedPlaceholder(String(c.args.text))) {
+    return `"${String(c.args.text)}" stands for text the owner did not say: answer asking for the exact words to type.`;
   }
   // The clipboard would carry text from one window to another around the rule above (security review, 2026-11-12):
   // each clipboard action, by key or by a click on its menu item, needs its own word in the request.

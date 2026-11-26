@@ -153,7 +153,7 @@ local AI on and Ollama not answering on port 11434, it first starts the installe
 
 | Say | Does |
 |---|---|
-| "open chrome", "open spotify and discord" | Opens what the launcher bar would open (same matcher, same memory) |
+| "open chrome", "open spotify and discord" | Opens what the launcher bar would open (same matcher, same memory). If it is already open, its window comes to the front instead |
 | "open my english essay", "open the budget spreadsheet", "open my projects folder" | Finds files and folders by name (Windows Search) and opens one with its default app |
 | (when it is not sure) "two" | Picks from the numbered choices it lists ("Which one? 1 Notepad, 2 Notepad++"); the pick is remembered for those words |
 | "save this file", "save it" | Presses Ctrl+S |
@@ -163,11 +163,14 @@ local AI on and Ollama not answering on port 11434, it first starts the installe
 | "click sign in", "double click downloads", "right click recycle bin" | Finds that name in the active window and clicks it (a ring shows first) |
 | "show numbers", then "twelve" or "click 12" | Numbers everything clickable; say a number to click it. "hide numbers" removes them; they go away by themselves after a minute |
 | "type hello world", "type hello and press enter" | Types the words you said |
+| "type cats in the search box", "click the search box and type cats" | Clicks that box first, then types only "cats" |
+| "type hello in notepad" | With a Notepad open: brings it to the front, then types "hello". With none open, the AI reads it ("open notepad, type hello"); without the AI, the whole phrase is typed, as before |
 | "press enter", "copy that", "paste that", "undo that", "select all", "new tab", "close tab", "go back", "refresh" | Presses that key or shortcut |
 | "scroll down", "scroll up a lot", "page down", "scroll to top" | Scrolls the active window |
 | "close window", "minimize", "maximize", "move this to screen two", "move this to the other screen", "snap left" | Window management |
 | "click it", "double click", "right click" | Clicks where the pointer is (head mode: where you were looking before you spoke) |
 | "stop that", "cancel that" | Stops whatever is running or waiting |
+| "say that again", "repeat that", "what did you say" | Shows the PC agent's last answer again, for as long as it takes to read |
 | "confirm" | Goes ahead with a risky click that is waiting |
 | "stop listening", "turn off" | Turns the mode off |
 | "help", "what can I say" | Opens the home window on this list |
@@ -191,7 +194,8 @@ understand that".
   from the launcher's own list. A file search opens only folders and documents, pictures, music, video and text files: never
   programs, scripts, shortcuts, macro-enabled Office files or files on a network share. When the match is not sure, it
   lists numbered choices and waits for you.
-- Typed text is only words you said. Keys come from a fixed list.
+- Typed text is only words you said. Keys come from a fixed list. "type my name" (or my email, my address…) types nothing: say the words themselves.
+- A plan presses Enter only when you said enter, return, send, search or find; text you said to put somewhere ("type hello in discord") is never typed before the plan gets there.
 - A click on something named delete, remove, send, submit, pay, buy, order, install, sign out and similar waits for
   you to say **"confirm"** (10 seconds). So does a name too long to read in full. The name is checked again at the
   moment of the click, and a "confirm" counts only for the thing it was asked about.
@@ -498,7 +502,7 @@ Logs: `%APPDATA%\jev-launcher\logs\YYYY-MM-DD.jsonl` (one JSON object per line; 
 - The speech model holds about 0.9 GB of memory from the first time voice is used until the launcher quits.
 - Free-form requests need Ollama running with `qwen3:8b`; without it only the fixed commands work. The AI is weaker at long, many-part requests than at short ones.
 - The AI is not told which screen is on the left; if it names a screen you did not say, the app opens without being moved.
-- "open X" waits up to 8 s for the new window and brings it to the front (with voice only, Windows otherwise keeps a new app behind). An app that reuses a window already open may take the whole 8 s and then say "Opened, but its window didn't come to the front". In "open spotify and discord", only the last one is waited for.
+- "open X" first looks for an open window whose app name or title holds every word of X (whole words: "word" is not a tab called "Passwords") and brings that one to the front; an administrator window is never picked, so that app is launched again. Otherwise it launches X, waits up to 8 s for the new window and brings it to the front (with voice only, Windows otherwise keeps a new app behind). In "open spotify and discord", only the last one is waited for. "open youtube" brings forward a Chrome window only when YouTube is its current tab.
 - "close the calculator window" closes the window named Calculator, or nothing if none is open; "close window" closes the one in front. With the PC agent on, a named close goes to the agent, which asks to confirm the exact window first.
 - The PC agent got about 7 in 10 new requests right on a pretend PC (10-request test sets, so that number is rough). The real app has only had eight easy requests.
 - File dialogs (Save As, Open) and an editor's built-in terminal are not seen as command windows. Typing there follows the normal rules, and Enter in an editor asks first.

@@ -36,6 +36,12 @@ const FOLLOW_ON_JOINERS: ReadonlySet<string> = new Set(["then", "also"]);
 /** Dropped from the edges of a command (and "um"/"uh" anywhere outside typed text). */
 const EDGE_FILLERS: readonly (readonly string[])[] = [["could", "you"], ["can", "you"], ["please"], ["hey"], ["okay"], ["um"], ["uh"]];
 const HESITATIONS: ReadonlySet<string> = new Set(["um", "uh"]);
+/** Dropped from the front only (item 5, 2026-11-25): "so open notepad", "go ahead and open notepad". */
+const LEADING_FILLERS: readonly (readonly string[])[] = [
+  ["so"], ["would", "you"], ["will", "you"], ["go", "ahead", "and"], ["i", "want", "to"], ["i'd", "like", "to"], ["i", "would", "like", "to"],
+];
+/** Dropped from the end only, never from typed text: "open notepad for me", "open notepad thanks". */
+const TRAILING_FILLERS: readonly (readonly string[])[] = [["for", "me"], ["thanks"], ["thank", "you"]];
 /** Words that make no difference to a fixed phrase: "copy that", "close this tab", "hide the numbers". */
 const FILLER_DETERMINERS: ReadonlySet<string> = new Set(["the", "this", "that", "my"]);
 /** Dropped from the front of a target name ("click on the sign in button" -> "sign in button"). */
@@ -104,7 +110,7 @@ function stripLeadingFillers(toks: Tok[]): Tok[] {
   let out = toks;
   for (let changed = true; changed && out.length > 0; ) {
     changed = false;
-    for (const filler of EDGE_FILLERS) {
+    for (const filler of [...EDGE_FILLERS, ...LEADING_FILLERS]) {
       if (out.length >= filler.length && startsWithWords(out, filler, 0)) {
         out = out.slice(filler.length);
         changed = true;
@@ -119,7 +125,7 @@ function stripTrailingFillers(toks: Tok[]): Tok[] {
   let out = toks;
   for (let changed = true; changed && out.length > 1; ) {
     changed = false;
-    for (const filler of EDGE_FILLERS) {
+    for (const filler of [...EDGE_FILLERS, ...TRAILING_FILLERS]) {
       if (out.length > filler.length && startsWithWords(out, filler, out.length - filler.length)) {
         out = out.slice(0, out.length - filler.length);
         changed = true;
@@ -172,7 +178,10 @@ const ORDINAL_NUMBERS: Record<string, string> = {
 const NUMBER_HOMOPHONES: Record<string, string> = { won: "one", for: "four", ate: "eight" };
 
 /** A badge number (1..MAX_NUMBER) from spoken words: "twelve", "12", "too", "twelfth"; null if it is not one. */
-function badgeNumber(words: string[]): number | null {
+function badgeNumber(said: string[]): number | null {
+  // "the second one": "one" after an ordinal is the thing, not part of the number ("twenty one" stays 21).
+  const n = said.length;
+  const words = n >= 2 && said[n - 1] === "one" && ORDINAL_NUMBERS[said[n - 2]!] !== undefined ? said.slice(0, -1) : said;
   if (words.length === 0) return null;
   const mapped = words.map((w) => ORDINAL_NUMBERS[w] ?? NUMBER_HOMOPHONES[w] ?? w);
   const value = numberFromWords(mapped.join(" "));
@@ -357,25 +366,113 @@ function windowStep(cw: string[]): Step[] | null {
   return null;
 }
 
-/** "type|dictate <text>" with an optional trailing "and press enter". Raw tokens keep the transcript's casing. */
-function typeSteps(toks: Tok[]): Step[] | null {
+/** What follows "type": the words to type, and whether "and press enter" ended the phrase. */
+function typeBody(toks: Tok[]): { body: Tok[]; pressEnter: boolean } | null {
   if (toks.length < 2 || !TYPE_VERBS.has(toks[0]!.norm)) return null;
-  let body = toks.slice(1);
-  let pressEnter = false;
+  const body = toks.slice(1);
   const n = body.length;
   if (n >= 4) {
     const [a, b, c] = [body[n - 3]!.norm, body[n - 2]!.norm, body[n - 1]!.norm];
     if ((a === "and" || a === "then") && (b === "press" || b === "hit") && (c === "enter" || c === "return")) {
-      pressEnter = true;
-      body = body.slice(0, n - 3);
+      return { body: body.slice(0, n - 3), pressEnter: true };
     }
   }
-  // The recogniser's closing full stop or comma is not part of what the user wants typed.
-  const text = body.map((t) => t.raw).join(" ").replace(/^[\s"“”]+|[\s"“”]+$/g, "").replace(/[.,!?;:]+$/, "").trim();
+  return { body, pressEnter: false };
+}
+
+/** The raw words as typed text. The recogniser's closing full stop or comma is not part of what the user wants typed. */
+function typedText(body: Tok[]): string {
+  return body.map((t) => t.raw).join(" ").replace(/^[\s"“”]+|[\s"“”]+$/g, "").replace(/[.,!?;:]+$/, "").trim();
+}
+
+function typed(text: string, pressEnter: boolean): Step[] | null {
   if (text === "") return null;
   const steps: Step[] = [{ op: "type", text }];
   if (pressEnter) steps.push({ op: "press", keys: "enter" });
   return steps;
+}
+
+/** The last word of a place to type into on screen: "the search box", "the address bar". */
+const FIELD_WORDS: ReadonlySet<string> = new Set(["box", "field", "bar", "area"]);
+const INTO_WORDS: ReadonlySet<string> = new Set(["in", "into"]);
+/** Words at the end of a window name that say it is an app: "in the discord app". */
+const APP_TAIL: ReadonlySet<string> = new Set(["app", "application", "window", "program"]);
+/** Longest place name after "in" ("visual studio code", "the message box"). */
+const MAX_PLACE_WORDS = 3;
+
+/** "<text> in|into <place>" at the end of the typed words: the text, and the place's words (leaders dropped). */
+function splitPlace(body: Tok[]): { text: string; place: string[] } | null {
+  for (let k = body.length - 2; k >= 1; k -= 1) {
+    if (!INTO_WORDS.has(body[k]!.norm)) continue;
+    const place = stripTargetLeaders(body.slice(k + 1).map((t) => t.norm));
+    const text = typedText(body.slice(0, k));
+    if (place.length === 0 || place.length > MAX_PLACE_WORDS || text === "") return null;
+    return { text, place };
+  }
+  return null;
+}
+
+/**
+ * "type|dictate <text>" with an optional trailing "and press enter". Raw tokens keep the transcript's casing.
+ * "type cats in the search box" clicks the box first: the place must end the phrase and end in box, field, bar or area.
+ */
+function typeSteps(toks: Tok[]): Step[] | null {
+  const parts = typeBody(toks);
+  if (!parts) return null;
+  const at = splitPlace(parts.body);
+  if (at && FIELD_WORDS.has(at.place[at.place.length - 1]!)) {
+    const steps = typed(at.text, parts.pressEnter);
+    return steps && [{ op: "click", what: at.place.join(" "), button: "left" }, ...steps];
+  }
+  return typed(typedText(parts.body), parts.pressEnter);
+}
+
+/**
+ * "type hello in notepad": the window it may mean, and the steps for typing there (focus it, then type). Null when the
+ * phrase has no "in|into <name>" at its end, or the name is a place on screen ("the search box", handled by the
+ * grammar itself). The grammar's own reading types the whole phrase; the voice controller takes this one only when a
+ * window with that name is open, because "type see you in the morning" names no window.
+ */
+export function typeIntoWindow(text: string): { window: string; steps: Step[] } | null {
+  const parts = typeBody(stripLeadingFillers(tokenise(text)));
+  if (!parts) return null;
+  const at = splitPlace(parts.body);
+  if (!at) return null;
+  let place = at.place;
+  while (place.length > 1 && APP_TAIL.has(place[place.length - 1]!)) place = place.slice(0, -1);
+  if (FIELD_WORDS.has(place[place.length - 1]!)) return null;
+  const steps = typed(at.text, parts.pressEnter);
+  if (!steps) return null;
+  const window = place.join(" ");
+  const valid = parseSteps([{ op: "focus", what: window }, ...steps]);
+  return valid ? { window, steps: valid } : null;
+}
+
+/** Asking to see the last answer again (item 6, 2026-11-25). */
+const REPEAT_PHRASES: ReadonlySet<string> = new Set([
+  "say that again", "say it again", "repeat that", "repeat it", "repeat", "what did you say", "what was that",
+  "show that again", "show it again", "show me that again", "come again", "one more time",
+]);
+
+/** True when the phrase asks for the last answer again ("can you say that again"); typed text never does. */
+export function isRepeatRequest(text: string): boolean {
+  const prepared = prepare(text);
+  return prepared?.kind === "words" && REPEAT_PHRASES.has(prepared.words.join(" "));
+}
+
+/** "click the search box and type cats": the click, then the typed words (raw casing), from the joiner on. */
+const TYPE_JOINERS: ReadonlySet<string> = new Set(["and", "then"]);
+
+function clickThenType(text: string, ctx: GrammarContext): Step[] | null {
+  const toks = stripLeadingFillers(tokenise(text));
+  const at = toks.findIndex((t, i) => i >= 2 && TYPE_VERBS.has(t.norm) && TYPE_JOINERS.has(toks[i - 1]!.norm));
+  if (at < 0) return null;
+  let cut = at - 1;
+  if (toks[cut]!.norm === "then" && toks[cut - 1]?.norm === "and") cut -= 1;
+  const left = parseCommand(toks.slice(0, cut).map((t) => t.raw).join(" "), ctx);
+  if (left?.kind !== "steps" || left.steps.length !== 1 || left.steps[0]!.op !== "click") return null;
+  const right = typeSteps(toks.slice(at));
+  return right && [left.steps[0]!, ...right];
 }
 
 function openSteps(words: string[]): Step[] | null {
@@ -521,6 +618,9 @@ export function parseCommand(text: string, ctx: GrammarContext): Parsed | null {
     ctx,
   );
   if (meta) return meta;
+
+  const thenType = clickThenType(text, ctx);
+  if (thenType) return finish(thenType);
 
   const ref = parseScreenRef(words, ctx.screens, ctx.layout);
   // "The other screen" is only a screen once the screen the user is on is known.

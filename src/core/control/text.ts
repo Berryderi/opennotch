@@ -160,3 +160,13 @@ export function typedTextFromUtterance(text: string, utterance: string): boolean
 /** C0 controls, DEL and the C1 controls: none of them is something a person says, and several act as keys. */
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHARACTER = /[\u0000-\u001f\u007f-\u009f]/;
+
+/** Typed words that stand for text the user did not say ("type my name"): typing them literally is never what was meant. */
+const PLACEHOLDERS: ReadonlySet<string> = new Set([
+  "my name", "my full name", "my first name", "my last name", "my email", "my email address", "my e mail", "my address",
+  "my home address", "my phone number", "my number", "my password", "my username", "my user name", "my birthday",
+]);
+
+export function typedPlaceholder(text: string): boolean {
+  return PLACEHOLDERS.has(normalise(text).replace(/-/g, " "));
+}

@@ -3,7 +3,8 @@ import type { ItemJudgement, Judge, JudgeItem, JudgeResult } from "../src/core/j
 import { nullLogger } from "../src/core/log";
 import type { LearnedWords } from "../src/core/relatedWords";
 import { Resolver } from "../src/core/resolver";
-import { E, makeIndex } from "./fixtures";
+import type { Entry } from "../src/core/types";
+import { E, makeCatalog, makeIndex } from "./fixtures";
 
 const j = (label: string | null, confidence: number, profile: string | null = null, extra: string[] = []): ItemJudgement => ({
   ranked: label ? [{ label, p: confidence }, ...extra.map((l) => ({ label: l, p: 0.01 }))] : [],
@@ -204,5 +205,42 @@ describe("Resolver", () => {
     const r = await make(judge).resolve(input);
     expect(judge.calls.map((c) => c.length)).toEqual([7, 3]);
     expect(r.resolutions).toHaveLength(10);
+  });
+});
+
+describe("Resolver: the words of one label, in any order (real-app bug, 2026-11-25 22:02)", () => {
+  // "open lee chrome on screen 2" ran while the judge model was still loading: spelling-only matching scored
+  // "lee chrome" against "Chrome – lee" below exact, so the open listed choices and timed out after 10 s.
+  it("'lee chrome' is Chrome – lee for sure, with the judge not ready", async () => {
+    const r = await make(failing).resolve("lee chrome");
+    expect(r.resolutions.map((x) => [x.options[0]?.label, x.status])).toEqual([["Chrome – lee", "green"]]);
+    expect(r.resolutions[0]!.options[0]!.targets.map((t) => t.entry.id)).toEqual(["chrome:Profile 14"]);
+  });
+
+  it("and with no judge at all, and when the judge would have been unsure", async () => {
+    expect((await make(null).resolve("lee chrome")).resolutions[0]!.status).toBe("green");
+    const judge = new FakeJudge({ "lee chrome": j("Chrome – lee", 0.6) });
+    const r = await make(judge).resolve("lee chrome");
+    expect(r.resolutions[0]).toMatchObject({ status: "green" });
+    expect(r.resolutions[0]!.options[0]!.label).toBe("Chrome – lee");
+  });
+
+  it("only when every word said is a word of the label and nothing else: 'lee' alone or 'lee chrome work' are not this rule's", async () => {
+    const judge = new FakeJudge({ "lee chrome work": j(null, 0.95) });
+    const r = await make(judge).resolve("lee chrome work");
+    expect(judge.calls).toEqual([["lee chrome work"]]);
+    expect(r.resolutions[0]!.status).toBe("none");
+  });
+
+  it("not when the words are only part of a label ('school chrome' is not all of 'Chrome – school (mvsb.ca)')", async () => {
+    const r = await make(failing).resolve("school chrome");
+    expect(r.resolutions[0]!.status).not.toBe("green");
+  });
+
+  it("not when two labels have the same words", async () => {
+    const twin: Entry = { id: "app:leechrome", kind: "app", label: "lee – Chrome", launch: { type: "appsFolder", appId: "leechrome" } };
+    const index = makeIndex({ entries: [...makeCatalog().entries, twin] });
+    const r = await new Resolver(index, failing, () => ({}), nullLogger).resolve("lee chrome");
+    expect(r.resolutions[0]!.status).not.toBe("green");
   });
 });

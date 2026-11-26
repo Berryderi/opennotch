@@ -83,11 +83,12 @@ function withFakeExecutor(outcome: Outcome = { ok: true }) {
 function withRealExecutor() {
   const desk = new FakeDesktop();
   const said: string[] = [];
+  const opened: string[] = [];
   const { log, logged } = logger();
   const executor = new Executor({
     helper: desk,
     screens: () => screens,
-    open: async () => ({ status: "launched", count: 1, inBrowser: false }),
+    open: async (what) => (opened.push(what), { status: "launched", count: 1, inBrowser: false }),
     openFile: async () => ({ status: "failed" }),
     ground: async (target, elements) => {
       const index = elements.findIndex((e) => e.name === target);
@@ -103,7 +104,7 @@ function withRealExecutor() {
     log,
   });
   const run = agentActTools({ executor, helper: desk, screens: () => screens, folders: () => NO_FOLDERS, log });
-  return { desk, run, said, logged };
+  return { desk, run, said, logged, opened };
 }
 
 describe("agentActTools: undoable window tools run as the executor's own steps", () => {
@@ -497,5 +498,16 @@ describe("agentActTools settings: volume, brightness, theme, read back after the
     desk.failSettings = true;
     expect(await run("set_volume", { level: 10 })).toEqual({ ok: false, reason: "The PC took too long to answer." });
     expect(logged.find((l) => l.event === "agent_act_failed")?.data).toEqual({ tool: "set_volume", error: "timeout" });
+  });
+});
+
+describe("the agent's open when the app is already running (item 1, 2026-11-25)", () => {
+  it("brings that window to the front instead of launching it again", async () => {
+    const { desk, run, opened } = withRealExecutor();
+    desk.wins = [win({ hwnd: 2, process: "chrome", title: "News - Google Chrome", foreground: true }), win({ hwnd: 1 })];
+    const r = await run("open", { what: "notepad" });
+    expect(r).toEqual({ ok: true, text: 'Opened "notepad". In front now: notepad "notes.txt - Notepad".' });
+    expect(opened).toEqual([]);
+    expect(desk.inputs).toEqual(["focus 1"]);
   });
 });

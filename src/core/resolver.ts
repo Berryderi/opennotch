@@ -14,6 +14,8 @@ export const FUZZY_MIN = 0.35;
 export const MAX_ALTERNATIVES = 5;
 /** Items judged per call; bounds one call's work when a long phrase lists many things. */
 export const MAX_ITEMS_PER_REQUEST = 7;
+/** The same-words rule needs at least this many words ("lee chrome"). */
+const MIN_SAME_WORDS = 2;
 
 export interface ResolveResult {
   resolutions: Resolution[];
@@ -29,6 +31,14 @@ function groupsOf<T>(xs: T[], size: number): T[][] {
 }
 
 const isEntry = (e: Entry | undefined): e is Entry => e !== undefined;
+/** A phrase's words, lower case, punctuation gone, sorted: equal keys are the same words in any order. */
+const sameWordsKey = (text: string): string =>
+  text
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((w) => w !== "")
+    .sort()
+    .join(" ");
 const choiceOf = (e: Entry): Choice => ({ label: e.label, description: e.description ?? null });
 
 /** The pages an item is narrowed to by the learned words it contains. */
@@ -62,7 +72,8 @@ export class Resolver {
       else result.offline = true;
       group.forEach((idx, n) => {
         const scope = scopes[idx]!;
-        const resolution = answer ? this.fromJudgement(items[idx]!, answer.items[n]!, scope) : this.fromFuzzy(items[idx]!, scope);
+        const guessed = answer ? this.fromJudgement(items[idx]!, answer.items[n]!, scope) : this.fromFuzzy(items[idx]!, scope);
+        const resolution = guessed.status === "green" || scope ? guessed : (this.fromSameWords(items[idx]!) ?? guessed);
         out[idx] = scope ? { ...resolution, learned: scope.learned } : resolution;
       });
     });
@@ -94,6 +105,21 @@ export class Resolver {
   private fromMemory(item: string): Resolution | null {
     const option = recall(item, this.remembered(), this.index);
     return option ? { item, options: [option], source: "memory", confidence: 1, status: "green" } : null;
+  }
+
+  /**
+   * The words said are exactly the words of one label, in any order ("lee chrome" is "Chrome – lee"): sure, whatever
+   * the judge said or when it was not ready (real-app bug, 2026-11-25: the judge model was still loading, spelling-only
+   * matching scored the swapped words below exact, and "open lee chrome on screen 2" waited on choices and timed out).
+   * Two words at least; null unless exactly one label has those words.
+   */
+  private fromSameWords(item: string): Resolution | null {
+    const key = sameWordsKey(item);
+    // One word is the judge's call (an exact one-word name already scores exact without it); two or more is a name.
+    if (key.split(" ").length < MIN_SAME_WORDS) return null;
+    const hits = this.index.labels.filter((label) => sameWordsKey(label) === key);
+    const entry = hits.length === 1 ? this.index.find(hits[0]!) : undefined;
+    return entry ? this.build(item, [entry], undefined, "fuzzy", 1, true) : null;
   }
 
   private fromJudgement(item: string, j: ItemJudgement, scope: Scope | null): Resolution {

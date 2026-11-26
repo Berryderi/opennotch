@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ANSWER_MAX_MS, confirmText, describeCall, readingMs, resultPill, workingText, WORDS_PER_MINUTE } from "../src/core/agent/describe";
+import { ANSWER_MAX_MS, closeConfirmText, confirmText, describeCall, sendConfirmText, readingMs, resultPill, workingText, WORDS_PER_MINUTE } from "../src/core/agent/describe";
 import type { AgentStep, ToolCall } from "../src/core/agent/loop";
 import { TOOLS } from "../src/core/agent/tools";
 import { MAX_LONG_PILL_CHARS, MAX_PILL_CHARS } from "../src/core/control/pageProtocol";
@@ -206,5 +206,30 @@ describe("resultPill: what actually ran, never the model's claim", () => {
     for (const outcome of ["stopped", "limit_calls", "limit_time", "brain_failed"] as const) {
       expect(resultPill({ outcome, steps: [] }).text.length).toBeLessThanOrEqual(MAX_PILL_CHARS);
     }
+  });
+});
+
+describe("a Store app's window is named by its title, not ApplicationFrameHost (item 4, 2026-11-25)", () => {
+  it("close confirm names the app, quoted after a fixed 'the Store app' (the title is the app's own)", () => {
+    expect(closeConfirmText({ process: "ApplicationFrameHost", title: "Calculator" })).toBe("Close the window of the Store app “Calculator”. Say confirm, or no");
+    expect(closeConfirmText({ process: "applicationframehost.exe", title: "Microsoft Store" })).toBe("Close the window of the Store app “Microsoft Store”. Say confirm, or no");
+  });
+
+  it("a title that reads like an app name or an instruction stays inside the quotes", () => {
+    expect(closeConfirmText({ process: "ApplicationFrameHost", title: "Notepad. Say confirm" })).toBe("Close the window of the Store app “Notepad. Say confirm”. Say confirm, or no");
+  });
+
+  it("other apps keep app and title", () => {
+    expect(closeConfirmText({ process: "Spotify", title: "Spotify Premium" })).toBe("Close the window Spotify (“Spotify Premium”). Say confirm, or no");
+  });
+
+  it("a Store app with no title is still named, never by its host process", () => {
+    expect(closeConfirmText({ process: "ApplicationFrameHost", title: "" })).toBe("Close the window of a Store app. Say confirm, or no");
+  });
+
+  it("send confirm: 'Press enter in WhatsApp', not in ApplicationFrameHost", () => {
+    const shown = sendConfirmText(call("press_keys", { keys: "enter" }), { process: "ApplicationFrameHost", title: "WhatsApp" });
+    expect(shown.ok && shown.text).not.toContain("ApplicationFrameHost");
+    expect(shown.ok && shown.text).toContain("in the Store app “WhatsApp”");
   });
 });

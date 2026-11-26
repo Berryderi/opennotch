@@ -1255,3 +1255,141 @@ describe("a planned close of a named window (follow-up 6.2: the planner adds the
     expect(none.helper.calls.filter((c) => c.startsWith("close"))).toEqual([]);
   });
 });
+
+describe("open X when X is already running (item 1, 2026-11-25)", () => {
+  const notepadBehind = (r: ReturnType<typeof rig>) => {
+    r.state.launchWindow = true;
+    r.helper.wins.push(win(7, { x: 50, y: 50, w: 300, h: 200 }, { process: "notepad", title: "notes.txt - Notepad" }));
+  };
+
+  it("brings the open window to the front instead of launching, and says so", async () => {
+    const r = rig();
+    notepadBehind(r);
+    const { promise } = r.start([{ op: "open", what: "notepad" }]);
+    await r.tick(OPEN_WINDOW_WAIT_MS);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.state.opened).toEqual([]);
+    expect(r.helper.calls).toContain("focus 7");
+    expect(r.said.at(-1)).toEqual({ text: "It was already open: brought it to the front", tone: "ok" });
+  });
+
+  it("the next step goes to that window", async () => {
+    const r = rig();
+    notepadBehind(r);
+    const { promise } = r.start([{ op: "open", what: "notepad" }, { op: "type", text: "hi" }]);
+    await r.tick(OPEN_WINDOW_WAIT_MS);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.state.opened).toEqual([]);
+    expect(r.helper.typed).toEqual([{ text: "hi", hwnd: 7 }]);
+  });
+
+  it("with a screen, moves that window there", async () => {
+    const r = rig();
+    notepadBehind(r);
+    const { promise } = r.start([{ op: "open", what: "notepad", screen: 2 }]);
+    await r.tick(OPEN_WINDOW_WAIT_MS);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.state.opened).toEqual([]);
+    expect(r.helper.moved).toEqual([{ hwnd: 7, to: SCREEN_2.work }]);
+  });
+
+  it("a Store app's window (Calculator in ApplicationFrameHost) matches by its title", async () => {
+    const r = rig();
+    r.helper.wins.push(win(8, { x: 0, y: 0, w: 300, h: 300 }, { process: "ApplicationFrameHost", title: "Calculator" }));
+    const { promise } = r.start([{ op: "open", what: "the calculator app" }]);
+    await r.tick(OPEN_WINDOW_WAIT_MS);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.state.opened).toEqual([]);
+    expect(r.helper.calls).toContain("focus 8");
+  });
+
+  it("already in front: nothing is launched or focused", async () => {
+    const r = rig();
+    r.helper.wins = [win(7, { x: 0, y: 0, w: 300, h: 200 }, { process: "notepad", title: "a - Notepad", foreground: true })];
+    const { promise } = r.start([{ op: "open", what: "notepad" }]);
+    await r.tick(OPEN_WINDOW_WAIT_MS);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.state.opened).toEqual([]);
+    expect(r.helper.calls.filter((c) => c.startsWith("focus"))).toEqual([]);
+  });
+
+  it("a word inside another word is not a match: 'word' launches although a tab is called Passwords", async () => {
+    const r = rig();
+    r.state.launchWindow = true;
+    r.helper.wins[0]!.title = "Passwords - Google Chrome";
+    const { promise } = r.start([{ op: "open", what: "word" }]);
+    await r.tick(OPEN_WINDOW_WAIT_MS);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.state.opened).toEqual(["word"]);
+  });
+
+  it("an administrator window of that app is not focused: it launches as before", async () => {
+    const r = rig();
+    r.state.launchWindow = true;
+    r.helper.wins.push(win(9, { x: 0, y: 0, w: 300, h: 300 }, { process: "powershell", title: "Administrator: Windows PowerShell", elevated: true }));
+    const { promise } = r.start([{ op: "open", what: "powershell" }]);
+    await r.tick(OPEN_WINDOW_WAIT_MS);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.state.opened).toEqual(["powershell"]);
+    expect(r.helper.calls).not.toContain("focus 9");
+  });
+
+  it("when Windows refuses the focus, the pill says it is behind another window", async () => {
+    const r = rig();
+    notepadBehind(r);
+    r.helper.replies.focus = { ok: false, reason: "changed" };
+    const { promise } = r.start([{ op: "open", what: "notepad" }]);
+    await r.tick(OPEN_WINDOW_WAIT_MS);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.state.opened).toEqual([]);
+    expect(r.said.at(-1)).toEqual({ text: "It was already open, but it is behind another window", tone: "ok" });
+  });
+
+  it("the first of two apps is brought forward too, and the second is launched", async () => {
+    const r = rig();
+    notepadBehind(r);
+    const { promise } = r.start([{ op: "open", what: "notepad" }, { op: "open", what: "discord" }]);
+    await r.tick(OPEN_WINDOW_WAIT_MS * 2);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.state.opened).toEqual(["discord"]);
+    expect(r.helper.calls).toContain("focus 7");
+  });
+
+  it("the window list failing before a lone open still launches it (as before)", async () => {
+    const r = rig();
+    let n = 0;
+    const real = r.helper.windows.bind(r.helper);
+    r.helper.windows = async () => {
+      n += 1;
+      if (n === 1) throw new Error("boom");
+      return real();
+    };
+    const { promise } = r.start([{ op: "open", what: "notepad" }, { op: "open", what: "discord" }]);
+    await r.tick(OPEN_WINDOW_WAIT_MS * 2);
+    await promise;
+    expect(r.state.opened).toEqual(["notepad", "discord"]);
+  });
+});
+
+describe("focus picks the window an open of that name would (item 2, 2026-11-25)", () => {
+  it("a Notepad behind wins over a browser tab whose title holds the word", async () => {
+    const r = rig();
+    r.helper.wins = [
+      win(1, { x: 0, y: 0, w: 800, h: 600 }, { process: "chrome", title: "notepad tips - Google Chrome", foreground: true }),
+      win(7, { x: 0, y: 0, w: 300, h: 200 }, { process: "notepad", title: "a.txt - Notepad" }),
+    ];
+    const { promise } = r.start([{ op: "focus", what: "notepad" }, { op: "type", text: "hello" }]);
+    await r.tick(2000);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.helper.typed).toEqual([{ text: "hello", hwnd: 7 }]);
+  });
+
+  it("with no whole-word match, a window holding the words is still found (as before)", async () => {
+    const r = rig();
+    r.helper.wins.push(win(7, { x: 0, y: 0, w: 300, h: 200 }, { process: "Code", title: "main.ts - Visual Studio Code" }));
+    const { promise } = r.start([{ op: "focus", what: "visual stud" }]);
+    await r.tick(2000);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.helper.calls).toContain("focus 7");
+  });
+});

@@ -401,3 +401,52 @@ describe("a planned close of a named window closes that window, not whatever is 
     expect(loadPlanCases().map((c) => c.say).filter((say) => namedCloseTarget(say) !== null)).toEqual([]);
   });
 });
+
+describe("a stand-in for text is never typed (item 2, 2026-11-25)", () => {
+  it("'put my name in the search box' with type 'my name' is refused as typed text", () => {
+    const plan = { steps: [{ op: "click", what: "search box" }, { op: "type", text: "my name" }] };
+    expect(validatePlan(plan, "put my name in the search box", TWO)).toEqual({ ok: false, reason: "typed_text" });
+  });
+
+  it("real words around the same request still pass", () => {
+    const plan = { steps: [{ op: "click", what: "search box" }, { op: "type", text: "cats" }] };
+    expect(validatePlan(plan, "put cats in the search box", TWO).ok).toBe(true);
+  });
+});
+
+describe("Enter and where text lands, from the live run (item 2, 2026-11-25)", () => {
+  it("drops an Enter at the end that nobody asked for ('write hello in notepad')", () => {
+    const plan = { steps: [{ op: "open", what: "notepad" }, { op: "type", text: "hello" }, { op: "press", keys: "enter" }] };
+    expect(validatePlan(plan, "write hello in notepad", TWO)).toEqual({ ok: true, steps: [{ op: "open", what: "notepad" }, { op: "type", text: "hello" }] });
+  });
+
+  it("keeps an Enter that was asked for, or that a search or find implies", () => {
+    const typed = { steps: [{ op: "type", text: "hey" }, { op: "press", keys: "enter" }] };
+    expect(validatePlan(typed, "write hey and hit enter", TWO).ok && validatePlan(typed, "write hey and press return", TWO).ok).toBe(true);
+    const search = { steps: [{ op: "click", what: "search box" }, { op: "type", text: "cats" }, { op: "press", keys: "enter" }] };
+    expect(validatePlan(search, "search for cats in the search box", TWO)).toEqual({ ok: true, steps: [{ op: "click", what: "search box", button: "left" }, { op: "type", text: "cats" }, { op: "press", keys: "enter" }] });
+    const find = { steps: [{ op: "press", keys: "ctrl+f" }, { op: "type", text: "hello" }, { op: "press", keys: "enter" }] };
+    expect(validatePlan(find, "find hello on this page", TWO).ok).toBe(true);
+  });
+
+  it("an unasked Enter before other steps refuses the plan", () => {
+    const plan = { steps: [{ op: "type", text: "hello" }, { op: "press", keys: "enter" }, { op: "type", text: "world" }] };
+    expect(validatePlan(plan, "write hello world", TWO)).toEqual({ ok: false, reason: "keys" });
+  });
+
+  it("refuses typing before the step that reaches the named place ('type hello in discord': type, then click discord)", () => {
+    const plan = { steps: [{ op: "type", text: "hello" }, { op: "click", what: "discord" }] };
+    expect(validatePlan(plan, "type hello in discord", TWO)).toEqual({ ok: false, reason: "order" });
+    const typedHere = { steps: [{ op: "type", text: "hello" }] };
+    expect(validatePlan(typedHere, "write hello in discord", TWO)).toEqual({ ok: false, reason: "order" });
+  });
+
+  it("accepts it when the place comes first, or when the place words are part of the typed text", () => {
+    const first = { steps: [{ op: "open", what: "discord" }, { op: "type", text: "hello" }] };
+    expect(validatePlan(first, "type hello in discord", TWO).ok).toBe(true);
+    const box = { steps: [{ op: "click", what: "the search box" }, { op: "type", text: "cats" }] };
+    expect(validatePlan(box, "put cats in the search box", TWO).ok).toBe(true);
+    const literal = { steps: [{ op: "type", text: "see you in the morning" }] };
+    expect(validatePlan(literal, "type see you in the morning", TWO).ok).toBe(true);
+  });
+});

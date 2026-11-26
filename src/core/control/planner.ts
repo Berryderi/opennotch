@@ -5,7 +5,7 @@
 import type { Brain } from "./brain";
 import { parseScreenRef, type Layout } from "./screens";
 import { KEY_CHORDS, MAX_SCREEN, MAX_STEPS, parseSteps, type Step } from "./steps";
-import { normalise, numberFromWords, typedTextFromUtterance } from "./text";
+import { normalise, numberFromWords, typedPlaceholder, typedTextFromUtterance } from "./text";
 
 /** Room for MAX_STEPS (10) steps with every field (the spike's longest six-step plan was 92 tokens); a cut-off reply is not parseable. */
 const PLAN_MAX_TOKENS = 700;
@@ -37,7 +37,8 @@ export type PlanRejection =
   | "invalid" // parseSteps refused a step or the count
   | "screen" // a screen the user did not say, or one that does not exist
   | "typed_text" // typed words that were not spoken (guardrail 4)
-  | "keys"; // an erase the user did not ask for, or select-all then erase
+  | "keys" // an erase or an Enter the user did not ask for, or select-all then erase
+  | "order"; // text typed before the step that reaches the place the user named ("type hello in discord")
 
 export type PlanCheck = { ok: true; steps: Step[] } | { ok: false; reason: PlanRejection };
 
@@ -71,6 +72,8 @@ Rules:
 - "click it" or "click here" with no target is clickHere. Words after "click" that name something are a click step.
 - "move this to screen two" is one window step with action move and screen 2. Do not add focusScreen to it.
 - Only type words the user told you to type. Never press delete or backspace unless asked.
+- Press enter only when the user says enter, return, send, search or find.
+- "type X in Y": get to Y first (open it, or click it when it is a box or field), then type X.
 - To search inside an app or site: open it, click its search box, type the words, press enter.
 ${screenLine}
 Examples:
@@ -80,6 +83,8 @@ Request: write thanks for the update and hit enter
 {"steps":[{"op":"type","text":"thanks for the update"},{"op":"press","keys":"enter"}]}
 Request: search amazon for headphones
 {"steps":[{"op":"open","what":"amazon"},{"op":"click","what":"search box","button":"left"},{"op":"type","text":"headphones"},{"op":"press","keys":"enter"}]}
+Request: type hello in discord
+{"steps":[{"op":"open","what":"discord"},{"op":"type","text":"hello"}]}
 Request: put this window on screen one
 {"steps":[{"op":"window","action":"move","screen":1}]}
 Request: opened photo shop on screen too
@@ -244,12 +249,75 @@ export function validatePlan(raw: unknown, utterance: string, ctx: PlanContext):
     if (step.op === "type") {
       const words = normalise(step.text).split(" ");
       const onlyPronouns = words.every((w) => PRONOUNS.has(w));
-      if (onlyPronouns || !typedTextFromUtterance(step.text, utterance)) return { ok: false, reason: "typed_text" };
+      if (onlyPronouns || typedPlaceholder(step.text) || !typedTextFromUtterance(step.text, utterance)) return { ok: false, reason: "typed_text" };
     }
   }
   if (steps.some((s) => s.op === "press" && !PLANNER_KEY_SET.has(s.keys))) return { ok: false, reason: "keys" };
   if (!keysAreAsked(steps, utterance)) return { ok: false, reason: "keys" };
-  return { ok: true, steps };
+  const entered = withAskedEnter(steps, utterance);
+  if (entered === null) return { ok: false, reason: "keys" };
+  if (!typedWherePlaced(entered, utterance)) return { ok: false, reason: "order" };
+  return { ok: true, steps: entered };
+}
+
+/** Words that ask for Enter, or a search or find that ends in one ("search for cats in the search box"). */
+const ENTER_WORDS: readonly string[] = ["enter", "return", "search", "find", "send", "submit"];
+
+/**
+ * Enter sends a chat message or submits a form, so a plan presses it only when the request asks (live run,
+ * 2026-11-25: "write hello in notepad" came back with an Enter on the end). An unasked Enter at the end is dropped;
+ * anywhere else the plan is refused (null), since the steps after it were planned on top of it.
+ */
+function withAskedEnter(steps: Step[], utterance: string): Step[] | null {
+  const heard = new Set(normalise(utterance).split(" "));
+  if (ENTER_WORDS.some((w) => heard.has(w))) return steps;
+  const isEnter = (s: Step): boolean => s.op === "press" && s.keys === "enter";
+  const kept = steps.length > 0 && isEnter(steps[steps.length - 1]!) ? steps.slice(0, -1) : steps;
+  return kept.length === 0 || kept.some(isEnter) ? null : kept;
+}
+
+const PLACE_LEADERS: ReadonlySet<string> = new Set(["the", "my", "a", "an"]);
+const PLACE_APP_TAIL: ReadonlySet<string> = new Set(["app", "application", "window", "program"]);
+/** Same limit as the grammar's: a place is a short name ("discord", "the search box", "visual studio code"). */
+const MAX_PLACE_WORDS = 3;
+
+function placeWords(words: string[]): string[] {
+  let out = words.filter((w, i) => !(i === 0 && PLACE_LEADERS.has(w)));
+  while (out.length > 1 && PLACE_APP_TAIL.has(out[out.length - 1]!)) out = out.slice(0, -1);
+  return out;
+}
+
+/** "... in|into <place> [and press enter]" at the end of the request: the place's words, or null. */
+function namedPlace(utterance: string): string[] | null {
+  const words = normalise(utterance)
+    .replace(/ (?:and |then |and then )?(?:press|hit) (?:enter|return)$/, "")
+    .split(" ");
+  for (let k = words.length - 2; k >= 1; k -= 1) {
+    if (words[k] !== "in" && words[k] !== "into") continue;
+    const place = placeWords(words.slice(k + 1));
+    return place.length > 0 && place.length <= MAX_PLACE_WORDS ? place : null;
+  }
+  return null;
+}
+
+/**
+ * "type hello in discord": text the request says to put somewhere must not be typed before a step that gets there
+ * (live run, 2026-11-25: "type hello, then click discord" would type into whatever was in front). A type step passes
+ * when an earlier open, focus or click names every word of the place, or when the place's words are part of the
+ * typed text itself ("type see you in the morning" is one sentence).
+ */
+function typedWherePlaced(steps: Step[], utterance: string): boolean {
+  const place = namedPlace(utterance);
+  if (place === null) return true;
+  let reached = false;
+  for (const step of steps) {
+    if (step.op === "open" || step.op === "focus" || step.op === "click") {
+      const named = new Set(placeWords(normalise(step.what).split(" ")));
+      if (place.every((w) => named.has(w))) reached = true;
+    }
+    if (step.op === "type" && !reached && !normalise(step.text).includes(place.join(" "))) return false;
+  }
+  return true;
 }
 
 /**
