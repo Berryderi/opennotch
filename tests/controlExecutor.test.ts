@@ -16,7 +16,7 @@ import type { GroundResult } from "../src/core/control/ground";
 import type { ControlHelperPort, FindReply, HitReply, InputReply, ScanReply, UiElement, WindowInfo } from "../src/core/control/helper";
 import { REFUSALS } from "../src/core/control/safety";
 import type { ScreenInfo } from "../src/core/control/screens";
-import type { Step } from "../src/core/control/steps";
+import type { KeyChord, Step } from "../src/core/control/steps";
 import type { CursorCommand } from "../src/core/gaze/commands";
 import type { Rect } from "../src/core/gaze/displays";
 import type { Point } from "../src/core/gaze/pointer";
@@ -1391,5 +1391,305 @@ describe("focus picks the window an open of that name would (item 2, 2026-11-25)
     await r.tick(2000);
     expect(await promise).toEqual({ ok: true });
     expect(r.helper.calls).toContain("focus 7");
+  });
+});
+
+describe("focus never takes a browser tab by its title (follow-up 2, item 3)", () => {
+  it("'switch to notepad' with only a Chrome tab called 'Notepad Online' finds nothing", async () => {
+    const r = rig();
+    r.helper.wins = [
+      win(1, { x: 0, y: 0, w: 800, h: 600 }, { process: "explorer", title: "Home - File Explorer", foreground: true }),
+      win(4, { x: 0, y: 0, w: 800, h: 600 }, { process: "chrome", title: "Notepad Online - Google Chrome" }),
+    ];
+    expect(await r.start([{ op: "focus", what: "notepad" }]).promise).toEqual({ ok: false, reason: "not_found" });
+    expect(r.helper.calls.filter((c) => c.startsWith("focus"))).toEqual([]);
+  });
+
+  it("the substring fallback still works on an app's own title, and on a browser's own name", async () => {
+    const r = rig();
+    r.helper.wins.push(win(7, { x: 0, y: 0, w: 300, h: 200 }, { process: "Code", title: "main.ts - Visual Studio Code" }));
+    r.helper.wins.push(win(8, { x: 0, y: 0, w: 300, h: 200 }, { process: "msedge", title: "News - Microsoft Edge" }));
+    expect(await r.start([{ op: "focus", what: "visual stud" }]).promise).toEqual({ ok: true });
+    expect(r.helper.calls).toContain("focus 7");
+    expect(await r.start([{ op: "focus", what: "msed" }]).promise).toEqual({ ok: true });
+    expect(r.helper.calls).toContain("focus 8");
+  });
+});
+
+describe("Enter in a command window waits for confirm, showing the exact line (follow-up 2, item 4)", () => {
+  const shell = (r: ReturnType<typeof rig>, process = "powershell") => {
+    r.helper.wins = [win(3, { x: 0, y: 0, w: 800, h: 600 }, { process, title: "Windows PowerShell", foreground: true })];
+  };
+  /** Keys and text in the order the helper got them. */
+  const order = (r: ReturnType<typeof rig>): string[] => {
+    const seen: string[] = [];
+    const type = r.helper.type.bind(r.helper);
+    const keys = r.helper.keys.bind(r.helper);
+    r.helper.type = (text, hwnd) => (seen.push(`type ${text}`), type(text, hwnd));
+    r.helper.keys = (chord, hwnd) => (seen.push(`key ${chord}`), keys(chord, hwnd));
+    return seen;
+  };
+  const ASK = "Run this in PowerShell: dir? Say confirm, or no";
+  const UNKNOWN_ASK = "Press Enter in PowerShell: it runs the whole line there, which I can't show. Say confirm, or no";
+
+  it("grammar 'type dir and press enter': Esc empties the line first, then it asks with the line; Enter only after 'confirm'", async () => {
+    const r = rig();
+    shell(r);
+    const seen = order(r);
+    const { promise } = r.start([{ op: "type", text: "dir" }, { op: "press", keys: "enter" }]);
+    await r.tick(STEP_SETTLE_MS + 10);
+    expect(seen).toEqual(["key escape", "type dir"]);
+    expect(r.helper.typed).toEqual([{ text: "dir", hwnd: 3 }]);
+    expect(r.said.at(-1)).toEqual({ text: ASK, tone: "warn" });
+    expect(r.exec.awaitingConfirm).toBe(true);
+    r.exec.confirm();
+    expect(await promise).toEqual({ ok: true });
+    expect(seen).toEqual(["key escape", "type dir", "key enter"]);
+  });
+
+  for (const [process, name] of [["pwsh", "PowerShell"], ["cmd", "Command Prompt"]]) {
+    it(`an AI plan's Enter in ${process} asks the same way; no answer in time presses nothing`, async () => {
+      const r = rig();
+      shell(r, process);
+      const { promise } = r.start([{ op: "type", text: "dir" }, { op: "press", keys: "enter" }], "ai");
+      await r.tick(PLAN_PREVIEW_MS + STEP_SETTLE_MS + 10);
+      expect(r.said.at(-1)).toEqual({ text: `Run this in ${name}: dir? Say confirm, or no`, tone: "warn" });
+      await r.tick(ANSWER_WAIT_MS + 10);
+      expect(await promise).toEqual({ ok: false, reason: "timeout" });
+      expect(r.helper.keyed).toEqual([{ chord: "escape", hwnd: 3 }]);
+    });
+  }
+
+  // Security review of e7f3a84: the line used to start as "" each run, so text already there (the owner's, or an
+  // earlier run's "type dir" with no Enter) ran along with what the confirm showed.
+  it("text left on the line by an earlier run is not shown as the line: the next run's Enter asks without a line", async () => {
+    const r = rig();
+    shell(r);
+    expect(await r.start([{ op: "type", text: "dir" }]).promise).toEqual({ ok: true });
+    const { promise } = r.start([{ op: "press", keys: "enter" }]);
+    await r.tick(10);
+    expect(r.said.at(-1)).toEqual({ text: UNKNOWN_ASK, tone: "warn" });
+    r.exec.confirm();
+    expect(await promise).toEqual({ ok: true });
+  });
+
+  for (const process of ["WindowsTerminal", "conhost", "OpenConsole", "bash", "wsl", "mintty", "python"]) {
+    it(`${process} may host a shell where Esc does not empty the line: no Esc, a plan's Enter is refused`, async () => {
+      const r = rig();
+      shell(r, process);
+      const { promise } = r.start([{ op: "type", text: "dir" }, { op: "press", keys: "enter" }], "ai");
+      await r.tick(PLAN_PREVIEW_MS + STEP_SETTLE_MS + 10);
+      expect(await promise).toEqual({ ok: false, reason: "terminal_line" });
+      expect(r.helper.typed).toEqual([{ text: "dir", hwnd: 3 }]);
+      expect(r.helper.keyed).toEqual([]);
+    });
+  }
+
+  it("in bash the owner's own 'type dir and press enter' asks without a line (what was there before is not known)", async () => {
+    const r = rig();
+    shell(r, "bash");
+    const { promise } = r.start([{ op: "type", text: "dir" }, { op: "press", keys: "enter" }]);
+    await r.tick(STEP_SETTLE_MS + 10);
+    expect(r.said.at(-1)).toEqual({ text: "Press Enter in Bash: it runs the whole line there, which I can't show. Say confirm, or no", tone: "warn" });
+    r.exec.confirm();
+    expect(await promise).toEqual({ ok: true });
+    expect(r.helper.keyed).toEqual([{ chord: "enter", hwnd: 3 }]);
+  });
+
+  it("a plan's own Esc in bash does not make the line known", async () => {
+    const r = rig();
+    shell(r, "bash");
+    const { promise } = r.start([{ op: "press", keys: "escape" }, { op: "type", text: "ls" }, { op: "press", keys: "enter" }], "ai");
+    await r.tick(PLAN_PREVIEW_MS + 3 * STEP_SETTLE_MS + 10);
+    expect(await promise).toEqual({ ok: false, reason: "terminal_line" });
+  });
+
+  it("an AI plan's Enter on a line it did not type is refused", async () => {
+    const r = rig();
+    shell(r, "cmd");
+    const { promise } = r.start([{ op: "press", keys: "enter" }], "ai");
+    await r.tick(PLAN_PREVIEW_MS + 10);
+    expect(await promise).toEqual({ ok: false, reason: "terminal_line" });
+    expect(r.helper.keyed).toEqual([]);
+  });
+
+  it("a key between the typing and Enter (Tab completes, Up recalls) makes the line unknown: refused", async () => {
+    const r = rig();
+    shell(r);
+    const { promise } = r.start([{ op: "type", text: "di" }, { op: "press", keys: "tab" }, { op: "press", keys: "enter" }], "ai");
+    await r.tick(PLAN_PREVIEW_MS + 3 * STEP_SETTLE_MS + 10);
+    expect(await promise).toEqual({ ok: false, reason: "terminal_line" });
+    expect(r.helper.keyed).toEqual([{ chord: "escape", hwnd: 3 }, { chord: "tab", hwnd: 3 }]);
+  });
+
+  it("typing after a Tab sends no second Esc (it would wipe what the run built) and the line stays unknown", async () => {
+    const r = rig();
+    shell(r);
+    const seen = order(r);
+    const { promise } = r.start([{ op: "type", text: "cd Doc" }, { op: "press", keys: "tab" }, { op: "type", text: "x" }, { op: "press", keys: "enter" }], "ai");
+    await r.tick(PLAN_PREVIEW_MS + 4 * STEP_SETTLE_MS + 10);
+    expect(await promise).toEqual({ ok: false, reason: "terminal_line" });
+    expect(seen).toEqual(["key escape", "type cd Doc", "key tab", "type x"]);
+  });
+
+  it("a plan's own Esc in PowerShell empties the line: what it types next is the line", async () => {
+    const r = rig();
+    shell(r);
+    const seen = order(r);
+    const { promise } = r.start([{ op: "type", text: "di" }, { op: "press", keys: "tab" }, { op: "press", keys: "escape" }, { op: "type", text: "dir" }, { op: "press", keys: "enter" }], "ai");
+    await r.tick(PLAN_PREVIEW_MS + 5 * STEP_SETTLE_MS + 10);
+    expect(r.said.at(-1)).toEqual({ text: ASK, tone: "warn" });
+    r.exec.confirm();
+    expect(await promise).toEqual({ ok: true });
+    expect(seen).toEqual(["key escape", "type di", "key tab", "key escape", "type dir", "key enter"]);
+  });
+
+  it("after a confirmed Enter the line is empty: a second line in the same run is shown on its own", async () => {
+    const r = rig();
+    shell(r);
+    const seen = order(r);
+    const { promise } = r.start([{ op: "type", text: "dir" }, { op: "press", keys: "enter" }, { op: "type", text: "cls" }, { op: "press", keys: "enter" }]);
+    await r.tick(STEP_SETTLE_MS + 10);
+    expect(r.said.at(-1)).toEqual({ text: ASK, tone: "warn" });
+    r.exec.confirm();
+    await r.tick(2 * STEP_SETTLE_MS + 10);
+    expect(r.said.at(-1)).toEqual({ text: "Run this in PowerShell: cls? Say confirm, or no", tone: "warn" });
+    r.exec.confirm();
+    expect(await promise).toEqual({ ok: true });
+    expect(seen).toEqual(["key escape", "type dir", "key enter", "type cls", "key enter"]);
+  });
+
+  // Security review of a067bf7: "scroll to the top" sends ctrl+home (it deletes input in PSReadLine) outside
+  // terminalKey. Only the run's own typing, Esc and Enter keep the line known: any other step makes it unknown.
+  for (const between of [
+    { op: "scroll", direction: "up", amount: "top" },
+    { op: "scroll", direction: "down", amount: "bottom" },
+    { op: "window", action: "maximize" },
+    { op: "focus", what: "powershell" },
+  ] as Step[]) {
+    it(`a ${between.op} step between the typing and Enter makes the line unknown: a plan's Enter is refused`, async () => {
+      const r = rig();
+      shell(r);
+      const { promise } = r.start([{ op: "type", text: "dir" }, between, { op: "press", keys: "enter" }], "ai");
+      await r.tick(PLAN_PREVIEW_MS + 3 * STEP_SETTLE_MS + 2000);
+      expect(await promise).toEqual({ ok: false, reason: "terminal_line" });
+      expect(r.helper.keyed.map((k) => k.chord)).not.toContain("enter");
+    });
+  }
+
+  it("two typings in a row are one line", async () => {
+    const r = rig();
+    shell(r);
+    const { promise } = r.start([{ op: "type", text: "di" }, { op: "type", text: "r" }, { op: "press", keys: "enter" }], "ai");
+    await r.tick(PLAN_PREVIEW_MS + 2 * STEP_SETTLE_MS + 10);
+    expect(r.said.at(-1)).toEqual({ text: ASK, tone: "warn" });
+    r.exec.confirm();
+    expect(await promise).toEqual({ ok: true });
+    expect(r.helper.keyed).toEqual([{ chord: "escape", hwnd: 3 }, { chord: "enter", hwnd: 3 }]);
+  });
+
+  it("Enter on a line emptied by Esc shows nothing to run: the owner's asks as unknown, a plan's is refused", async () => {
+    const r = rig();
+    shell(r);
+    const own = r.start([{ op: "press", keys: "escape" }, { op: "press", keys: "enter" }]);
+    await r.tick(STEP_SETTLE_MS + 10);
+    expect(r.said.at(-1)).toEqual({ text: UNKNOWN_ASK, tone: "warn" });
+    r.exec.confirm();
+    expect(await own.promise).toEqual({ ok: true });
+    const plan = r.start([{ op: "press", keys: "escape" }, { op: "press", keys: "enter" }], "ai");
+    await r.tick(PLAN_PREVIEW_MS + STEP_SETTLE_MS + 10);
+    expect(await plan.promise).toEqual({ ok: false, reason: "terminal_line" });
+  });
+
+  it("the owner's own 'press enter' with nothing typed by voice asks, saying the line can't be shown", async () => {
+    const r = rig();
+    shell(r);
+    const { promise } = r.start([{ op: "press", keys: "enter" }]);
+    await r.tick(10);
+    expect(r.said.at(-1)).toEqual({ text: UNKNOWN_ASK, tone: "warn" });
+    r.exec.confirm();
+    expect(await promise).toEqual({ ok: true });
+    expect(r.helper.keyed).toEqual([{ chord: "enter", hwnd: 3 }]);
+  });
+
+  it("a paste into a terminal asks first (a pasted line break runs at once)", async () => {
+    const r = rig();
+    shell(r);
+    const { promise } = r.start([{ op: "press", keys: "ctrl+v" }]);
+    await r.tick(10);
+    expect(r.said.at(-1)).toEqual({ text: "Press ctrl+v in PowerShell: it may paste, and a pasted line break runs at once. Say confirm, or no", tone: "warn" });
+    expect(r.helper.keyed).toEqual([]);
+    r.exec.confirm();
+    expect(await promise).toEqual({ ok: true });
+    expect(r.helper.keyed).toEqual([{ chord: "ctrl+v", hwnd: 3 }]);
+  });
+
+  // Security review of e7f3a84: only "ctrl+v" counted as a paste. A key is free in a terminal only from an allowlist.
+  for (const chord of ["f5", "ctrl+a", "ctrl+shift+t", "shift+insert", "ctrl+shift+v"]) {
+    it(`${chord}, not on the allowlist, asks like a paste (a chord added to KEY_CHORDS later included)`, async () => {
+      const r = rig();
+      shell(r);
+      const { promise } = r.start([{ op: "press", keys: chord as KeyChord }]);
+      await r.tick(10);
+      expect(r.said.at(-1)).toEqual({ text: `Press ${chord} in PowerShell: it may paste, and a pasted line break runs at once. Say confirm, or no`, tone: "warn" });
+      expect(r.helper.keyed).toEqual([]);
+      r.exec.confirm();
+      expect(await promise).toEqual({ ok: true });
+    });
+  }
+
+  for (const chord of ["tab", "shift+tab", "escape", "backspace", "delete", "space", "up", "down", "left", "right", "home", "end", "pageup", "pagedown", "ctrl+c"]) {
+    it(`${chord} goes to a terminal without asking`, async () => {
+      const r = rig();
+      shell(r);
+      expect(await r.start([{ op: "press", keys: chord as KeyChord }]).promise).toEqual({ ok: true });
+      expect(r.helper.keyed).toEqual([{ chord, hwnd: 3 }]);
+      expect(r.exec.awaitingConfirm).toBe(false);
+    });
+  }
+
+  it("a line too long to show whole is never run", async () => {
+    const r = rig();
+    shell(r);
+    const { promise } = r.start([{ op: "type", text: "x".repeat(190) }, { op: "press", keys: "enter" }]);
+    await r.tick(STEP_SETTLE_MS + 10);
+    expect(await promise).toEqual({ ok: false, reason: "terminal_line" });
+    expect(r.helper.keyed).toEqual([{ chord: "escape", hwnd: 3 }]);
+  });
+
+  it("outside a terminal nothing changes: no Esc, and Enter in Notepad needs no confirm", async () => {
+    const r = rig();
+    shell(r, "notepad");
+    const { promise } = r.start([{ op: "type", text: "dir" }, { op: "press", keys: "enter" }]);
+    await r.tick(STEP_SETTLE_MS + 10);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.helper.keyed).toEqual([{ chord: "enter", hwnd: 3 }]);
+  });
+
+  it("the agent's keys and text are not asked or prefixed with Esc: its driver confirms them", async () => {
+    const r = rig();
+    shell(r);
+    expect(await r.exec.run([{ op: "type", text: "dir" }], { source: "agent", heardAt: 0 })).toEqual({ ok: true });
+    expect(await r.exec.run([{ op: "press", keys: "enter" }], { source: "agent", heardAt: 0 })).toEqual({ ok: true });
+    expect(r.helper.keyed).toEqual([{ chord: "enter", hwnd: 3 }]);
+  });
+});
+
+describe("clicks in a terminal (follow-up 2, item 4)", () => {
+  it("a right-click there asks first (it pastes in a classic console), and a click makes the typed line unknown", async () => {
+    const r = rig();
+    r.helper.wins = [win(3, { x: 0, y: 0, w: 800, h: 600 }, { process: "cmd", title: "cmd", foreground: true })];
+    r.helper.elements.set(3, [el("Text area", 100, 100)]);
+    const right = r.start([{ op: "click", what: "text area", button: "right" }]);
+    await r.tick(10);
+    expect(r.said.at(-1)).toEqual({ text: "Right-click in Command Prompt: it may paste, and a pasted line break runs at once. Say confirm, or no", tone: "warn" });
+    await r.tick(ANSWER_WAIT_MS + 10);
+    expect(await right.promise).toEqual({ ok: false, reason: "timeout" });
+    expect(r.helper.clicks).toEqual([]);
+
+    const left = r.start([{ op: "type", text: "dir" }, { op: "click", what: "text area", button: "left" }, { op: "press", keys: "enter" }], "ai");
+    await r.tick(PLAN_PREVIEW_MS + 4 * STEP_SETTLE_MS + 2000);
+    expect(await left.promise).toEqual({ ok: false, reason: "terminal_line" });
+    expect(r.helper.keyed).toEqual([{ chord: "escape", hwnd: 3 }]);
   });
 });

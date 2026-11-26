@@ -13,10 +13,12 @@ import type { ToolResult, ToolRunner } from "../core/agent/readTools";
 import { refusalFor } from "../core/agent/refuse";
 import { routeTools } from "../core/agent/router";
 import { type FrontWindow, sendNeedsConfirm } from "../core/agent/sends";
+import { TOOLS } from "../core/agent/tools";
 import { ANSWER_WAIT_MS, type Executor, MOUSE_MOVED_PX } from "../core/control/executor";
 import type { ControlHelper, ControlHelperPort } from "../core/control/helper";
 import type { PillTone } from "../core/control/pageProtocol";
 import { REFUSALS } from "../core/control/safety";
+import { CLEAR_KEY, escClearsLine, isTerminal, RUN_KEY, runLineAsk } from "../core/control/terminals";
 import type { ScreenInfo } from "../core/control/screens";
 import type { Point } from "../core/gaze/pointer";
 import type { Logger } from "../core/log";
@@ -25,6 +27,8 @@ import { type AgentSlots, composeRunner, type RunnerSlot } from "./agentRunner";
 
 /** How often the pointer is read while the agent works: a move ends it within this, plus one helper round trip. */
 export const MOUSE_POLL_MS = 250;
+/** Tools that only read: they never arm the mouse watch. A tool not in the list counts as acting. */
+const READ_TOOLS: ReadonlySet<string> = new Set(TOOLS.filter((t) => t.risk === "read").map((t) => t.name));
 const THINKING = "Thinking…";
 const NOT_CONFIRMED = "that was not confirmed.";
 const STOPPED = "stopped.";
@@ -34,6 +38,11 @@ const CANT_SHOW: Readonly<Record<"too_long" | "unshowable", string>> = {
   unshowable: "it can't be shown exactly (line breaks or hidden characters): use plain words",
 };
 const callKey = (call: ToolCall): string => JSON.stringify([call.name, call.args]);
+/** press_keys' chord as the act runner reads it (actSteps.ts): lower case, no spaces. */
+const keysOf = (args: unknown): string => String((args as { keys?: unknown }).keys).toLowerCase().replace(/\s+/g, "");
+/** What the model hears when Enter in a terminal has no line this request can show. */
+const TERMINAL_LINE =
+  "Enter in a command window needs a line this request typed: press_keys escape, then type_text, then press_keys enter, with nothing else in between (Esc empties the line in PowerShell and cmd only, so elsewhere Enter can't be pressed); nothing was run.";
 
 /**
  * The agent's brain. takeNote: a line for the request that just ended (the cloud brain's "used the local model" or
@@ -109,12 +118,25 @@ interface Request {
   /** Changes at each tool's start and end: a pointer reading taken across one is dropped. */
   epoch: number;
   baseline: Point | null;
+  /**
+   * The mouse watch counts only once the agent has acted on the PC (a tool that is not a read): while it thinks, reads
+   * or answers, the owner's hand on the mouse is not a "stop" (his log, 2026-11-26 02:56:46: four requests in a row
+   * stopped at the first look, ~260 ms in, before any tool ran).
+   */
+  armed: boolean;
   stopWatch: () => void;
   /**
    * The last call found to be a send, and the front window it would go to: the confirm words name them, and on a yes
    * the act runner may send to that window (its handle and title) for that call only.
    */
   send: { key: string; front: FrontWindow | null; window: { hwnd: number; title: string } | null } | null;
+  /** The window in front when the last call was checked (isSend, which runs before every type_text and press_keys). */
+  callFront: { hwnd: number; process: string } | null;
+  /**
+   * A terminal's command line as this request made it (follow-up 2, item 4): unknown (text null) until the request
+   * empties it with Esc where that works, then what type_text added. Its Enter's confirm shows it (askConfirm).
+   */
+  line: { hwnd: number; text: string | null } | null;
 }
 
 export class AgentDriver {
@@ -163,8 +185,11 @@ export class AgentDriver {
       inTool: 0,
       epoch: 0,
       baseline: null,
+      armed: false,
       stopWatch: () => {},
       send: null,
+      callFront: null,
+      line: null,
     };
     this.req = req;
     this.ports.slots.newRequest?.();
@@ -262,9 +287,34 @@ export class AgentDriver {
       req.epoch += 1;
       // The tool may have moved the pointer (a click): the next reading is the new place to watch from.
       req.baseline = null;
+      if (!READ_TOOLS.has(name)) req.armed = true;
     }
+    this.trackLine(req, name, args, result.ok);
     if (result.ok && !req.done) req.ran.push({ call: { name, args: args as Record<string, unknown> }, status: "ran", brainMs: 0 });
     return result;
+  }
+
+  /**
+   * After a call ran (or failed): the command line of the terminal it went to. Only type_text, Esc (in shells where it
+   * empties the line) and Enter keep it known; any other acting call, a failure, or a call whose window is not known
+   * makes it unknown (a click moves the cursor, a scroll to the top sends ctrl+home, which deletes in PowerShell).
+   */
+  private trackLine(req: Request, name: string, args: unknown, ok: boolean): void {
+    if (READ_TOOLS.has(name)) return;
+    const front = req.callFront;
+    req.callFront = null;
+    if (front === null || !isTerminal(front) || !ok) {
+      req.line = null;
+      return;
+    }
+    const known = req.line?.hwnd === front.hwnd ? req.line.text : null;
+    let text: string | null = null;
+    if (name === "type_text") text = known === null ? null : known + String((args as { text: unknown }).text);
+    else if (name === "press_keys") {
+      const keys = keysOf(args);
+      if (keys === RUN_KEY || (keys === CLEAR_KEY && escClearsLine(front))) text = "";
+    }
+    req.line = { hwnd: front.hwnd, text };
   }
 
   /**
@@ -278,8 +328,10 @@ export class AgentDriver {
       const win = (await this.ports.helper.windows()).find((w) => w.foreground && !w.minimized);
       front = win ? { process: win.process, title: win.title } : null;
       window = win ? { hwnd: win.hwnd, title: win.title } : null;
+      req.callFront = win ? { hwnd: win.hwnd, process: win.process } : null;
     } catch {
       req.send = null;
+      req.callFront = null;
       return true;
     }
     // No window in front: where a key press or a click lands is unknown, so it asks (security review, 2026-11-13).
@@ -304,6 +356,15 @@ export class AgentDriver {
       }
       this.shownClose = { key: callKey(call), hwnd: picked.window.hwnd, title: picked.window.title };
       shown = { ok: true, text: closeConfirmText(picked.window) };
+    } else if (send?.front && send.window && isTerminal(send.front) && call.name === "press_keys" && keysOf(call.args) === RUN_KEY) {
+      // Enter in a terminal runs the line: the owner confirms the exact line, or nothing is asked or run.
+      const line = req.line?.hwnd === send.window.hwnd ? req.line.text : null;
+      if (line === null || line.trim() === "") {
+        this.ports.log.info("voice_agent_confirm", { tool: call.name, answer: "terminal_line" });
+        return { refused: TERMINAL_LINE };
+      }
+      const ask = runLineAsk(send.front, line);
+      shown = ask === null ? { ok: false, reason: "too_long" } : { ok: true, text: ask };
     } else shown = send ? sendConfirmText(call, send.front) : confirmText(call);
     if (!shown.ok) {
       // Nobody was asked: the model hears why (not "the owner said no"), and the pill says it too.
@@ -381,7 +442,7 @@ export class AgentDriver {
   private watchMouse(req: Request): void {
     let reading = false;
     const look = (): void => {
-      if (req.done || req.inTool > 0 || reading) return;
+      if (req.done || !req.armed || req.inTool > 0 || reading) return;
       reading = true;
       const epoch = req.epoch;
       this.ports.helper.pointer().then(

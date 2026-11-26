@@ -1,35 +1,31 @@
-// Windows the PC agent may not type or press keys into, and apps it may not open (follow-up review, 2026-11-13).
-// Undoable calls can add up to a command with no confirm: open PowerShell, type a line, press Enter. A command must go
-// through run_command, which the owner confirms and which has its own rules, so from the agent:
-// - no text and no key into a shell or console, the Run box, the Registry Editor, Task Scheduler (any mmc console) or
-//   Task Manager (its "Run new task");
+// Windows the PC agent may not type, press keys or click into, and apps it may not open (follow-up review, 2026-11-13;
+// terminals changed in follow-up 2, item 4, Andrei 2026-11-25).
+// Undoable calls can add up to a command with no confirm: open PowerShell, type a line, press Enter. So from the agent:
+// - a terminal (terminals.ts) takes text and the keys of its allowlist; Enter there waits for the owner's confirm,
+//   which shows the exact line (agentVoice.ts); a key that may paste and any click (a right-click pastes in a classic
+//   console) are refused, since a pasted line break runs at once;
+// - no text and no key into the system tools that run what is typed: the Run box, the Start menu search, PowerToys Run,
+//   the Registry Editor, Task Scheduler (any mmc console) or Task Manager (its "Run new task");
 // - no address-bar, Run, Enter or Delete keys in File Explorer (typing a file name there stays allowed);
-// - none of those apps opened.
+// - no terminal or system tool opened (commandOpenRefusal; the agent still uses run_command for a command).
 // The owner can still say "open powershell" to the grammar: these rules are for the agent's calls only. The app is
 // decided by its process name, never by a window title (a web page can be titled anything).
 //
-// COMMAND_PROCESSES is the hard refusal for known command windows only. It can't name every app that runs what is
-// typed into it, and editors and IDEs (Code, Visual Studio, IntelliJ, PyCharm) are left off on purpose: typing in an
-// editor is a normal request. Apps not on any list are handled by the loop instead: Enter waits for the owner's
-// confirm in any app that is not on agent-guards' short safe list.
+// The lists are the hard refusal for known windows only. They can't name every app that runs what is typed into it,
+// and editors and IDEs (Code, Visual Studio, IntelliJ, PyCharm) are left off on purpose: typing in an editor is a
+// normal request, and an editor's built-in terminal can't be told apart. Apps not on any list are handled by the loop
+// instead: Enter waits for the owner's confirm in any app that is not on agent-guards' short safe list.
 import type { WindowInfo } from "../control/helper";
+import { isTerminal, mayPaste } from "../control/terminals";
 import { normalise } from "../control/text";
 
-/** Process names (lower case, without ".exe") of shells, consoles and the system tools that run commands. */
-export const COMMAND_PROCESSES: ReadonlySet<string> = new Set([
-  "powershell", "pwsh", "powershell_ise", "cmd", "windowsterminal", "conhost", "openconsole", "wsl", "wslhost", "bash", "mintty",
+/** Process names (lower case, without ".exe") of the system tools that run what is typed into them. */
+export const SYSTEM_RUNNERS: ReadonlySet<string> = new Set([
   "regedit", "mmc", "taskmgr",
   // The Start menu and its search box: typing a command there and pressing Enter runs it.
   "searchhost", "searchapp", "searchui", "cortana", "startmenuexperiencehost", "shellexperiencehost",
   // PowerToys Run: a launcher box that runs what is typed into it.
   "powertoys.powerlauncher",
-  // Terminal apps, and the shells and remote sessions a console window is named after.
-  "wezterm-gui", "wezterm", "alacritty", "hyper", "tabby", "kitty", "conemu", "conemu64", "conemuc", "conemuc64", "cmder",
-  "putty", "plink", "ssh", "mobaxterm", "fluentterminal", "fluentterminal.app", "git-bash", "sh", "zsh", "fish", "nu",
-  // WSL distributions started from their own app.
-  "ubuntu", "ubuntu1804", "ubuntu2004", "ubuntu2204", "ubuntu2404", "debian", "kali", "opensuse-leap-15", "archlinux",
-  // Language prompts (REPLs): what is typed runs as code.
-  "python", "python3", "pythonw", "py", "node", "deno", "bun", "ruby", "irb", "perl", "php", "lua", "julia", "ghci",
 ]);
 /**
  * File Explorer's keys to its address bar (ctrl+l, alt+d, f4) and the Run box (win+r), and Enter: it runs whatever the
@@ -38,6 +34,9 @@ export const COMMAND_PROCESSES: ReadonlySet<string> = new Set([
 export const EXPLORER_BLOCKED_KEYS: ReadonlySet<string> = new Set(["ctrl+l", "alt+d", "f4", "win+r", "enter"]);
 
 const COMMAND_WINDOW = "Typing or pressing keys into a command window is not allowed: use run_command, which the owner confirms.";
+/** A paste, or a click, into a terminal: a pasted line break runs at once, with no confirm. */
+const TERMINAL_PASTE =
+  "In a command window the agent may type text and press keys, but not paste or click (a pasted line break runs at once): type the line with type_text.";
 const EXPLORER_KEYS = "File Explorer's address bar and Run box are not for the agent: use run_command, which the owner confirms, or open.";
 /**
  * Delete in File Explorer recycles the selected files: a delete around delete_to_recycle_bin and its confirm (the
@@ -53,7 +52,9 @@ const isRunBox = (w: WindowInfo): boolean => processOf(w) === "explorer" && w.ti
 /** Whether `input` ("type", or a key chord) may go to window `w` from the agent; the refusal words when not. */
 export function inputRefusal(w: WindowInfo, input: string): string | null {
   const proc = processOf(w);
-  if (COMMAND_PROCESSES.has(proc) || isRunBox(w)) return COMMAND_WINDOW;
+  if (SYSTEM_RUNNERS.has(proc) || isRunBox(w)) return COMMAND_WINDOW;
+  // "click" is not a free key: a right-click pastes in a classic console.
+  if (isTerminal(w)) return input !== "type" && mayPaste(input) ? TERMINAL_PASTE : null;
   if (proc === "explorer" && EXPLORER_BLOCKED_KEYS.has(input)) return EXPLORER_KEYS;
   if (proc === "explorer" && input === "delete") return EXPLORER_DELETE;
   return null;

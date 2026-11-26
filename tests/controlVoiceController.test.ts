@@ -1148,3 +1148,56 @@ describe("typing where he says (item 2, 2026-11-25)", () => {
     expect(r.events).toContainEqual({ level: "info", event: "control_understood", data: { via: "grammar", steps: 2 } });
   });
 });
+
+describe("a waiting question stays (follow-up 2, item 1)", () => {
+  const ai = { status: { ok: true, model: "qwen3:8b" } as BrainStatus, answer: { steps: [{ op: "window", action: "close" }] } };
+  const CHOICES = "Which one? 1 Notepad, 2 Notepad++. Say a number";
+
+  it("while 'Which one?' waits, another phrase neither reaches the AI nor hides the question; a number still answers", async () => {
+    const r = rig({ brain: ai });
+    await r.start();
+    await r.say("open note");
+    await settle();
+    expect(r.overlays[0]!.pill()).toBe(CHOICES);
+    await r.say("get rid of this window for me");
+    await settle();
+    expect(r.brainCalls.ask).toEqual([]);
+    expect(r.overlays[0]!.pill()).toBe(`Say a number, or stop · ${CHOICES}`);
+    expect(r.events).toContainEqual({ level: "info", event: "control_ignored", data: { reason: "awaiting_answer" } });
+    await r.say("two");
+    await settle();
+    expect(r.opened).toEqual(["note#1"]);
+  });
+
+  it("'stop' still cancels the waiting question", async () => {
+    const r = rig({ brain: ai });
+    await r.start();
+    await r.say("open note");
+    await settle();
+    await r.say("stop");
+    await settle();
+    expect(r.overlays[0]!.pill()).toBe("Stopped");
+    await r.say("two");
+    await settle();
+    expect(r.opened).toEqual([]);
+  });
+
+  it("while a risky click waits for confirm, another command is not run; the pill says to confirm or say no", async () => {
+    const del: UiElement = { type: "Button", name: "Delete account", rect: { x: 100, y: 200, w: 120, h: 30 }, enabled: true, editable: false, password: false };
+    const r = rig({ brain: ai, scan: [del] });
+    await r.start();
+    await r.say("click delete account");
+    await settle();
+    expect(r.overlays[0]!.pill()).toBe("Say confirm to click it, or stop");
+    await r.say("open spotify");
+    await settle();
+    expect(r.opened).toEqual([]);
+    expect(r.overlays[0]!.pill()).toBe("Say confirm, or no · Say confirm to click it, or stop");
+    await r.say("confirm");
+    for (let i = 0; i < 3; i++) {
+      r.timers.advance(1000);
+      await settle();
+    }
+    expect(r.written().some((l) => / click \d+ \d+ left 100$/.test(l))).toBe(true);
+  });
+});

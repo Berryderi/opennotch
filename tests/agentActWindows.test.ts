@@ -4,18 +4,32 @@ import type { WindowInfo } from "../src/core/control/helper";
 
 const win = (process: string, title: string): WindowInfo => ({ hwnd: 1, pid: 1, process, title, rect: { x: 0, y: 0, w: 800, h: 600 }, minimized: false, maximized: false, elevated: false, foreground: true });
 
-describe("inputRefusal: no typing or keys into a command window from the agent", () => {
-  const shells: [string, string][] = [
+describe("inputRefusal: terminals take text and keys, never a paste or a click; system tools take nothing", () => {
+  // Follow-up 2, item 4 (Andrei, 2026-11-25): typing into a terminal is allowed; Enter there waits for a confirm that
+  // shows the line (the driver's job). A paste (ctrl+v, or a right-click in a classic console) may carry a line break.
+  const terminals: [string, string][] = [
     ["powershell", "Windows PowerShell"],
     ["pwsh", "PowerShell 7"],
     ["cmd", "Command Prompt"],
     ["WindowsTerminal", "Windows PowerShell"],
-    ["conhost", "C:\\Windows\\system32\\cmd.exe"],
+    ["conhost", "cmd.exe"],
     ["OpenConsole", "Ubuntu"],
     ["wsl", "casey@pc: ~"],
     ["bash", "MINGW64:/d/dev"],
     ["mintty", "MINGW64:/d/dev"],
     ["powershell_ise", "Windows PowerShell ISE"],
+    ["POWERSHELL.EXE", "x"],
+  ];
+  for (const [process, title] of terminals) {
+    it(`${process} "${title}": text and keys yes, paste and clicks no`, () => {
+      expect(inputRefusal(win(process, title), "type")).toBeNull();
+      expect(inputRefusal(win(process, title), "enter")).toBeNull();
+      expect(inputRefusal(win(process, title), "tab")).toBeNull();
+      expect(inputRefusal(win(process, title), "ctrl+v")).toContain("paste");
+      expect(inputRefusal(win(process, title), "click")).toContain("paste");
+    });
+  }
+  const systemTools: [string, string][] = [
     ["regedit", "Registry Editor"],
     ["mmc", "Task Scheduler"],
     ["Taskmgr", "Create new task"],
@@ -27,14 +41,12 @@ describe("inputRefusal: no typing or keys into a command window from the agent",
     ["Cortana", "Cortana"],
     ["PowerToys.PowerLauncher", "PowerToys.PowerLauncher"],
     ["explorer", "Run"],
-    ["POWERSHELL.EXE", "x"],
   ];
-  for (const [process, title] of shells) {
+  for (const [process, title] of systemTools) {
     it(`refuses ${process} "${title}" for text and for every key`, () => {
       expect(inputRefusal(win(process, title), "type")).toContain("use run_command");
       expect(inputRefusal(win(process, title), "enter")).toContain("use run_command");
       expect(inputRefusal(win(process, title), "ctrl+v")).toContain("use run_command");
-      // A right-click pastes in a classic console, and a pasted line break runs it.
       expect(inputRefusal(win(process, title), "click")).toContain("use run_command");
     });
   }
@@ -55,16 +67,16 @@ describe("inputRefusal: no typing or keys into a command window from the agent",
     expect(inputRefusal(win("notepad", "Untitled"), "delete")).toBeNull();
   });
 
-  const terminals = [
+  const moreTerminals = [
     "wezterm-gui", "wezterm", "alacritty", "hyper", "tabby", "kitty", "conemu", "conemu64", "conemuc", "conemuc64", "cmder",
     "putty", "plink", "ssh", "mobaxterm", "fluentterminal", "fluentterminal.app", "ubuntu", "ubuntu2204", "debian", "kali",
     "git-bash", "sh", "zsh", "fish", "nu", "python", "python3", "pythonw", "py", "node", "deno", "bun", "ruby", "irb",
     "perl", "php", "lua", "julia", "ghci",
   ];
-  for (const process of terminals) {
-    it(`refuses the terminal or REPL host ${process}`, () => {
-      expect(inputRefusal(win(process, "anything"), "type")).toContain("use run_command");
-      expect(inputRefusal(win(`${process}.exe`, "anything"), "click")).toContain("use run_command");
+  for (const process of moreTerminals) {
+    it(`the terminal or REPL host ${process} takes text but never a click`, () => {
+      expect(inputRefusal(win(process, "anything"), "type")).toBeNull();
+      expect(inputRefusal(win(`${process}.exe`, "anything"), "click")).toContain("paste");
     });
   }
 

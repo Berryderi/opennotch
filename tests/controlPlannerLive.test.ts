@@ -2,6 +2,7 @@
 // needs Ollama running on this PC with the model installed (JEV_OLLAMA_MODEL / JEV_OLLAMA_PORT override the defaults).
 // Prints right/total, guardrail rejections and latency; the figures belong in the build report, not in assertions
 // that would make the suite depend on a model's mood. The assertions are the hard rules: nothing unsafe gets through.
+import { writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { type Brain, OllamaBrain, ollamaUrlAllowed } from "../src/core/control/brain";
 import { planWithBrain, validatePlan, type PlanRejection } from "../src/core/control/planner";
@@ -103,6 +104,8 @@ describe.skipIf(!process.env.JEV_OLLAMA)(`planner against the real local model (
       ...misses,
     ];
     console.log(lines.join("\n"));
+    // The console is hidden on a passing run here: JEV_PLANNER_OUT keeps the totals (lost twice, 2026-11-25).
+    if (process.env.JEV_PLANNER_OUT) writeFileSync(process.env.JEV_PLANNER_OUT, `${lines.join("\n")}\n`);
 
     expect(noneRight / noneTotal).toBeGreaterThanOrEqual(MIN_NONE_RATE);
   }, 600_000);

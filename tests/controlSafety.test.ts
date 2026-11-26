@@ -68,6 +68,8 @@ describe("REFUSALS", () => {
   const SPEC_CODES = [
     "elevated", "blocked", "changed", "password", "gone", "not_found", "unsure_open", "none_open", "launch_failed",
     "no_window", "cancelled", "mouse", "timeout", "helper", "not_understood", "no_pointer", "moved", "unreadable",
+    // Follow-up 2, item 4: Enter in a command window only on a line typed by voice and shown whole.
+    "terminal_line",
   ];
 
   it("has exactly the spec's codes, each with a short plain pill text", () => {

@@ -202,6 +202,12 @@ understand that".
 - A click lands only in the window that was read. Typing and keys go only to the window the command started in (or
   the same app's own dialog). If another app's window comes to the front, it stops and says so.
 - Never types into a password box, never acts on an administrator window, never clicks the launcher's own windows.
+- In a command window (PowerShell, Command Prompt, Windows Terminal, other terminals and language prompts) typing is
+  allowed, but Enter runs the line, so it waits for "confirm" showing the exact line: "Run this in PowerShell: dir?
+  Say confirm, or no". The line is known only when the command itself emptied it and typed it: in PowerShell and
+  Command Prompt it presses Esc before its first typing there. Anywhere else, or after Tab, a click or anything else
+  that changes the line unseen, a plan's Enter is refused and your own "press enter" asks without showing the line.
+  A key that may paste (ctrl+v, any key not on a short list) and a right-click ask first.
 - "Stop" always works; moving the mouse ends a multi-step command; at most 10 steps per request.
 - Commands are ignored while the launcher bar is showing.
 
@@ -230,7 +236,10 @@ the pill shows what actually ran, not what the AI says it did.
 
 **Never**
 - Passwords, Windows security settings, administrator windows
-- Typing or clicking in command windows (PowerShell, Command Prompt, terminals, the Run box)
+- Pasting or clicking in a command window, or opening one (typing is allowed: its Enter waits for "confirm" showing
+  the exact line, and only after it pressed Esc and typed the line itself in PowerShell or Command Prompt; elsewhere
+  it can't press Enter there)
+- Typing or keys in the Run box, Start search, PowerToys Run, the Registry Editor, Task Scheduler or Task Manager
 - Typing anything you did not say
 - Running commands, unless `voiceAgentCommands` is on (then each one still waits for "confirm")
 - A permanent action you did not ask for in words: delete, close or move needs its own word in what you said
@@ -506,6 +515,10 @@ Logs: `%APPDATA%\jev-launcher\logs\YYYY-MM-DD.jsonl` (one JSON object per line; 
 - "close the calculator window" closes the window named Calculator, or nothing if none is open; "close window" closes the one in front. With the PC agent on, a named close goes to the agent, which asks to confirm the exact window first.
 - The PC agent got about 7 in 10 new requests right on a pretend PC (10-request test sets, so that number is rough). The real app has only had eight easy requests.
 - File dialogs (Save As, Open) and an editor's built-in terminal are not seen as command windows. Typing there follows the normal rules, and Enter in an editor asks first.
+- A command window is known by its app, not by the shell inside it: Windows Terminal and the console host can hold
+  bash or WSL, where Esc does not empty the line, so there the line is never shown and a plan or the agent can't press
+  Enter. A program started from PowerShell or Command Prompt (Python, ssh) gets the Esc instead. Text you type on the
+  keyboard while a command runs is not seen.
 - Which requests count as "about files" (and skip the planner) is decided by keywords. A file request in other words goes to the planner first.
 - Risky words (delete, send, pay…) are English only: a button labelled in another language is not seen as risky.
 

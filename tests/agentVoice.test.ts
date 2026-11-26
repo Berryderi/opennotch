@@ -313,11 +313,14 @@ describe("agent driver: stop", () => {
     expect(r.finished).toEqual([]);
   });
 
-  it("a mouse move ends it, saying so", async () => {
+  it("a mouse move after the agent acted on the screen ends it, saying so", async () => {
     const late = deferred<BrainTurn>();
-    const r = rig([late.promise]);
-    r.driver.start("x");
+    const r = rig([call("click", { target: "Play" }), late.promise], {
+      slots: ({ ran }) => ({ undoable: { tools: ["click"], run: async (name) => (ran.push(name), { ok: true, text: "clicked" }) } }),
+    });
+    r.driver.start("click play");
     await settle();
+    expect(r.ran).toEqual(["click"]);
     r.timers.advance(MOUSE_POLL_MS);
     await settle();
     expect(r.driver.busy).toBe(true);
@@ -325,8 +328,74 @@ describe("agent driver: stop", () => {
     r.timers.advance(MOUSE_POLL_MS);
     await settle();
     expect(r.driver.busy).toBe(false);
-    expect(r.finished[0]!.text).toBe("You moved the mouse, so I stopped");
+    expect(r.finished[0]!.text).toBe("You moved the mouse, so I stopped. Done before that: Click “Play”");
     expect(r.events).toContainEqual(expect.objectContaining({ event: "voice_agent", data: expect.objectContaining({ outcome: "stopped", by: "mouse" }) }));
+  });
+
+  it("a mouse move while the agent only thinks does not stop it (his log 02:56:46: four requests stopped ~260 ms in, 0 tools)", async () => {
+    const late = deferred<BrainTurn>();
+    const r = rig([late.promise]);
+    r.driver.start("what is on my screen");
+    await settle();
+    r.timers.advance(MOUSE_POLL_MS);
+    await settle();
+    r.pointer.at = { x: 600, y: 400 };
+    for (let k = 0; k < 4; k++) {
+      r.timers.advance(MOUSE_POLL_MS);
+      await settle();
+    }
+    expect(r.driver.busy).toBe(true);
+    late.resolve(call("answer", { text: "Notepad is open." }));
+    await settle();
+    expect(r.finished[0]!.text).toBe("Notepad is open.");
+  });
+
+  it("a read tool does not arm the mouse watch either: only a tool that acts on the PC does", async () => {
+    const late = deferred<BrainTurn>();
+    const r = rig([call("system_info", { topic: "disk" }), late.promise]);
+    r.driver.start("how much space is left");
+    await settle();
+    r.timers.advance(MOUSE_POLL_MS);
+    await settle();
+    r.pointer.at = { x: 600, y: 400 };
+    for (let k = 0; k < 4; k++) {
+      r.timers.advance(MOUSE_POLL_MS);
+      await settle();
+    }
+    expect(r.driver.busy).toBe(true);
+  });
+
+  it("a second acting tool that moves the pointer is not a mouse move either: the place to watch from is read again", async () => {
+    const late = deferred<BrainTurn>();
+    const second = deferred<BrainTurn>();
+    let clicks = 0;
+    const r = rig([call("click", { target: "Play" }), second.promise, late.promise], {
+      slots: ({ ran }) => ({
+        undoable: {
+          tools: ["click"],
+          run: async (name) => {
+            ran.push(name);
+            clicks += 1;
+            r.pointer.at = { x: 300 * clicks, y: 500 };
+            return { ok: true, text: "clicked" };
+          },
+        },
+      }),
+    });
+    r.driver.start("click play then pause");
+    await settle();
+    for (let k = 0; k < 2; k++) {
+      r.timers.advance(MOUSE_POLL_MS);
+      await settle();
+    }
+    second.resolve(call("click", { target: "Pause" }));
+    await settle();
+    for (let k = 0; k < 3; k++) {
+      r.timers.advance(MOUSE_POLL_MS);
+      await settle();
+    }
+    expect(r.ran).toEqual(["click", "click"]);
+    expect(r.driver.busy).toBe(true);
   });
 
   it("a tool that moves the pointer itself is not a mouse move: the pointer is read again after each tool", async () => {
@@ -627,5 +696,126 @@ describe("agent driver: close_window confirms the one window its words pick", ()
     await settle();
     expect(r.ran).toEqual([]);
     expect((r.seen[1]!.at(-1) as { content: string }).content).toContain("changed");
+  });
+});
+
+describe("agent driver: Enter in a command window shows the exact line (follow-up 2, item 4)", () => {
+  const PS: WindowInfo = { ...DISCORD, hwnd: 21, process: "powershell", title: "Windows PowerShell" };
+  /** The undoable runner: every call runs, except a type_text whose text is "FAIL". */
+  const slots = ({ ran }: { ran: string[] }): RunnerSlots => ({
+    undoable: {
+      tools: ["type_text", "press_keys", "click", "focus_window", "scroll"],
+      run: async (name, args) => {
+        if (name === "type_text" && (args as { text?: string }).text === "FAIL") return { ok: false, reason: "the helper refused" };
+        ran.push(name === "press_keys" ? `keys ${(args as { keys: string }).keys}` : name);
+        return { ok: true, text: "done" };
+      },
+    },
+  });
+  const ESC = call("press_keys", { keys: "escape" });
+  const ENTER = call("press_keys", { keys: "enter" });
+  const type = (text: string) => call("type_text", { text });
+  const told = (r: ReturnType<typeof rig>): string => (r.seen.at(-1)!.at(-1) as { content: string }).content;
+
+  it("escape, type_text 'dir', press_keys enter: asks 'Run this in PowerShell: dir?' and presses Enter only on confirm", async () => {
+    const r = rig([ESC, type("dir"), ENTER, call("answer", { text: "Ran it." })], { slots, windows: async () => [PS] });
+    r.driver.start("type dir and press enter");
+    await settle();
+    expect(r.driver.status!.text).toBe("Run this in PowerShell: dir? Say confirm, or no");
+    expect(r.ran).toEqual(["keys escape", "type_text"]);
+    expect(r.driver.confirm()).toBe(true);
+    await settle();
+    expect(r.ran).toEqual(["keys escape", "type_text", "keys enter"]);
+    // The line is shown to the owner, never logged.
+    expect(r.logged()).not.toContain("dir");
+  });
+
+  it("two type_text calls are one line", async () => {
+    const r = rig([ESC, type("di"), type("r"), ENTER, call("answer", { text: "ok" })], { slots, windows: async () => [PS] });
+    r.driver.start("type di then r and press enter");
+    await settle();
+    expect(r.driver.status!.text).toBe("Run this in PowerShell: dir? Say confirm, or no");
+  });
+
+  const refusedCases: [string, BrainTurn[]][] = [
+    ["nothing typed", [ENTER]],
+    ["typed with no Esc first (text already there is not known)", [type("dir"), ENTER]],
+    ["a Tab between", [ESC, type("di"), call("press_keys", { keys: "tab" }), ENTER]],
+    ["a click between", [ESC, type("dir"), call("click", { target: "x" }), ENTER]],
+    ["a focus_window between", [ESC, type("dir"), call("focus_window", { window: "powershell" }), ENTER]],
+    ["a scroll between", [ESC, type("dir"), call("scroll", { direction: "up" }), ENTER]],
+    ["a failed type_text (it may have typed part)", [ESC, type("FAIL"), ENTER]],
+    ["only Esc, nothing typed", [ESC, ENTER]],
+    // The act runner reads " Enter" as enter (actSteps.ts): so does this rule.
+    ["'Enter' written another way, nothing typed", [call("press_keys", { keys: " Enter" })]],
+  ];
+  for (const [what, calls] of refusedCases) {
+    it(`refused, nothing asked or pressed: ${what}`, async () => {
+      const r = rig([...calls, call("answer", { text: "ok" })], { slots, windows: async () => [PS] });
+      r.driver.start("type dir di FAIL and press enter");
+      await settle();
+      expect(r.driver.awaitingConfirm).toBe(false);
+      expect(r.ran).not.toContain("keys enter");
+      expect(told(r)).toContain("press_keys escape, then type_text, then press_keys enter");
+      expect(r.events).toContainEqual({ event: "voice_agent_confirm", data: { tool: "press_keys", answer: "terminal_line" } });
+    });
+  }
+
+  it("bash: Esc does not empty the line there, so Enter is refused even after escape and type_text", async () => {
+    const bash: WindowInfo = { ...PS, process: "bash", title: "MINGW64:/d" };
+    const r = rig([ESC, type("ls"), ENTER, call("answer", { text: "ok" })], { slots, windows: async () => [bash] });
+    r.driver.start("type ls and press enter");
+    await settle();
+    expect(r.driver.awaitingConfirm).toBe(false);
+    expect(r.ran).toEqual(["keys escape", "type_text"]);
+  });
+
+  it("the line belongs to one window: Esc in one PowerShell, typing in another, is refused", async () => {
+    const other: WindowInfo = { ...PS, hwnd: 22 };
+    let reads = 0;
+    // One read per call (isSend) after the context read: the Esc goes to window 21, the rest to window 22.
+    const windows = async (): Promise<WindowInfo[]> => (reads++ <= 1 ? [PS] : [other]);
+    const r = rig([ESC, type("dir"), ENTER, call("answer", { text: "ok" })], { slots, windows });
+    r.driver.start("type dir and press enter");
+    await settle();
+    expect(r.driver.awaitingConfirm).toBe(false);
+    expect(r.ran).toEqual(["keys escape", "type_text"]);
+  });
+
+  it("another window in front by the Enter: refused, the line typed in the first one is not shown for it", async () => {
+    const other: WindowInfo = { ...PS, hwnd: 22 };
+    let reads = 0;
+    // The context read, then one read per call: Esc and type_text go to window 21, the Enter would go to window 22.
+    const windows = async (): Promise<WindowInfo[]> => (reads++ <= 2 ? [PS] : [other]);
+    const r = rig([ESC, type("dir"), ENTER, call("answer", { text: "ok" })], { slots, windows });
+    r.driver.start("type dir and press enter");
+    await settle();
+    expect(r.driver.awaitingConfirm).toBe(false);
+    expect(r.events).toContainEqual({ event: "voice_agent_confirm", data: { tool: "press_keys", answer: "terminal_line" } });
+  });
+
+  it("after a confirmed Enter the line is empty: the next type_text is the next line", async () => {
+    const r = rig([ESC, type("dir"), ENTER, type("cls"), ENTER, call("answer", { text: "ok" })], { slots, windows: async () => [PS] });
+    r.driver.start("type dir and press enter then type cls and press enter");
+    await settle();
+    expect(r.driver.status!.text).toBe("Run this in PowerShell: dir? Say confirm, or no");
+    r.driver.confirm();
+    await settle();
+    expect(r.driver.status!.text).toBe("Run this in PowerShell: cls? Say confirm, or no");
+  });
+
+  it("a line too long for one pill is refused as too long to show", async () => {
+    const r = rig([ESC, type("x".repeat(190)), ENTER, call("answer", { text: "ok" })], { slots, windows: async () => [PS] });
+    r.driver.start(`type ${"x".repeat(190)} and press enter`);
+    await settle();
+    expect(r.driver.awaitingConfirm).toBe(false);
+    expect(told(r)).toContain("too long to show");
+  });
+
+  it("Enter outside a terminal is unchanged (Discord still names the window)", async () => {
+    const r = rig([type("hi"), ENTER, call("answer", { text: "ok" })], { slots, windows: async () => [DISCORD] });
+    r.driver.start("type hi and press enter");
+    await settle();
+    expect(r.driver.status!.text).toContain("in Discord");
   });
 });

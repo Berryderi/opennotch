@@ -181,8 +181,20 @@ describe("agentActTools: undoable window tools run as the executor's own steps",
 });
 
 describe("agentActTools: undoable calls can't add up to a command (follow-up fix 1)", () => {
-  it("refuses typing and every key while a shell, console, Run box, regedit or Task Scheduler is in front", async () => {
-    for (const [process, title] of [["powershell", "Windows PowerShell"], ["WindowsTerminal", "PowerShell"], ["cmd", "Command Prompt"], ["explorer", "Run"], ["regedit", "Registry Editor"], ["mmc", "Task Scheduler"]]) {
+  it("a terminal takes text and keys (its Enter is confirmed by the driver), never a paste (follow-up 2, item 4)", async () => {
+    for (const [process, title] of [["powershell", "Windows PowerShell"], ["WindowsTerminal", "PowerShell"], ["cmd", "Command Prompt"]]) {
+      const { desk, ran, run } = withFakeExecutor();
+      desk.wins = [win({ hwnd: 9, process, title, foreground: true })];
+      expect((await run("type_text", { text: "dir" })).ok, process).toBe(true);
+      expect((await run("press_keys", { keys: "tab" })).ok, process).toBe(true);
+      const pasted = await run("press_keys", { keys: "ctrl+v" });
+      expect(!pasted.ok && pasted.reason, process).toContain("not paste");
+      expect(ran.map((r) => r.steps[0]!.op), process).toEqual(["type", "press"]);
+    }
+  });
+
+  it("refuses typing and every key while a Run box, regedit or Task Scheduler is in front", async () => {
+    for (const [process, title] of [["explorer", "Run"], ["regedit", "Registry Editor"], ["mmc", "Task Scheduler"]]) {
       const { desk, ran, run } = withFakeExecutor();
       desk.wins = [win({ hwnd: 9, process, title, foreground: true })];
       const typed = await run("type_text", { text: "Remove-Item x" });
@@ -198,7 +210,7 @@ describe("agentActTools: undoable calls can't add up to a command (follow-up fix
     desk.wins = [win({ hwnd: 9, process: "cmd", title: "Command Prompt", foreground: true })];
     for (const button of ["left", "right", "double"] as const) {
       const r = await run("click", { target: "Edit", button });
-      expect(!r.ok && r.reason, button).toContain("use run_command");
+      expect(!r.ok && r.reason, button).toContain("not paste or click");
     }
     expect(ran).toEqual([]);
     expect((await run("scroll", { direction: "down" })).ok).toBe(true);
@@ -327,7 +339,7 @@ describe("agentActTools with the real executor: every guard applies unchanged", 
     expect(desk.inputs).toEqual([]);
   });
 
-  it("a shell coming to the front after the runner's check is still refused, by the executor at its own read", async () => {
+  it("a shell coming to the front after the runner's check: text goes in, but its Enter (not confirmed for it) and a paste are refused at the executor's read", async () => {
     const { desk, run } = withRealExecutor();
     let reads = 0;
     const shell = win({ hwnd: 7, pid: 70, process: "powershell", title: "Windows PowerShell", foreground: true });
@@ -336,12 +348,18 @@ describe("agentActTools with the real executor: every guard applies unchanged", 
       // The runner's own read sees Notepad; by the executor's read a shell is in front.
       return reads === 1 ? [win({ hwnd: 1, foreground: true })] : [shell, win({ hwnd: 1 })];
     };
-    for (const [name, args] of [["type_text", { text: "Remove-Item x" }], ["press_keys", { keys: "enter" }]] as const) {
+    for (const keys of ["enter", "ctrl+v"]) {
       reads = 0;
-      const r = await run(name, args);
-      expect(r.ok, name).toBe(false);
+      const r = await run("press_keys", { keys });
+      expect(r.ok, keys).toBe(false);
     }
     expect(desk.inputs).toEqual([]);
+    // A fresh runner (the one above is now pinned to the shell): typing into a terminal is allowed.
+    const fresh = withRealExecutor();
+    let freshReads = 0;
+    fresh.desk.windows = async () => (++freshReads === 1 ? [win({ hwnd: 1, foreground: true })] : [shell, win({ hwnd: 1 })]);
+    expect((await fresh.run("type_text", { text: "dir" })).ok).toBe(true);
+    expect(fresh.desk.inputs).toEqual(["type 3"]);
   });
 
   it("a console coming to the front after the runner's check gets no click either, refused at the executor's read", async () => {

@@ -15,6 +15,8 @@ import { isRiskyName, refusalText, type RefusalCode } from "./safety";
 import type { ScreenInfo } from "./screens";
 import { describeStep, type KeyChord, type MouseButton, type ScrollAmount, type Step } from "./steps";
 import { normalise } from "./text";
+import { isBrowser } from "../agent/sends";
+import { CLEAR_KEY, escClearsLine, isTerminal, mayPaste, pasteAsk, RUN_KEY, runLineAsk, untypedLineAsk } from "./terminals";
 import { runningWindow } from "./windowMatch";
 
 export interface ControlUi {
@@ -142,6 +144,8 @@ interface Session {
   /** Badges shown only to pick one of several matches; removed when the run ends. */
   choiceBadges: boolean;
   note: string | null;
+  /** A terminal's command line as this run made it (emptied, then typed); text null: not known (null line: not touched). */
+  line: { hwnd: number; text: string | null } | null;
 }
 
 /** Something chosen to be clicked: where it is, the window it was read from, and whether it needs "confirm". */
@@ -241,7 +245,7 @@ export class Executor {
       return { ok: true };
     }
     this.abort("cancelled");
-    const s: Session = { cancelled: null, waiting: null, target: null, lastPointer: null, choiceBadges: false, note: null };
+    const s: Session = { cancelled: null, waiting: null, target: null, lastPointer: null, choiceBadges: false, note: null, line: null };
     this.session = s;
     const started = this.ports.now();
     let outcome: Outcome;
@@ -386,6 +390,9 @@ export class Executor {
   private async step(s: Session, step: Step, opts: RunOptions, next: Step | undefined): Promise<void> {
     // Number badges point at places in one window as it was: a step that changes windows makes them wrong.
     if (BADGE_ENDING_OPS.has(step.op)) this.clearNumbers();
+    // Only the run's own typing, Esc and Enter (terminalKey) keep a terminal's line known. Any other step may change
+    // it unseen (a scroll's ctrl+home deletes input in PowerShell, a click moves the cursor, a new window takes keys).
+    if (s.line !== null && step.op !== "type" && step.op !== "press") s.line = { hwnd: s.line.hwnd, text: null };
     switch (step.op) {
       case "open":
         return this.open(s, step.what, step.screen, next !== undefined && !NO_WINDOW_OPS.has(next.op), next === undefined);
@@ -407,11 +414,30 @@ export class Executor {
       case "type": {
         const win = await this.targetWindow(s);
         if (opts.inputGuard && !opts.inputGuard(win, "type")) throw new Stop("blocked");
-        return this.input(s, () => this.ports.helper.type(step.text, win.hwnd));
+        let known: string | null = null;
+        if (isTerminal(win) && opts.source !== "agent") {
+          // The line Enter would run, as far as this run knows it. Unknown at the start of every run (the owner or an
+          // earlier run may have left text there), until the run empties it itself: Esc before its first typing into
+          // this window, in shells where Esc does that. Never after (it would wipe what Tab completed).
+          if (s.line?.hwnd === win.hwnd) known = s.line.text;
+          else if (escClearsLine(win)) {
+            await this.input(s, () => this.ports.helper.keys(CLEAR_KEY, win.hwnd));
+            known = "";
+          }
+        }
+        await this.input(s, () => this.ports.helper.type(step.text, win.hwnd));
+        if (isTerminal(win)) s.line = { hwnd: win.hwnd, text: known === null ? null : known + step.text };
+        return;
       }
       case "press": {
         const win = await this.optionalTarget(s);
         if (opts.inputGuard && !opts.inputGuard(win, step.keys)) throw new Stop("blocked");
+        if (win && isTerminal(win) && opts.source !== "agent") {
+          // Enter runs the line and a paste can carry a line break: both wait for "confirm" (follow-up 2, item 4).
+          // The agent's own keys are confirmed by its driver instead, so they are not asked twice.
+          await this.terminalKey(s, win, step.keys, opts.source);
+          return this.input(s, () => this.ports.helper.keys(step.keys, win.hwnd));
+        }
         if (opts.source === "ai" && step.keys === "delete" && (win === null || isExplorer(win))) {
           // An AI plan's Delete in File Explorer deletes the selected files (the planner built "open File Explorer,
           // click the file, press delete" for "delete the file called ..."). Like a risky click, it waits for the
@@ -428,6 +454,31 @@ export class Executor {
         this.ports.showHelp();
         return;
     }
+  }
+
+  /**
+   * A key for a terminal from the grammar or a plan. Enter: on a line this run emptied, typed and can show whole, ask
+   * with that line; on any other line, a plan's Enter is refused and the owner's own spoken one asks, saying so; once
+   * sent, the line is empty. A key that may paste asks. Esc empties the line in ESC_CLEARS shells; any other key (Tab
+   * completes, Up recalls) changes the line in ways the run can't see: it is no longer known.
+   */
+  private async terminalKey(s: Session, win: WindowInfo, keys: KeyChord, source: "grammar" | "ai"): Promise<void> {
+    if (keys === RUN_KEY) {
+      const line = s.line?.hwnd === win.hwnd ? s.line.text : null;
+      if (line !== null && line.trim() !== "") {
+        const ask = runLineAsk(win, line);
+        if (ask === null) throw new Stop("terminal_line");
+        await this.askConfirm(s, win.rect, ask);
+      } else if (source === "grammar") {
+        await this.askConfirm(s, win.rect, untypedLineAsk(win));
+      } else {
+        throw new Stop("terminal_line");
+      }
+      s.line = { hwnd: win.hwnd, text: "" };
+      return;
+    }
+    s.line = { hwnd: win.hwnd, text: keys === CLEAR_KEY && escClearsLine(win) ? "" : null };
+    if (mayPaste(keys)) await this.askConfirm(s, win.rect, pasteAsk(win, keys));
   }
 
   private screenNumbered(n: number): ScreenInfo {
@@ -638,7 +689,8 @@ export class Executor {
     const win =
       runningWindow(wins, what) ??
       wins.find((w) => {
-        const hay = normalise(`${w.process} ${w.title}`);
+        // A browser is found by its own name, never by a tab title: any page sets its title (follow-up 2, item 3).
+        const hay = normalise(isBrowser(w) ? w.process : `${w.process} ${w.title}`);
         return words.length > 0 && words.every((word) => hay.includes(word));
       });
     if (!win) throw new Stop("not_found");
@@ -667,6 +719,11 @@ export class Executor {
     const { hwnd, elements, win } = await this.scanTarget(s);
     // The click is sent only to this window (the hit test before it refuses any other), so this is the one checked.
     if (opts.inputGuard && !opts.inputGuard(win, "click")) throw new Stop("blocked");
+    if (isTerminal(win)) {
+      // A click may move the cursor in the line, and a right-click pastes in a classic console (follow-up 2, item 4).
+      s.line = { hwnd: win.hwnd, text: null };
+      if (button === "right" && opts.source !== "agent") await this.askConfirm(s, win.rect, pasteAsk(win, "right-click"));
+    }
     let found: GroundResult;
     try {
       found = await this.call(s, () => this.ports.ground(what, elements));

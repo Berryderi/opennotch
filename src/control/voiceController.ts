@@ -43,6 +43,8 @@ const STARTING_PILL = "Starting up, one moment";
 const WORKING_PILL = "Working it out…";
 const NOTHING_TO_CONFIRM = "Nothing is waiting for a yes";
 const NOTHING_TO_REPEAT = "Nothing to repeat yet";
+const SAY_A_NUMBER = "Say a number, or stop";
+const SAY_CONFIRM = "Say confirm, or no";
 const SPEECH_FAILED = "Couldn't download the speech model. Check the internet connection, then try again.";
 const OVERLAY_FAILED = "The voice control overlay stopped.";
 const HELPER_FAILED = "The control helper stopped.";
@@ -137,6 +139,8 @@ interface Session {
   agent: AgentDriver | null;
   /** The agent's last result pill, for "say that again" (item 6). */
   lastAnswer: { text: string; tone: PillTone; long: boolean; ms: number } | null;
+  /** The executor's last pill: while it waits for an answer, that is the question (follow-up 2, item 1). */
+  ask: { text: string; tone: PillTone } | null;
   speaking: boolean;
   cue: { rect: Rect; ms: number; id: number } | null;
   badges: { n: number; rect: Rect }[];
@@ -151,6 +155,12 @@ interface Session {
   lastCommandAt: number;
   /** The last picture sent to each screen, so an unchanged one isn't sent again. */
   drawn: Map<number, string>;
+}
+
+/** Whether a phrase answers what the executor waits for: "stop", "confirm" and "off" always; a number for a choice. */
+function answersWait(parsed: Parsed | null, waiting: "number" | "confirm"): boolean {
+  if (parsed?.kind === "meta") return true;
+  return waiting === "number" && parsed?.kind === "steps" && parsed.steps.length === 1 && parsed.steps[0]!.op === "clickNumber";
 }
 
 const clip = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
@@ -235,6 +245,7 @@ export class VoiceController {
       drawn: new Map(),
       agent: null,
       lastAnswer: null,
+      ask: null,
     };
     s.executor = new Executor({
       helper: s.helper,
@@ -505,6 +516,15 @@ export class VoiceController {
         return;
       }
     }
+    const waiting = s.executor.awaitingNumber ? "number" : s.executor.awaitingConfirm ? "confirm" : null;
+    if (waiting !== null && !answersWait(parsed, waiting)) {
+      // A question is waiting (a numbered choice, or "confirm"): another phrase neither starts the planner nor hides
+      // the question, which then waited 10 s unseen (the lee-chrome bug, 2026-11-25). "Stop" still cancels.
+      this.deps.log.info("control_ignored", { reason: "awaiting_answer" });
+      const reminder = waiting === "number" ? SAY_A_NUMBER : SAY_CONFIRM;
+      this.say(s, s.ask ? `${reminder} · ${s.ask.text}` : reminder, s.ask?.tone ?? "info");
+      return;
+    }
     if (s.agent?.busy && parsed?.kind !== "meta") {
       // One request at a time: a second one is not queued (the PC will have changed by then) and does not cut the
       // first off halfway; "stop" is the way to drop it.
@@ -743,7 +763,10 @@ export class VoiceController {
 
   private uiFor(s: Session): ControlUi {
     return {
-      say: (text, tone) => this.say(s, text, tone),
+      say: (text, tone) => {
+        s.ask = { text, tone };
+        this.say(s, text, tone);
+      },
       cue: (rect, ms) =>
         this.whenCurrent(s, () => {
           s.cue = { rect, ms, id: ++this.cueIds };
