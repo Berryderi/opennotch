@@ -20,7 +20,7 @@ export class BrainError extends Error {
 }
 
 /** How long Ollama keeps the model in memory after a request; the mode unloads it explicitly when it turns off. */
-const KEEP_ALIVE = "10m";
+export const KEEP_ALIVE = "10m";
 /** Enough for a six-step plan and its prompt; keeps the model's memory use (and so VRAM) small. */
 const CONTEXT_TOKENS = 4096;
 /** A configured or installed name containing this means a hosted model, which would send the user's words off the PC. */
@@ -49,6 +49,12 @@ export interface OllamaBrainDeps {
   timeoutMs: number;
   log: Logger;
   now: () => number;
+  /**
+   * The context size for every call, warm-up included. Absent: CONTEXT_TOKENS. The PC agent needs
+   * AGENT_CONTEXT_TOKENS, and Ollama reloads the model whenever the size changes between calls (measured 2026-11-12:
+   * 4-6 s per switch), so with the agent on every call uses it.
+   */
+  contextTokens?: number;
 }
 
 interface TagEntry {
@@ -64,10 +70,6 @@ export class OllamaBrain implements Brain {
   private verified = false;
 
   constructor(private readonly deps: OllamaBrainDeps) {}
-
-  private url(endpoint: (typeof ENDPOINTS)[number]): string {
-    return `http://${LOOPBACK}:${this.deps.port}/api/${endpoint}`;
-  }
 
   /** Whether the Ollama on this port has the configured model and it runs on this PC. Never throws. */
   async status(): Promise<BrainStatus> {
@@ -92,7 +94,9 @@ export class OllamaBrain implements Brain {
   /** Loads the model into memory so the first real question is fast. Rejects on failure; the caller carries on without it. */
   async warm(): Promise<void> {
     this.refuseCloudName();
-    await this.request("POST", "generate", { model: this.deps.model, prompt: "", stream: false, keep_alive: KEEP_ALIVE });
+    // At the questions' own size: without one Ollama loads at its default (40,960 for qwen3:8b, 5.3 GB of it on the
+    // CPU) and the first question reloads the model (measured 2026-11-13: 14.2 s warm-up, then 5.5 s on the first question).
+    await this.request("POST", "generate", { model: this.deps.model, prompt: "", stream: false, keep_alive: KEEP_ALIVE, options: { num_ctx: this.deps.contextTokens ?? CONTEXT_TOKENS } });
   }
 
   /** Frees the model's memory (about 5 GB of VRAM). Rejects on failure. */
@@ -114,7 +118,7 @@ export class OllamaBrain implements Brain {
         stream: false,
         think: false,
         format: req.schema,
-        options: { temperature: 0, num_ctx: CONTEXT_TOKENS, num_predict: req.maxTokens },
+        options: { temperature: 0, num_ctx: this.deps.contextTokens ?? CONTEXT_TOKENS, num_predict: req.maxTokens },
         keep_alive: KEEP_ALIVE,
       });
       const answer = parseAnswer(reply);
@@ -145,36 +149,46 @@ export class OllamaBrain implements Brain {
     this.verified = true;
   }
 
-  /** One JSON request with a deadline that covers connecting and reading the body. */
-  private async request(method: "GET" | "POST", endpoint: (typeof ENDPOINTS)[number], body: object | null): Promise<unknown> {
-    const controller = new AbortController();
-    let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, this.deps.timeoutMs);
+  private request(method: "GET" | "POST", endpoint: (typeof ENDPOINTS)[number], body: object | null): Promise<unknown> {
+    return ollamaRequest(this.deps, method, endpoint, body);
+  }
+}
+
+/** One JSON request to loopback Ollama with a deadline that covers connecting and reading the body. Shared by every
+ * Ollama client in the app so the no-redirect and timeout rules live in one place. */
+export async function ollamaRequest(
+  deps: Pick<OllamaBrainDeps, "port" | "fetch" | "timeoutMs">,
+  method: "GET" | "POST",
+  endpoint: (typeof ENDPOINTS)[number],
+  body: object | null,
+): Promise<unknown> {
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, deps.timeoutMs);
+  try {
+    const res = await deps.fetch(`http://${LOOPBACK}:${deps.port}/api/${endpoint}`, {
+      method,
+      signal: controller.signal,
+      // The URL check covers only the first address: a redirect would re-send the body (what was said, or the
+      // names on screen) wherever the listener on this port points. Nothing leaves the PC, so none is followed.
+      redirect: "error",
+      ...(body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}),
+    });
+    if (!res.ok) throw new BrainError("http");
     try {
-      const res = await this.deps.fetch(this.url(endpoint), {
-        method,
-        signal: controller.signal,
-        // The URL check covers only the first address: a redirect would re-send the body (what was said, or the
-        // names on screen) wherever the listener on this port points. Nothing leaves the PC, so none is followed.
-        redirect: "error",
-        ...(body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}),
-      });
-      if (!res.ok) throw new BrainError("http");
-      try {
-        return (await res.json()) as unknown;
-      } catch (err) {
-        if (timedOut) throw err;
-        throw new BrainError("bad_reply");
-      }
+      return (await res.json()) as unknown;
     } catch (err) {
-      if (err instanceof BrainError) throw err;
-      throw new BrainError(timedOut ? "timeout" : "unreachable");
-    } finally {
-      clearTimeout(timer);
+      if (timedOut) throw err;
+      throw new BrainError("bad_reply");
     }
+  } catch (err) {
+    if (err instanceof BrainError) throw err;
+    throw new BrainError(timedOut ? "timeout" : "unreachable");
+  } finally {
+    clearTimeout(timer);
   }
 }
 

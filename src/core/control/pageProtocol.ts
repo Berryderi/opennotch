@@ -18,6 +18,11 @@ export const MAX_AUDIO_SAMPLES = (MAX_AUDIO_BATCH_MS / MS_PER_SECOND) * SAMPLE_R
 const MAX_ERROR_CHARS = 300;
 /** A pill line is a short sentence (it can quote what was heard); anything longer is cut by the sender, so refuse it. */
 export const MAX_PILL_CHARS = 200;
+/**
+ * A long pill (the PC agent's answer, or the exact thing it asks to confirm) wraps instead of being cut: about three
+ * lines at the pill's widest (900 px of 17 px Segoe UI holds roughly 100 characters a line).
+ */
+export const MAX_LONG_PILL_CHARS = 300;
 /** A screen number or a short word ("Screen 2"). */
 export const MAX_BANNER_CHARS = 40;
 /** Numbering stops at 99 (the executor numbers at most this many things); more would bury the screen in labels. */
@@ -41,7 +46,8 @@ export interface BadgeDraw {
 
 /** One overlay's whole picture, in its own window px; null hides that part. */
 export interface ControlDrawPayload {
-  pill: { text: string; tone: PillTone } | null;
+  /** `long`: wraps over a few lines up to MAX_LONG_PILL_CHARS instead of being cut to one (left out otherwise). */
+  pill: { text: string; tone: PillTone; long?: true } | null;
   /** Speech is being picked up right now. */
   speaking: boolean;
   /** The "clicking..." cue: `id` changes with each new cue, so the page restarts its fill only then. */
@@ -119,9 +125,12 @@ export function parseControlInit(raw: unknown): ControlInitPayload | null {
 function parsePill(raw: unknown): ControlDrawPayload["pill"] | undefined {
   if (raw === null) return null;
   const r = record(raw);
-  if (!r || typeof r.text !== "string" || r.text.length > MAX_PILL_CHARS || typeof r.tone !== "string") return undefined;
+  if (!r || typeof r.text !== "string" || typeof r.tone !== "string") return undefined;
+  if (r.long !== undefined && r.long !== true) return undefined;
+  const long = r.long === true;
+  if (r.text.length > (long ? MAX_LONG_PILL_CHARS : MAX_PILL_CHARS)) return undefined;
   if (!PILL_TONES.includes(r.tone as PillTone)) return undefined;
-  return { text: r.text, tone: r.tone as PillTone };
+  return { text: r.text, tone: r.tone as PillTone, ...(long ? { long: true as const } : {}) };
 }
 
 function parseCue(raw: unknown): ControlDrawPayload["cue"] | undefined {

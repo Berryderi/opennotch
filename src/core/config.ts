@@ -63,6 +63,13 @@ export interface Config {
   voiceAiPort: number;
   /** When set, only phrases that start with it are commands. Absent: every phrase is. */
   voiceWakeWord?: string;
+  /**
+   * The PC agent: a phrase the planner can't turn into steps, or any request about files, goes to it (needs voiceAi).
+   * On by default (Andrei: "act on anything told to it", 2026-11-11); false turns it off.
+   */
+  voiceAgent: boolean;
+  /** The PC agent may offer run_command (always behind "confirm"). Off by default until the rest has been tried. */
+  voiceAgentCommands: boolean;
   /** Chrome profile folder or display name → nicknames; the first nickname becomes the label. */
   chromeProfiles: Record<string, string[]>;
   /** Profiles (folder, display name or nickname) offered when a website names none; empty = all. */
@@ -85,6 +92,8 @@ export function defaultConfig(platform: Platform, home: string = os.homedir(), u
     voiceAi: true,
     voiceAiModel: DEFAULT_VOICE_AI_MODEL,
     voiceAiPort: DEFAULT_VOICE_AI_PORT,
+    voiceAgent: true,
+    voiceAgentCommands: false,
     chromeProfiles: {},
     personalProfiles: [],
     websites: [
@@ -193,6 +202,15 @@ function withValidVoiceKeys(config: Config, defaults: Config, log: Logger): Conf
     log.warn("config_value_invalid", { key: "voiceAiPort" });
     out.voiceAiPort = defaults.voiceAiPort;
   }
+  if (typeof out.voiceAgent !== "boolean") {
+    // Not the default: a value someone wrote but mistyped ("no", 0) more likely meant off, and off is the safe side.
+    log.warn("config_value_invalid", { key: "voiceAgent" });
+    out.voiceAgent = false;
+  }
+  if (typeof out.voiceAgentCommands !== "boolean") {
+    log.warn("config_value_invalid", { key: "voiceAgentCommands" });
+    out.voiceAgentCommands = defaults.voiceAgentCommands;
+  }
   if (out.voiceWakeWord !== undefined && (typeof out.voiceWakeWord !== "string" || out.voiceWakeWord.trim() === "")) {
     log.warn("config_value_invalid", { key: "voiceWakeWord" });
     delete out.voiceWakeWord;
@@ -222,7 +240,7 @@ export function controlIdleMs(config: Config): number {
 }
 
 /** The keys a fresh install leaves out of config.json: the defaults apply without being written, so a later default change reaches everyone who never set them. */
-const UNWRITTEN_DEFAULT_KEYS = ["voiceAi", "voiceAiModel", "voiceAiPort"] as const;
+const UNWRITTEN_DEFAULT_KEYS = ["voiceAi", "voiceAiModel", "voiceAiPort", "voiceAgent", "voiceAgentCommands"] as const;
 
 export function loadConfig(dir: string, log: Logger, platform: Platform = currentPlatform()): LoadedConfig {
   const home = os.homedir();

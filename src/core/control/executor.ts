@@ -13,7 +13,7 @@ import type { GroundResult } from "./ground";
 import type { ControlHelperPort, HitReply, InputReply, UiElement, WindowInfo } from "./helper";
 import { isRiskyName, refusalText, type RefusalCode } from "./safety";
 import type { ScreenInfo } from "./screens";
-import { describeStep, type MouseButton, type ScrollAmount, type Step } from "./steps";
+import { describeStep, type KeyChord, type MouseButton, type ScrollAmount, type Step } from "./steps";
 import { normalise } from "./text";
 
 export interface ControlUi {
@@ -55,7 +55,14 @@ export interface ExecutorPorts {
 }
 
 export interface RunOptions {
-  source: "grammar" | "ai";
+  /** "agent": one step from the PC agent's tools (src/control/agentActTools.ts); like "grammar", no plan preview. */
+  source: "grammar" | "ai" | "agent";
+  /**
+   * Asked right before text, a key or a named click is sent, with the window the executor is about to send it to (null: no window,
+   * keys go to whatever has focus). False ends the run as "blocked" and nothing is sent. The helper then sends only
+   * while that window is still in front ("changed" otherwise), so the window checked is the window that gets it.
+   */
+  inputGuard?: (win: WindowInfo | null, input: "type" | "click" | KeyChord) => boolean;
   heardAt: number;
 }
 export type CancelReason = "voice" | "mouse" | "off";
@@ -153,6 +160,16 @@ interface Numbered extends ClickTarget {
  */
 function needsConfirm(element: Pick<UiElement, "name" | "cut">): boolean {
   return element.cut === true || isRiskyName(element.name);
+}
+
+const CLICK_ASK = "Say confirm to click it, or stop";
+/** An AI plan's Delete, in fixed words (follow-up 5.1). */
+const PLAN_DELETE_ASK = "Press Delete in File Explorer: this deletes what is selected. Say confirm, or stop";
+const PLAN_DELETE_NO_WINDOW_ASK = "Press Delete with no window in front: it may delete what is selected. Say confirm, or stop";
+
+/** File Explorer's windows, and the desktop's (explorer owns both). */
+function isExplorer(win: WindowInfo): boolean {
+  return win.process.toLowerCase().replace(/\.exe$/, "") === "explorer";
 }
 
 /** Chrome's windows (the helper sends the process name without ".exe"; either form is accepted). */
@@ -368,13 +385,13 @@ export class Executor {
     if (BADGE_ENDING_OPS.has(step.op)) this.clearNumbers();
     switch (step.op) {
       case "open":
-        return this.open(s, step.what, step.screen, next !== undefined && !NO_WINDOW_OPS.has(next.op));
+        return this.open(s, step.what, step.screen, next !== undefined && !NO_WINDOW_OPS.has(next.op), next === undefined);
       case "focus":
         return this.focus(s, step.what);
       case "focusScreen":
         return this.focusScreen(s, step.screen);
       case "click":
-        return this.clickNamed(s, step.what, step.button);
+        return this.clickNamed(s, step.what, step.button, opts);
       case "clickHere":
         return this.clickHere(s, step.button, opts.heardAt);
       case "clickNumber":
@@ -386,10 +403,18 @@ export class Executor {
         return;
       case "type": {
         const win = await this.targetWindow(s);
+        if (opts.inputGuard && !opts.inputGuard(win, "type")) throw new Stop("blocked");
         return this.input(s, () => this.ports.helper.type(step.text, win.hwnd));
       }
       case "press": {
         const win = await this.optionalTarget(s);
+        if (opts.inputGuard && !opts.inputGuard(win, step.keys)) throw new Stop("blocked");
+        if (opts.source === "ai" && step.keys === "delete" && (win === null || isExplorer(win))) {
+          // An AI plan's Delete in File Explorer deletes the selected files (the planner built "open File Explorer,
+          // click the file, press delete" for "delete the file called ..."). Like a risky click, it waits for the
+          // owner's "confirm". The key still goes only to `win` (the helper refuses it once another window is in front).
+          await this.askConfirm(s, win ? win.rect : null, win ? PLAN_DELETE_ASK : PLAN_DELETE_NO_WINDOW_ASK);
+        }
         return this.input(s, () => this.ports.helper.keys(step.keys, win ? win.hwnd : null));
       }
       case "scroll":
@@ -454,9 +479,14 @@ export class Executor {
   /**
    * `follow`: the next step acts on a window, so it must be the launched app's and not whatever was in front before.
    */
-  private async open(s: Session, what: string, screenNumber: number | undefined, follow: boolean): Promise<void> {
+  /**
+   * `follow`: the next step needs the opened app's window. `last`: nothing comes after it in this run. A last open
+   * also waits for its window and brings it to the front: with no recent keyboard or mouse input (voice only),
+   * Windows keeps a newly launched app behind the window in front, and the next "close window" would close that one.
+   */
+  private async open(s: Session, what: string, screenNumber: number | undefined, follow: boolean, last: boolean): Promise<void> {
     const screen = screenNumber === undefined ? null : this.screenNumbered(screenNumber);
-    const watch = screen !== null || follow;
+    const watch = screen !== null || follow || last;
     const before = watch ? await this.call(s, () => this.ports.helper.windows()) : [];
     let result = await this.call(s, () => this.ports.open(what));
     if (result.status === "unsure" || result.status === "none") {
@@ -484,13 +514,23 @@ export class Executor {
     if (!win) {
       // Never carry on against the window that was in front before the launch.
       if (follow) throw new Stop("no_window");
-      s.note = "Opened, but couldn't find its window to move";
+      s.note = screen ? "Opened, but couldn't find its window to move" : `${s.note ?? "Opened"}, but its window didn't come to the front`;
       return;
     }
-    if (win.elevated) throw new Stop("elevated");
+    if (win.elevated) {
+      // An administrator window can't be moved or focused from here; one that just opened by itself is left as it is.
+      if (screen || follow) throw new Stop("elevated");
+      return;
+    }
     if (screen) await this.input(s, () => this.ports.helper.moveWindow(win.hwnd, screen.work));
     s.target = { hwnd: win.hwnd, pid: win.pid };
-    if (follow && !win.foreground) await this.input(s, () => this.ports.helper.focus(win.hwnd));
+    if (win.foreground) return;
+    if (follow) {
+      await this.input(s, () => this.ports.helper.focus(win.hwnd));
+      return;
+    }
+    const focused = await this.call(s, () => this.ports.helper.focus(win.hwnd));
+    if (!focused.ok) s.note = `${s.note ?? "Opened"}, but it is behind another window`;
   }
 
   /** Openable files and folders named like `what` (none when the search is off or refuses; never a program). */
@@ -578,15 +618,17 @@ export class Executor {
 
   // ---------- clicking ----------
 
-  private async scanTarget(s: Session, screen?: number): Promise<{ hwnd: number; elements: UiElement[] }> {
+  private async scanTarget(s: Session, screen?: number): Promise<{ hwnd: number; elements: UiElement[]; win: WindowInfo }> {
     const win = screen === undefined ? await this.targetWindow(s) : await this.windowOnScreen(s, screen);
     if (win.elevated) throw new Stop("elevated");
     const reply = await this.call(s, () => this.ports.helper.scan(win.hwnd));
-    return { hwnd: win.hwnd, elements: reply.elements };
+    return { hwnd: win.hwnd, elements: reply.elements, win };
   }
 
-  private async clickNamed(s: Session, what: string, button: MouseButton): Promise<void> {
-    const { hwnd, elements } = await this.scanTarget(s);
+  private async clickNamed(s: Session, what: string, button: MouseButton, opts: RunOptions): Promise<void> {
+    const { hwnd, elements, win } = await this.scanTarget(s);
+    // The click is sent only to this window (the hit test before it refuses any other), so this is the one checked.
+    if (opts.inputGuard && !opts.inputGuard(win, "click")) throw new Stop("blocked");
     let found: GroundResult;
     try {
       found = await this.call(s, () => this.ports.ground(what, elements));
@@ -664,10 +706,10 @@ export class Executor {
   }
 
   /** Shows the ring and waits for "confirm"; no answer in time ends the run. */
-  private async askConfirm(s: Session, rect: Rect): Promise<void> {
+  private async askConfirm(s: Session, rect: Rect | null, ask = CLICK_ASK): Promise<void> {
     this.confirming = true;
-    this.ports.ui.cue(rect, ANSWER_WAIT_MS);
-    this.ports.ui.say("Say confirm to click it, or stop", "warn");
+    if (rect) this.ports.ui.cue(rect, ANSWER_WAIT_MS);
+    this.ports.ui.say(ask, "warn");
     try {
       const answer = await this.wait(s, ANSWER_WAIT_MS, "confirm");
       if (answer === TIMEOUT) throw new Stop("timeout");

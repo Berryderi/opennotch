@@ -35,6 +35,8 @@ function drawPill(pill: ControlDrawPayload["pill"], speaking: boolean): void {
   if (pill === null) return;
   setText(pillTextEl, pill.text);
   pillEl.dataset.tone = pill.tone;
+  // A long pill (the PC agent's answer, or the exact thing it asks to confirm) wraps: it is shown in full, never cut.
+  pillEl.classList.toggle("long", pill.long === true);
   pillEl.classList.toggle("speaking", speaking);
 }
 

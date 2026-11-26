@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Brain } from "../src/core/control/brain";
 import {
+  namedCloseTarget,
   planWithBrain,
   plannerSchema,
   plannerSystemPrompt,
@@ -354,3 +355,49 @@ function concrete(step: WantStep): Record<string, unknown> {
   if (Array.isArray(out.what)) out.what = (out.what as string[])[0];
   return out;
 }
+
+describe("a planned close of a named window closes that window, not whatever is in front (follow-up 6.2)", () => {
+  const CLOSE = { steps: [{ op: "window", action: "close" }] };
+
+  it("reads the window a request names to close, and nothing for 'this', 'it', a tab or no name", () => {
+    for (const [say, name] of [
+      ["close the calculator window", "calculator"],
+      ["close calculator", "calculator"],
+      ["Close Spotify.", "spotify"],
+      ["please close my notes app", "notes"],
+      ["quit spotify", "spotify"],
+      ["exit chrome for me", "chrome"],
+      ["close notepad and open discord", "notepad"],
+      ["open discord, then close notepad", "notepad"],
+    ] as const) {
+      expect(namedCloseTarget(say), say).toBe(name);
+    }
+    for (const say of ["close this window", "close window", "close it", "close that", "close the tab", "close the youtube tab", "close everything", "close all windows", "minimize calculator", "open the close menu"]) {
+      expect(namedCloseTarget(say), say).toBeNull();
+    }
+  });
+
+  it("puts a focus on the named window right before the planned close", async () => {
+    expect(await plan("close the calculator window", CLOSE)).toEqual([{ op: "focus", what: "calculator" }, { op: "window", action: "close" }]);
+    expect(await plan("close notepad and open discord", { steps: [{ op: "window", action: "close" }, { op: "open", what: "discord" }] })).toEqual([
+      { op: "focus", what: "notepad" },
+      { op: "window", action: "close" },
+      { op: "open", what: "discord" },
+    ]);
+  });
+
+  it("keeps a plan that already focuses the named window first, and leaves unnamed closes alone", async () => {
+    const focused = { steps: [{ op: "focus", what: "calculator" }, { op: "window", action: "close" }] };
+    expect(await plan("close the calculator window", focused)).toEqual(focused.steps);
+    expect(await plan("get rid of this window for me", CLOSE)).toEqual(CLOSE.steps);
+  });
+
+  it("drops a plan with no room left for the focus step", async () => {
+    const full = { steps: [...Array.from({ length: MAX_STEPS - 1 }, () => ({ op: "scroll", direction: "down", amount: "normal" })), { op: "window", action: "close" }] };
+    expect(await plan("scroll down a lot and close calculator", full)).toBeNull();
+  });
+
+  it("of the planner's 70 eval requests, none names a window to close", () => {
+    expect(loadPlanCases().map((c) => c.say).filter((say) => namedCloseTarget(say) !== null)).toEqual([]);
+  });
+});

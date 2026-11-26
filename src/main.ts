@@ -40,7 +40,14 @@ import { Resolver } from "./core/resolver";
 import type { LaunchOutcome, LaunchRequest, ResolveReply, VoiceStatus } from "./core/types";
 import { MAX_LISTEN_MS, MODEL_LOAD_FAILED, SAMPLE_RATE, VoiceEngine, type WorkerHandle } from "./core/voice";
 import { downloadModel, modelReady, removeCorruptFiles, voiceModelDir, type VoiceModel } from "./core/voiceModel";
+import { agentReadTools } from "./control/agentReadTools";
+import type { UserFolders } from "./core/agent/actPaths";
+import { agentActTools } from "./control/agentActTools";
+import { agentPermTools } from "./control/agentPermTools";
+import { appSlots } from "./control/agentRunner";
+import type { VoiceAgentDeps } from "./control/agentVoice";
 import { ControlMode, type VoiceWiring } from "./control/mode";
+import { AGENT_CONTEXT_TOKENS, OllamaToolBrain } from "./core/agent/ollamaToolBrain";
 import { controlOverlayPort } from "./control/overlay";
 import { VoiceController, type VoiceControllerDeps } from "./control/voiceController";
 import { GazeController, type GazeControllerDeps } from "./gaze/controller";
@@ -534,11 +541,42 @@ async function start(): Promise<void> {
   let brain: { key: string; value: OllamaBrain } | null = null;
   const voiceBrain = (): OllamaBrain | null => {
     if (!config.voiceAi) return null;
-    const key = `${config.voiceAiPort}/${config.voiceAiModel}`;
+    const key = `${config.voiceAiPort}/${config.voiceAiModel}/${config.voiceAgent}`;
     if (brain?.key !== key) {
-      brain = { key, value: new OllamaBrain({ port: config.voiceAiPort, model: config.voiceAiModel, fetch: netFetch, timeoutMs: BRAIN_TIMEOUT_MS, log, now: Date.now }) };
+      // With the agent on, every call uses the agent's context size: Ollama reloads the model when it changes.
+      const contextTokens = config.voiceAgent ? { contextTokens: AGENT_CONTEXT_TOKENS } : {};
+      brain = { key, value: new OllamaBrain({ port: config.voiceAiPort, model: config.voiceAiModel, fetch: netFetch, timeoutMs: BRAIN_TIMEOUT_MS, log, now: Date.now, ...contextTokens }) };
     }
     return brain.value;
+  };
+  let agentBrain: { key: string; value: OllamaToolBrain } | null = null;
+  /** Where Windows keeps the user's six folders (OneDrive may have moved them): the agent's folder tools stay inside. */
+  const userFolders = (): UserFolders => ({
+    desktop: app.getPath("desktop"),
+    documents: app.getPath("documents"),
+    downloads: app.getPath("downloads"),
+    pictures: app.getPath("pictures"),
+    music: app.getPath("music"),
+    videos: app.getPath("videos"),
+  });
+  /** The PC agent for voice control: config voiceAgent (on by default) and the local AI on. Read at each turn-on. */
+  const voiceAgent = (): VoiceAgentDeps | null => {
+    if (!config.voiceAi || !config.voiceAgent) return null;
+    const key = `${config.voiceAiPort}/${config.voiceAiModel}`;
+    if (agentBrain?.key !== key) {
+      agentBrain = { key, value: new OllamaToolBrain({ port: config.voiceAiPort, model: config.voiceAiModel, fetch: netFetch, timeoutMs: BRAIN_TIMEOUT_MS, log, now: Date.now }) };
+    }
+    return {
+      brain: agentBrain.value,
+      // One set of runners per voice session, on its helper and its own executor (risky-click confirm and stop).
+      slots: (helper, executor) =>
+        appSlots({
+          read: agentReadTools({ helper, apps: async () => (await index.current()).catalog.entries, screens: currentScreens, log }),
+          act: agentActTools({ executor, helper, screens: currentScreens, folders: userFolders, log }),
+          perm: agentPermTools({ helper, folders: userFolders, log }),
+          commands: config.voiceAgentCommands,
+        }),
+    };
   };
   /**
    * "open X": the launcher's own matcher and memory; a sure match (green, or a remembered pick) is launched, an unsure
@@ -631,6 +669,9 @@ async function start(): Promise<void> {
       },
       get wakeWord() {
         return config.voiceWakeWord ?? null;
+      },
+      get agent() {
+        return voiceAgent();
       },
     };
     return new VoiceController(deps);

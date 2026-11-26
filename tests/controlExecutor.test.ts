@@ -107,7 +107,9 @@ class FakeHelper implements ControlHelperPort {
   }
   async focus(hwnd: number): Promise<InputReply> {
     this.calls.push(`focus ${hwnd}`);
-    return OK;
+    const reply = this.replies.focus ?? OK;
+    if (reply.ok) for (const w of this.wins) w.foreground = w.hwnd === hwnd;
+    return reply;
   }
   async windowOp(hwnd: number, op: string): Promise<InputReply> {
     this.calls.push(`${op} ${hwnd}`);
@@ -141,6 +143,11 @@ function rig(options: { head?: boolean } = {}) {
     opened: [] as string[],
     picks: [] as [string, number][],
     files: [] as string[],
+    /** Each launch makes a new window (not in front), as a real app does. */
+    launchWindow: false,
+  };
+  const launched = () => {
+    if (state.launchWindow) helper.wins.push(win(50 + helper.wins.length, { x: 20, y: 20, w: 400, h: 300 }));
   };
   const log: Logger = {
     info: (e, d) => logs.push(JSON.stringify([e, d])),
@@ -153,13 +160,16 @@ function rig(options: { head?: boolean } = {}) {
     open: async (what, pick) => {
       if (pick !== undefined) {
         state.picks.push([what, pick]);
+        launched();
         return { status: "launched", count: 1, inBrowser: false } as OpenResult;
       }
       state.opened.push(what);
+      if (state.open.status === "launched") launched();
       return state.open;
     },
     openFile: async (path) => {
       state.files.push(path);
+      launched();
       return { status: "launched", count: 1, inBrowser: false };
     },
     ground: async (t, els) => state.ground(t, els),
@@ -393,6 +403,7 @@ describe("open, then a step that needs the app's window", () => {
 
   it("does not wait between two apps", async () => {
     const r = rig();
+    r.state.launchWindow = true;
     const { promise } = r.start([{ op: "open", what: "spotify" }, { op: "open", what: "discord" }]);
     await r.tick(2000);
     expect(await promise).toEqual({ ok: true });
@@ -401,15 +412,15 @@ describe("open, then a step that needs the app's window", () => {
 });
 
 describe("open", () => {
-  it("without a screen launches, then settles", async () => {
+  it("without a screen launches, waits for its window and brings it to the front", async () => {
     const r = rig();
-    const { promise, box } = r.start([{ op: "open", what: "chrome" }]);
-    await r.tick(0);
-    expect(box.outcome).toBeUndefined();
+    r.state.launchWindow = true;
+    const { promise } = r.start([{ op: "open", what: "chrome" }]);
     await r.tick(1000);
     expect(await promise).toEqual({ ok: true });
     expect(r.state.opened).toEqual(["chrome"]);
     expect(r.helper.moved).toEqual([]);
+    expect(r.helper.calls.filter((c) => c.startsWith("focus"))).toHaveLength(1);
   });
 
   it("maps the launcher's answers to fixed codes", async () => {
@@ -422,6 +433,7 @@ describe("open", () => {
 
   it("when not sure, lists the choices and opens the one whose number is said", async () => {
     const r = rig();
+    r.state.launchWindow = true;
     r.state.open = { status: "unsure", choices: ["Notepad", "Notepad++"] };
     const { promise } = r.start([{ op: "open", what: "no pad" }]);
     await r.tick(10);
@@ -450,6 +462,7 @@ describe("open", () => {
 
   it("finds a file by name when the launcher has nothing: one openable match opens and the pill says which", async () => {
     const r = rig();
+    r.state.launchWindow = true;
     r.state.open = { status: "none" };
     r.helper.findReply = { ok: true, items: [{ path: String.raw`C:\Users\a\Documents\English essay.docx`, folder: false }] };
     const { promise } = r.start([{ op: "open", what: "my english essay" }]);
@@ -462,6 +475,7 @@ describe("open", () => {
 
   it("'open my essay in word' searches for the essay and opens it with its default app", async () => {
     const r = rig();
+    r.state.launchWindow = true;
     r.state.open = { status: "none" };
     r.helper.findReply = { ok: true, items: [{ path: String.raw`C:\Users\a\Documents\English essay.docx`, folder: false }] };
     const { promise } = r.start([{ op: "open", what: "english essay in word" }]);
@@ -473,6 +487,7 @@ describe("open", () => {
 
   it("several matches, or apps and files together, are numbered choices (apps first)", async () => {
     const r = rig();
+    r.state.launchWindow = true;
     r.state.open = { status: "unsure", choices: ["Notepad"] };
     r.helper.findReply = {
       ok: true,
@@ -914,6 +929,7 @@ describe("show numbers", () => {
     const steps: Step[] = [{ op: "focus", what: "title 1" }, { op: "open", what: "x" }, { op: "window", action: "maximize" }, { op: "focusScreen", screen: 1 }];
     for (const step of steps) {
       const r = rig();
+      r.state.launchWindow = true;
       r.helper.elements.set(1, [el("One")]);
       await r.start([{ op: "showNumbers" }]).promise;
       const { promise } = r.start([step]);
@@ -1097,5 +1113,145 @@ describe("window steps", () => {
     await r.start([{ op: "window", action: "snapLeft" }]).promise;
     await r.start([{ op: "window", action: "snapRight" }]).promise;
     expect(r.helper.keyed).toEqual([{ chord: "win+left", hwnd: 1 }, { chord: "win+right", hwnd: 1 }]);
+  });
+});
+
+describe("Delete from an AI plan into File Explorer waits for confirm (follow-up 5.1)", () => {
+  const EXPLORER_ASK = "Press Delete in File Explorer: this deletes what is selected. Say confirm, or stop";
+  const explorer = (r: ReturnType<typeof rig>) => {
+    r.helper.wins = [win(1, { x: 0, y: 0, w: 800, h: 600 }, { process: "explorer", title: "Documents", foreground: true })];
+  };
+
+  it("asks in fixed words and presses only after 'confirm', for that window", async () => {
+    const r = rig();
+    explorer(r);
+    const { promise } = r.start([{ op: "press", keys: "delete" }], "ai");
+    await r.tick(PLAN_PREVIEW_MS + 100);
+    expect(r.exec.awaitingConfirm).toBe(true);
+    expect(r.said.at(-1)).toEqual({ text: EXPLORER_ASK, tone: "warn" });
+    expect(r.helper.keyed).toEqual([]);
+    expect(r.exec.confirm()).toBe(true);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.helper.keyed).toEqual([{ chord: "delete", hwnd: 1 }]);
+  });
+
+  it("no answer in time, or 'stop', presses nothing", async () => {
+    const late = rig();
+    explorer(late);
+    const timed = late.start([{ op: "press", keys: "delete" }], "ai");
+    await late.tick(PLAN_PREVIEW_MS + ANSWER_WAIT_MS + 100);
+    expect(await timed.promise).toEqual({ ok: false, reason: "timeout" });
+    const stopped = rig();
+    explorer(stopped);
+    const run = stopped.start([{ op: "press", keys: "delete" }], "ai");
+    await stopped.tick(PLAN_PREVIEW_MS + 100);
+    stopped.exec.cancel("voice");
+    expect(await run.promise).toEqual({ ok: false, reason: "cancelled" });
+    expect([...late.helper.keyed, ...stopped.helper.keyed]).toEqual([]);
+  });
+
+  it("with no window in front it asks too: Delete would go to whatever has the focus, the desktop's files included", async () => {
+    const r = rig();
+    r.helper.wins = [win(1, { x: 0, y: 0, w: 800, h: 600 })];
+    const { promise } = r.start([{ op: "press", keys: "delete" }], "ai");
+    await r.tick(PLAN_PREVIEW_MS + 100);
+    expect(r.said.at(-1)).toEqual({ text: "Press Delete with no window in front: it may delete what is selected. Say confirm, or stop", tone: "warn" });
+    expect(r.exec.confirm()).toBe(true);
+    expect(await promise).toEqual({ ok: true });
+  });
+
+  it("the owner's own spoken 'press delete', and Delete in other apps or other keys, do not ask", async () => {
+    const spoken = rig();
+    explorer(spoken);
+    expect(await spoken.start([{ op: "press", keys: "delete" }]).promise).toEqual({ ok: true });
+    expect(spoken.helper.keyed).toEqual([{ chord: "delete", hwnd: 1 }]);
+    const notepad = rig();
+    const inNotepad = notepad.start([{ op: "press", keys: "delete" }], "ai");
+    await notepad.tick(PLAN_PREVIEW_MS + 100);
+    expect(await inNotepad.promise).toEqual({ ok: true });
+    const enter = rig();
+    explorer(enter);
+    const other = enter.start([{ op: "press", keys: "backspace" }], "ai");
+    await enter.tick(PLAN_PREVIEW_MS + 100);
+    expect(await other.promise).toEqual({ ok: true });
+    expect(notepad.exec.awaitingConfirm || enter.exec.awaitingConfirm).toBe(false);
+  });
+});
+
+describe("open brings what it opened to the front (follow-up 6.1: no recent input, Windows keeps it behind)", () => {
+  const appears = (r: ReturnType<typeof rig>, extra: Partial<WindowInfo> = {}) => {
+    r.helper.onWindows = (n) => {
+      if (n === 3) r.helper.wins.push(win(9, { x: 10, y: 10, w: 500, h: 400 }, extra));
+    };
+  };
+
+  it("a lone open waits for the new window and focuses it, so the next 'close window' closes it, not the old one", async () => {
+    const r = rig();
+    appears(r);
+    const { promise } = r.start([{ op: "open", what: "calculator" }]);
+    await r.tick(3000);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.helper.calls).toContain("focus 9");
+    expect(r.said.at(-1)).toEqual({ text: "Done", tone: "ok" });
+    const close = r.start([{ op: "window", action: "close" }]);
+    await r.tick(1000);
+    expect(await close.promise).toEqual({ ok: true });
+    expect(r.helper.calls).toContain("close 9");
+    expect(r.helper.calls).not.toContain("close 1");
+  });
+
+  it("does not focus a new window that came to the front by itself", async () => {
+    const r = rig();
+    r.helper.onWindows = (n) => {
+      if (n === 3) {
+        r.helper.wins[0]!.foreground = false;
+        r.helper.wins.push(win(9, { x: 10, y: 10, w: 500, h: 400 }, { foreground: true }));
+      }
+    };
+    const { promise } = r.start([{ op: "open", what: "calculator" }]);
+    await r.tick(3000);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.helper.calls.filter((c) => c.startsWith("focus"))).toEqual([]);
+  });
+
+  it("says so in fixed words when Windows refuses the focus, or no window shows up", async () => {
+    const refused = rig();
+    appears(refused);
+    refused.helper.replies.focus = { ok: false, reason: "blocked" };
+    const a = refused.start([{ op: "open", what: "calculator" }]);
+    await refused.tick(3000);
+    expect(await a.promise).toEqual({ ok: true });
+    expect(refused.said.at(-1)).toEqual({ text: "Opened, but it is behind another window", tone: "ok" });
+    const none = rig();
+    const b = none.start([{ op: "open", what: "calculator" }]);
+    await none.tick(OPEN_WINDOW_WAIT_MS + 1000);
+    expect(await b.promise).toEqual({ ok: true });
+    expect(none.said.at(-1)).toEqual({ text: "Opened, but its window didn't come to the front", tone: "ok" });
+  });
+
+  it("'open calculator on screen two' moves the new window there and focuses it", async () => {
+    const r = rig();
+    appears(r);
+    const { promise } = r.start([{ op: "open", what: "calculator", screen: 2 }]);
+    await r.tick(3000);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.helper.moved.map((m) => m.hwnd)).toEqual([9]);
+    expect(r.helper.calls).toContain("focus 9");
+  });
+});
+
+describe("a planned close of a named window (follow-up 6.2: the planner adds the focus step)", () => {
+  it("closes the named window even when another one is in front, and nothing when no window has that name", async () => {
+    const r = rig();
+    r.helper.wins.push(win(7, { x: 0, y: 0, w: 300, h: 300 }, { process: "ApplicationFrameHost", title: "Calculator" }));
+    const run = r.start([{ op: "focus", what: "calculator" }, { op: "window", action: "close" }], "ai");
+    await r.tick(PLAN_PREVIEW_MS + STEP_SETTLE_MS + 1000);
+    expect(await run.promise).toEqual({ ok: true });
+    expect(r.helper.calls.filter((c) => c.startsWith("close"))).toEqual(["close 7"]);
+    const none = rig();
+    const missing = none.start([{ op: "focus", what: "calculator" }, { op: "window", action: "close" }], "ai");
+    await none.tick(PLAN_PREVIEW_MS + 1000);
+    expect(await missing.promise).toEqual({ ok: false, reason: "not_found" });
+    expect(none.helper.calls.filter((c) => c.startsWith("close"))).toEqual([]);
   });
 });

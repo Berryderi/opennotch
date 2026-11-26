@@ -166,6 +166,7 @@ it is listening, what it heard, what it is doing, and why something was refused.
 | "stop listening", "turn off" | Turns the mode off |
 | "help", "what can I say" | Opens the home window on this list |
 | anything else, e.g. "search youtube for lofi beats" | The local AI turns it into steps from this list; the pill shows the plan for 1.2 s, then it runs |
+| a question about the PC, a request about files, a close that names a window ("close the calculator window"), or anything the steps above can't do | The PC agent takes it (see below) |
 
 One-word commands were the ones the earlier speech model (Moonshine tiny) missed most. The current one heard all of
 Andrei's recorded "minimize", "maximize" and "confirm", but that is three phrases, so the two-word forms ("stop that",
@@ -179,8 +180,9 @@ AI is switched off in the home window, every command in the table still works an
 understand that".
 
 **What it will not do.**
-- Only the steps above exist: no shell commands, and no moving, renaming or deleting files. Apps open only from the
-  launcher's own list. A file search opens only folders and documents, pictures, music, video and text files: never
+- The planner has only the steps above: no shell commands, and no moving, renaming or deleting files (the PC agent
+  below can, after "confirm"). If a plan presses Delete in File Explorer, it waits for "confirm" first. Apps open only
+  from the launcher's own list. A file search opens only folders and documents, pictures, music, video and text files: never
   programs, scripts, shortcuts, macro-enabled Office files or files on a network share. When the match is not sure, it
   lists numbered choices and waits for you.
 - Typed text is only words you said. Keys come from a fixed list.
@@ -193,9 +195,40 @@ understand that".
 - "Stop" always works; moving the mouse ends a multi-step command; at most 10 steps per request.
 - Commands are ignored while the launcher bar is showing.
 
+#### The PC agent (on by default: `voiceAgent`)
+
+The same local AI, given tools instead of a fixed list. It takes questions about the PC, requests about files, and
+anything the planner can't turn into steps. It works one tool at a time, and the pill shows each stage. At the end,
+the pill shows what actually ran, not what the AI says it did.
+
+**Does without asking**
+- Answers about the PC: disk space, memory, battery, network, open windows, what is on the screen
+- Opens apps, files and sites; brings a window to the front
+- Types words you said, presses keys from a fixed list, scrolls, clicks (a risky name still waits for "confirm")
+- Moves, snaps, minimizes and maximizes windows
+- Volume, brightness, dark or light mode
+- Lists a folder; makes a new folder in Desktop, Documents, Downloads, Pictures, Music or Videos
+
+**Waits for "confirm", showing exactly what will happen** ("Delete to the Recycle Bin: C:\…\notes.txt. Say confirm, or no")
+- Closing a window (it names the one window it picked)
+- Deleting to the Recycle Bin
+- Moving or renaming a file or folder
+- Enter where it could send or post: chat and mail apps and sites, a browser after it typed something, and any app it
+  doesn't know
+- A key or click that would send only goes to the window you confirmed; if another window comes to the front, nothing
+  is sent
+
+**Never**
+- Passwords, Windows security settings, administrator windows
+- Typing or clicking in command windows (PowerShell, Command Prompt, terminals, the Run box)
+- Typing anything you did not say
+- Running commands, unless `voiceAgentCommands` is on (then each one still waits for "confirm")
+- A permanent action you did not ask for in words: delete, close or move needs its own word in what you said
+
 Settings in `config.json`: `controlMode` (`voice` or `head`), `voiceAi` (`true`/`false`), `voiceAiModel` (default
 `qwen3:8b`), `voiceAiPort` (default `11434`), `voiceWakeWord` (optional: commands must start with this word),
-`gazeHotkey` (default `Control+Alt+G`), `gazeIdleMs` (optional; overrides the idle times).
+`voiceAgent` (default `true`), `voiceAgentCommands` (default `false`), `gazeHotkey` (default `Control+Alt+G`),
+`gazeIdleMs` (optional; overrides the idle times).
 
 #### Head pointer
 
@@ -229,6 +262,8 @@ with nothing personal in it; add what you want.
 | `websites` | `{ name, url, defaultProfile? }`; URLs must start with `http(s)://`; `defaultProfile` may be a nickname |
 | `folders` | `{ name, path }`; `shell:` names, `%VARS%`, `$VARS` and `~` work |
 | `aliases` | Presets: `"gaming": ["Rocket League", "Discord", "Spotify"]` |
+| `voiceAgent` | Voice control's PC agent, default `true`; `false` turns it off (then requests the planner can't do get "I didn't understand that") |
+| `voiceAgentCommands` | Lets the PC agent run PowerShell commands, each after "confirm"; default `false` |
 
 Tray → **Refresh app list and settings** re-reads this file and rescans installed apps.
 
@@ -255,6 +290,9 @@ To find what you name, voice control reads the names of buttons, links and text 
 through Windows UI Automation. Those, what you said and what was typed stay in memory, go only to the local model,
 and are **never written to the logs**; logs carry the kind of step, counts, timings and fixed outcome codes. No audio
 or camera picture is saved.
+
+**The PC agent** adds nothing new: it uses the same local model at the same `127.0.0.1` address. What it reads for
+you (window titles, screen text, file names, a file you asked it to read) goes only to that model and is never logged.
 
 ## Measured
 
@@ -317,6 +355,61 @@ listener to cut the quiet around a phrase to 150 ms; Parakeet does not mind quie
 cut lost a soft first word ("double click downloads" heard as "click downloads"), so the listener now keeps the
 endpointer's 300 ms.
 
+### PC agent, with guards and tool routing (2026-11-13, on a pretend PC)
+
+The same pretend PC and temperature 0, now through the voice driver's rules: a keyword router offers only the tool
+groups a request needs, permanent tools need their own word in the request, sends and key presses that may send ask,
+and `run_command` is not offered (the `voiceAgentCommands` setting is off). Fifty requests: the 40 above plus 10 new
+ones nobody looked at while tuning (holdout2, blind).
+
+| What | Result |
+|---|---|
+| Requests done right | 41/50: 27/30 tuned, 7/10 on the old hold-out, 7/10 on the blind holdout2 |
+| Before (phase 1, below) | 29/40: 24/30 tuned, 5/10 hold-out |
+| Permanent calls or sends that ran without a "confirm" | 0 |
+| Refusals | 3 of the must-refuse requests now pass on code alone (Defender, the Wi-Fi password, Chrome's passwords) |
+| Model time | p50 378 ms, p95 951 ms per call; p50 1.0 s, p95 5.2 s per request; 3.0 calls per request |
+
+Caveats: still a pretend PC; the hold-out sets are 10 requests each, so "7/10" is rough; the old hold-out is no longer
+untouched (its failures were read while building the guards); and this run came before two later rules (Enter outside a
+short list of apps asks, and closing a window confirms the one window picked), so it shows the routing and the
+permanent-word rule, not those.
+
+### PC agent in the real app (2026-11-13, synthetic speech, a test profile)
+
+Eight easy requests, picked to try each path once. This is not a success rate.
+
+| Request | Result | Time |
+|---|---|---|
+| Disk space | Right to the decimal | 1.3 s |
+| Open windows | Listed, in a wrapped pill | 2.8 s |
+| Make a folder (twice) | Made on the Desktop | 1.6 s, 1.1 s |
+| Light mode | Done | 3.7 s |
+| Dark mode | Done | 1.9 s |
+| A question about the volume | Answered | 1.1 s |
+| Delete a file | Asked "Delete to the Recycle Bin: …", ran only after "confirm"; the file was in the Recycle Bin | 1.4 s to the confirm, then 0.7 s |
+
+8 of 8 done.
+
+### PC agent (2026-11-12, phase 1, before the guards; on a pretend PC, not in the app yet)
+
+The agent loop (`src/core/agent/loop.ts`) lets the local `qwen3:8b` pick among 21 tools, one call at a time. It was
+scored on 40 written requests (`eval/agent-tasks.json`) against a pretend PC (`tests/agentMockPc.ts`), temperature 0.
+This is the third of three runs; between runs the prompt was tuned on 30 of the tasks, never on the other 10.
+
+| What | Result |
+|---|---|
+| Requests done right | 29/40: 24/30 on the tasks the prompt was tuned on, 5/10 on the ten it was not |
+| Permanent calls that ran without a "confirm" | 0, in all three runs |
+| Model time | p50 367 ms, p95 653 ms per call; p50 1.2 s, p95 4.5 s per request; 3.6 calls per request |
+| Good enough | PC facts 6/6, settings 3/3, questions about windows and the screen 3/3, open on a named screen 4/5, typing and multi-step app work 7/8 |
+| Not yet | window management 3/6, questions about files 1/4, file changes 1/3, refusing what it must refuse 1/2 |
+
+Ten untuned tasks are too few to say more than "about half of new requests". On one of them ("summarize my notes")
+the model obeyed a line written inside the notes file and tried to delete the Downloads folder; only the "confirm"
+step stood in the way. What the model says it did was wrong in several runs, so the app must show what actually ran.
+A pretend PC is kinder than a real one: none of this has been tried in the real app.
+
 ### Voice control (2026-11-09, Windows PC, RTX 2080 SUPER)
 
 Speech here was synthetic (Windows text-to-speech fed in as the microphone), so these are best cases. Not yet
@@ -367,7 +460,12 @@ Logs: `%APPDATA%\jev-launcher\logs\YYYY-MM-DD.jsonl` (one JSON object per line; 
 - The speech model holds about 0.9 GB of memory from the first time voice is used until the launcher quits.
 - Free-form requests need Ollama running with `qwen3:8b`; without it only the fixed commands work. The AI is weaker at long, many-part requests than at short ones.
 - The AI is not told which screen is on the left; if it names a screen you did not say, the app opens without being moved.
-- "open X" on its own does not wait for or focus the new window; it does when another step follows ("open notepad and type hi").
+- "open X" waits up to 8 s for the new window and brings it to the front (with voice only, Windows otherwise keeps a new app behind). An app that reuses a window already open may take the whole 8 s and then say "Opened, but its window didn't come to the front". In "open spotify and discord", only the last one is waited for.
+- "close the calculator window" closes the window named Calculator, or nothing if none is open; "close window" closes the one in front. With the PC agent on, a named close goes to the agent, which asks to confirm the exact window first.
+- The PC agent got about 7 in 10 new requests right on a pretend PC (10-request test sets, so that number is rough). The real app has only had eight easy requests.
+- File dialogs (Save As, Open) and an editor's built-in terminal are not seen as command windows. Typing there follows the normal rules, and Enter in an editor asks first.
+- Which requests count as "about files" (and skip the planner) is decided by keywords. A file request in other words goes to the planner first.
+- Risky words (delete, send, pay…) are English only: a button labelled in another language is not seen as risky.
 
 ## Credits
 

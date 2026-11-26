@@ -1,0 +1,414 @@
+// The PC agent inside a voice control session (brief agent-wire, 2026-11-12): one request at a time, from the phrase
+// the planner refused to the pill at the end. It tells the model about the PC (screens, open windows), shows each
+// stage in fixed words, asks "confirm" for a permanent call with the exact thing that will run, and stops at once on
+// "stop", a mouse move or control turning off. The loop (src/core/agent/loop.ts) decides what needs a confirm; this
+// file is its ports.
+//
+// Privacy: what was said, window titles, tool results and the model's answer go to the pill only. The log gets
+// counts, tool names, outcome codes and times.
+import { contextWindows, pcContext } from "../core/agent/context";
+import { closeConfirmText, confirmText, type DeclineReason, readingMs, resultPill, type ResultPill, sendConfirmText, workingText } from "../core/agent/describe";
+import { AGENT_LIMITS, type AgentLimits, type AgentResult, type AgentStep, type ConfirmAnswer, runAgent, type ToolBrain, type ToolCall } from "../core/agent/loop";
+import type { ToolResult, ToolRunner } from "../core/agent/readTools";
+import { refusalFor } from "../core/agent/refuse";
+import { routeTools } from "../core/agent/router";
+import { type FrontWindow, sendNeedsConfirm } from "../core/agent/sends";
+import { ANSWER_WAIT_MS, type Executor, MOUSE_MOVED_PX } from "../core/control/executor";
+import type { ControlHelper, ControlHelperPort } from "../core/control/helper";
+import type { PillTone } from "../core/control/pageProtocol";
+import { REFUSALS } from "../core/control/safety";
+import type { ScreenInfo } from "../core/control/screens";
+import type { Point } from "../core/gaze/pointer";
+import type { Logger } from "../core/log";
+import { pickWindowToClose } from "../core/agent/permRules";
+import { type AgentSlots, composeRunner, type RunnerSlot } from "./agentRunner";
+
+/** How often the pointer is read while the agent works: a move ends it within this, plus one helper round trip. */
+export const MOUSE_POLL_MS = 250;
+const THINKING = "Thinking…";
+const NOT_CONFIRMED = "that was not confirmed.";
+const STOPPED = "stopped.";
+/** What the model hears when a call could not even be shown for "confirm" (the loop's `{ refused }` answer). */
+const CANT_SHOW: Readonly<Record<"too_long" | "unshowable", string>> = {
+  too_long: "too long to show: use a shorter command or a named tool",
+  unshowable: "it can't be shown exactly (line breaks or hidden characters): use plain words",
+};
+const callKey = (call: ToolCall): string => JSON.stringify([call.name, call.args]);
+
+/** What main gives the voice controller to run the agent (VoiceControllerDeps.agent). */
+export interface VoiceAgentDeps {
+  brain: ToolBrain;
+  /** The tool runners for one voice session, on its control helper. */
+  slots(helper: ControlHelper, executor: Executor): AgentSlots;
+}
+
+export interface AgentDriverPorts {
+  brain: ToolBrain;
+  /** The runners, and the act runner's start-of-request call (newRequest clears its window pin). */
+  slots: AgentSlots;
+  helper: Pick<ControlHelperPort, "windows" | "pointer">;
+  screens(): ScreenInfo[];
+  every(ms: number, fn: () => void): () => void;
+  after(ms: number, fn: () => void): () => void;
+  now(): number;
+  log: Logger;
+  /** `status` changed: redraw the pill. */
+  changed(): void;
+  /** The request is over: show this pill for `ms`. Not called when control turned off. */
+  finished(pill: ResultPill & { ms: number }): void;
+  limits?: AgentLimits;
+}
+
+export interface AgentStatus {
+  text: string;
+  tone: PillTone;
+  long: boolean;
+}
+
+/**
+ * A permanent runner that runs only the call approved just before it, once: a "confirm" counts for the exact thing
+ * shown. The loop already asks before every permanent call; this keeps that true even if the loop changes.
+ */
+export function gatePermanent(slot: RunnerSlot): { slot: RunnerSlot; approve(call: ToolCall): void } {
+  let approved: string | null = null;
+  const key = (name: string, args: unknown): string => JSON.stringify([name, args]);
+  return {
+    approve: (call) => {
+      approved = key(call.name, call.args);
+    },
+    slot: {
+      tools: slot.tools,
+      run: async (name, args) => {
+        const ok = approved !== null && approved === key(name, args);
+        approved = null;
+        return ok ? slot.run(name, args) : { ok: false, reason: NOT_CONFIRMED };
+      },
+    },
+  };
+}
+
+/** One request's state; a stopped one is dropped, and anything late from it is ignored. */
+interface Request {
+  abort: AbortController;
+  done: boolean;
+  started: number;
+  /** What ran so far, for the pill when it is stopped before the loop returns. */
+  ran: AgentStep[];
+  asked: number;
+  approved: number;
+  declined: DeclineReason | null;
+  pending: { settle(yes: boolean, why: DeclineReason | "stopped"): void } | null;
+  /** Tool runs going on: the mouse watch does not look then (a click moves the pointer itself). */
+  inTool: number;
+  /** Changes at each tool's start and end: a pointer reading taken across one is dropped. */
+  epoch: number;
+  baseline: Point | null;
+  stopWatch: () => void;
+  /**
+   * The last call found to be a send, and the front window it would go to: the confirm words name them, and on a yes
+   * the act runner may send to that window (its handle and title) for that call only.
+   */
+  send: { key: string; front: FrontWindow | null; window: { hwnd: number; title: string } | null } | null;
+}
+
+export class AgentDriver {
+  /** The tools that have a runner, plus answer: agent-guards' "tools offered" argument to runAgent takes this. */
+  readonly offered: readonly string[];
+  private readonly run: ToolRunner;
+  private readonly approve: (call: ToolCall) => void;
+  private req: Request | null = null;
+  /** The window close_window's confirm showed, for the one call it was shown for. */
+  private shownClose: { key: string; hwnd: number; title: string } | null = null;
+  private current: AgentStatus | null = null;
+
+  constructor(private readonly ports: AgentDriverPorts) {
+    const gate = ports.slots.permanent ? gatePermanent(this.closeOnlyWhatWasShown(ports.slots.permanent)) : null;
+    const composed = composeRunner({ ...ports.slots, ...(gate ? { permanent: gate.slot } : {}) });
+    this.offered = composed.offered;
+    this.run = composed.run;
+    this.approve = gate ? gate.approve : () => {};
+  }
+
+  get busy(): boolean {
+    return this.req !== null;
+  }
+
+  get awaitingConfirm(): boolean {
+    return this.req?.pending != null;
+  }
+
+  /** The pill while a request is going: a stage, or the exact thing waiting for "confirm". */
+  get status(): AgentStatus | null {
+    return this.req ? this.current : null;
+  }
+
+  /** Starts on `say` (the phrase the planner refused). The caller makes sure nothing else is going. */
+  start(say: string): void {
+    this.stop("off");
+    const req: Request = {
+      abort: new AbortController(),
+      done: false,
+      started: this.ports.now(),
+      ran: [],
+      asked: 0,
+      approved: 0,
+      declined: null,
+      pending: null,
+      inTool: 0,
+      epoch: 0,
+      baseline: null,
+      stopWatch: () => {},
+      send: null,
+    };
+    this.req = req;
+    this.ports.slots.newRequest?.();
+    // A request the loop refuses before the model (refuse.ts) never thinks: its sentence is the only pill.
+    if (refusalFor(say) === null) this.show(req, THINKING, "doing");
+    this.watchMouse(req);
+    void this.go(req, say);
+  }
+
+  /** Voice "confirm": the waiting call goes ahead. False when nothing waits. */
+  confirm(): boolean {
+    const pending = this.req?.pending;
+    if (!pending) return false;
+    pending.settle(true, "no");
+    return true;
+  }
+
+  /** Voice "no" or "cancel": the waiting call does not run; the agent goes on without it. False when nothing waits. */
+  decline(): boolean {
+    const pending = this.req?.pending;
+    if (!pending) return false;
+    pending.settle(false, "no");
+    return true;
+  }
+
+  /** Ends the request at once; a waiting confirm closes as no. "off": control turned off, so no pill. */
+  stop(by: "voice" | "mouse" | "off"): void {
+    const req = this.req;
+    if (!req) return;
+    req.pending?.settle(false, "stopped");
+    this.end(req);
+    req.abort.abort();
+    this.ports.log.info("voice_agent", { outcome: "stopped", by, ran: req.ran.length, asked: req.asked, approved: req.approved, ms: this.ports.now() - req.started });
+    if (by === "off") return;
+    const pill = resultPill({ outcome: "stopped", steps: req.ran }, { stoppedBy: by });
+    this.ports.finished({ ...pill, ms: readingMs(pill.text) });
+  }
+
+  private async go(req: Request, say: string): Promise<void> {
+    let context = "";
+    try {
+      // A refused request is answered without the model: the PC is not read for it.
+      if (refusalFor(say) === null) {
+        const screens = this.ports.screens();
+        context = pcContext(screens.length, contextWindows(await this.ports.helper.windows(), screens));
+      }
+    } catch {
+      if (req.done) return;
+      this.ports.log.warn("voice_agent_context_failed", {});
+      this.end(req);
+      this.ports.finished({ text: REFUSALS.helper, tone: "warn", long: false, ms: readingMs(REFUSALS.helper) });
+      return;
+    }
+    if (req.done) return;
+    // The tools with a runner, narrowed to the router's groups when it can tell (run B of the phase 3a eval).
+    const route = routeTools(say);
+    const offered = route === null ? this.offered : this.offered.filter((name) => name === "answer" || route.includes(name));
+    const result = await runAgent(
+      { say, context, signal: req.abort.signal, offered },
+      {
+        brain: { next: (r) => (this.show(req, THINKING, "doing"), this.ports.brain.next(r)) },
+        run: (name, args) => this.runTool(req, name, args),
+        confirm: (call) => this.askConfirm(req, call),
+        callNeedsConfirm: (call, earlier) => this.isSend(req, call, say, earlier),
+        log: this.ports.log,
+        now: () => this.ports.now(),
+      },
+      this.ports.limits ?? AGENT_LIMITS,
+    );
+    if (req.done) return; // stopped meanwhile: the stop already showed its pill
+    this.end(req);
+    this.finish(req, result);
+  }
+
+  private finish(req: Request, result: AgentResult): void {
+    const ran = result.steps.filter((s) => s.status === "ran").length;
+    this.ports.log.info("voice_agent", { outcome: result.outcome, calls: result.steps.length, ran, asked: req.asked, approved: req.approved, ms: this.ports.now() - req.started });
+    const pill = resultPill(result, req.declined ? { declined: req.declined } : {});
+    this.ports.finished({ ...pill, ms: readingMs(pill.text) });
+  }
+
+  private async runTool(req: Request, name: string, args: unknown): Promise<ToolResult> {
+    if (req.done) return { ok: false, reason: STOPPED };
+    this.show(req, workingText(name), "doing");
+    req.inTool += 1;
+    req.epoch += 1;
+    let result: ToolResult;
+    try {
+      // A stop does not wait for this: stop() has already ended the request and shown its pill; when a slow tool
+      // returns, the loop sees the abort and ends without asking the model again. (composeRunner never rejects.)
+      result = await this.run(name, args);
+    } finally {
+      req.inTool -= 1;
+      req.epoch += 1;
+      // The tool may have moved the pointer (a click): the next reading is the new place to watch from.
+      req.baseline = null;
+    }
+    if (result.ok && !req.done) req.ran.push({ call: { name, args: args as Record<string, unknown> }, status: "ran", brainMs: 0 });
+    return result;
+  }
+
+  /**
+   * The loop's callNeedsConfirm: would this read or undoable call send something, from the window in front right now?
+   * A failed window read counts as yes (the loop also takes a throw as yes).
+   */
+  private async isSend(req: Request, call: ToolCall, say: string, earlier: readonly ToolCall[]): Promise<boolean> {
+    let front: FrontWindow | null;
+    let window: { hwnd: number; title: string } | null;
+    try {
+      const win = (await this.ports.helper.windows()).find((w) => w.foreground && !w.minimized);
+      front = win ? { process: win.process, title: win.title } : null;
+      window = win ? { hwnd: win.hwnd, title: win.title } : null;
+    } catch {
+      req.send = null;
+      return true;
+    }
+    // No window in front: where a key press or a click lands is unknown, so it asks (security review, 2026-11-13).
+    const unknownTarget = front === null && (call.name === "press_keys" || call.name === "click");
+    const yes = unknownTarget || sendNeedsConfirm(call, front, say, earlier);
+    req.send = yes ? { key: callKey(call), front, window } : null;
+    return yes;
+  }
+
+  private async askConfirm(req: Request, call: ToolCall): Promise<ConfirmAnswer> {
+    if (req.done) return false;
+    const send = req.send?.key === callKey(call) ? req.send : null;
+    req.send = null;
+    let shown: ReturnType<typeof confirmText>;
+    if (call.name === "close_window") {
+      // The owner confirms a window, not the model's words: the one window they pick now, or no confirm at all.
+      const picked = await this.pickToClose(call.args.window);
+      if (req.done) return false;
+      if (!picked.ok) {
+        this.ports.log.info("voice_agent_confirm", { tool: call.name, answer: "no_window" });
+        return { refused: picked.reason };
+      }
+      this.shownClose = { key: callKey(call), hwnd: picked.window.hwnd, title: picked.window.title };
+      shown = { ok: true, text: closeConfirmText(picked.window) };
+    } else shown = send ? sendConfirmText(call, send.front) : confirmText(call);
+    if (!shown.ok) {
+      // Nobody was asked: the model hears why (not "the owner said no"), and the pill says it too.
+      req.declined = shown.reason;
+      this.ports.log.info("voice_agent_confirm", { tool: call.name, answer: shown.reason });
+      return { refused: CANT_SHOW[shown.reason] };
+    }
+    const answer = await this.waitForAnswer(req, call, shown.text);
+    // The act runner checks again at the press or click, on the window it sends to: only the one shown here, for this
+    // call, once (follow-up 4.3). With no window shown (none was in front) nothing is handed over.
+    if (answer === true && send?.window) this.ports.slots.confirmedWindow?.(call, send.window);
+    return answer;
+  }
+
+  /** The window close_window's words pick right now (permRules), or why there is none. */
+  private async pickToClose(words: unknown): Promise<ReturnType<typeof pickWindowToClose>> {
+    try {
+      return pickWindowToClose(await this.ports.helper.windows(), typeof words === "string" ? words : "");
+    } catch {
+      return { ok: false, reason: "The open windows can't be read right now, so nothing was closed." };
+    }
+  }
+
+  /**
+   * The permanent runner, with close_window held to the window shown in its confirm: the words must still pick that
+   * same window (handle and title) when it runs, or nothing is closed. The runner is then handed that window and closes
+   * only its handle, checking it again itself (follow-up 5.3).
+   */
+  private closeOnlyWhatWasShown(slot: RunnerSlot): RunnerSlot {
+    return {
+      tools: slot.tools,
+      run: async (name, args) => {
+        if (name !== "close_window") return slot.run(name, args);
+        const shown = this.shownClose;
+        this.shownClose = null;
+        if (!shown || shown.key !== callKey({ name, args: args as Record<string, unknown> })) return { ok: false, reason: NOT_CONFIRMED };
+        const now = await this.pickToClose((args as Record<string, unknown>).window);
+        if (!now.ok || now.window.hwnd !== shown.hwnd || now.window.title !== shown.title) {
+          return { ok: false, reason: "the window changed after it was shown, so nothing was closed." };
+        }
+        // The runner closes this handle and nothing else, and checks it again itself (follow-up 5.3).
+        this.ports.slots.windowToClose?.({ name, args: args as Record<string, unknown> }, { hwnd: shown.hwnd, title: shown.title });
+        return slot.run(name, args);
+      },
+    };
+  }
+
+  private waitForAnswer(req: Request, call: ToolCall, text: string): Promise<ConfirmAnswer> {
+    return new Promise<ConfirmAnswer>((resolve) => {
+      if (req.done) return resolve(false);
+      req.asked += 1;
+      const settle = (yes: boolean, why: DeclineReason | "stopped"): void => {
+        if (req.pending !== pending) return;
+        req.pending = null;
+        stopTimer();
+        this.ports.log.info("voice_agent_confirm", { tool: call.name, answer: yes ? "yes" : why });
+        if (yes) {
+          req.approved += 1;
+          this.approve(call);
+        } else if (why !== "stopped") {
+          req.declined = why;
+        }
+        if (!req.done) this.show(req, THINKING, "doing");
+        resolve(yes);
+      };
+      const pending = { settle };
+      // Time to read the whole thing, then the usual time to answer; no answer is a no.
+      const stopTimer = this.ports.after(ANSWER_WAIT_MS + readingMs(text), () => settle(false, "timeout"));
+      req.pending = pending;
+      this.show(req, text, "warn", true);
+    });
+  }
+
+  /** Reads the pointer every MOUSE_POLL_MS between tool runs; farther than MOUSE_MOVED_PX from where it was stops the request. */
+  private watchMouse(req: Request): void {
+    let reading = false;
+    const look = (): void => {
+      if (req.done || req.inTool > 0 || reading) return;
+      reading = true;
+      const epoch = req.epoch;
+      this.ports.helper.pointer().then(
+        (at) => {
+          reading = false;
+          if (req.done || req.inTool > 0 || req.epoch !== epoch) return;
+          if (req.baseline === null) req.baseline = at;
+          else if (Math.hypot(at.x - req.baseline.x, at.y - req.baseline.y) > MOUSE_MOVED_PX && this.req === req) this.stop("mouse");
+        },
+        () => {
+          reading = false; // the helper's own failure shows elsewhere; the watch tries again next time
+        },
+      );
+    };
+    look();
+    req.stopWatch = this.ports.every(MOUSE_POLL_MS, look);
+  }
+
+  private show(req: Request, text: string, tone: PillTone, long = false): void {
+    if (req.done || this.req !== req) return;
+    const was = this.current;
+    if (was && was.text === text && was.tone === tone && was.long === long) return;
+    this.current = { text, tone, long };
+    this.ports.changed();
+  }
+
+  /** The request is no longer the driver's: busy and the status clear now, whatever its loop is still doing. */
+  private end(req: Request): void {
+    if (req.done) return;
+    req.done = true;
+    req.stopWatch();
+    if (this.req === req) {
+      this.req = null;
+      this.current = null;
+    }
+  }
+}

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { ControlHelper, CONTROL_HELPER_START_TIMEOUT_MS, CONTROL_SCAN_TIMEOUT_MS, MAX_ELEMENTS, MAX_NAME_CHARS, type WindowInfo } from "../src/core/control/helper";
@@ -120,6 +121,27 @@ describe.skipIf(process.platform !== "win32")("resources/control-helper.ps1 on t
     expect(found).toEqual({ ok: true, items: [] });
   });
 
+  it("reads PC facts in valid shapes (prints nothing it read)", async () => {
+    const disk = await helper.sysinfo("disk");
+    expect(disk.topic === "disk" && disk.drives.some((d) => d.name === "C:\\" && d.total > 0)).toBe(true);
+    const battery = await helper.sysinfo("battery");
+    expect(battery.topic).toBe("battery");
+    const network = await helper.sysinfo("network");
+    expect(network.topic === "network" && network.adapters.length > 0).toBe(true);
+    const volume = await helper.sysinfo("volume");
+    expect(volume.topic).toBe("volume");
+    // No address of any kind in the reply line: no IPv4 dotted quad, no MAC.
+    const line = await raw(900_023, "sysinfo network");
+    expect(line).not.toMatch(/\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/);
+    expect(line).not.toMatch(/\b[0-9A-F]{2}([-:])[0-9A-F]{2}(\1[0-9A-F]{2}){4}\b/i);
+  });
+
+  it("answers 'bad' to an unknown sysinfo topic", async () => {
+    expect(await raw(900_024, "sysinfo serial")).toBe('{"id":900024,"ok":false,"reason":"bad"}');
+    expect(await raw(900_025, "sysinfo")).toBe('{"id":900025,"ok":false,"reason":"bad"}');
+    expect(await raw(900_026, "sysinfo disk extra")).toBe('{"id":900026,"ok":false,"reason":"bad"}');
+  });
+
   it("answers 'bad' to a chord outside the allowlist, bad text and unknown commands, sending nothing", async () => {
     expect(await raw(900_010, "keys ctrl+alt+delete -")).toBe('{"id":900010,"ok":false,"reason":"bad"}');
     expect(await raw(900_011, "keys win+r -")).toBe('{"id":900011,"ok":false,"reason":"bad"}');
@@ -134,5 +156,43 @@ describe.skipIf(process.platform !== "win32")("resources/control-helper.ps1 on t
     expect(await raw(900_020, "find essay'")).toBe('{"id":900020,"ok":false,"reason":"bad"}');
     expect(await raw(900_021, "find")).toBe('{"id":900021,"ok":false,"reason":"bad"}');
     expect(await raw(900_022, "find Essay")).toBe('{"id":900022,"ok":false,"reason":"bad"}');
+  });
+
+  it("reads the theme and the brightness without changing either, and whether it runs as administrator", async () => {
+    const theme = await helper.theme(null);
+    expect(["dark", "light"]).toContain(theme.apps);
+    expect(["dark", "light"]).toContain(theme.system);
+    const level = await helper.brightness(null);
+    expect(level === null || (Number.isInteger(level) && level >= 0 && level <= 100)).toBe(true);
+    // The test runner is not elevated, so neither is the helper it starts.
+    expect(await helper.elevated()).toBe(false);
+  });
+
+  it("refuses bad settings and file requests before changing anything", async () => {
+    const b64 = (s: string): string => Buffer.from(s, "utf8").toString("base64");
+    const bad = (id: number) => `{"id":${id},"ok":false,"reason":"bad"}`;
+    const nowhere = "C:\\jev-agent-no-such-folder-zq\\x.txt";
+    expect(await raw(900_030, "setvolume 101 -")).toBe(bad(900_030));
+    expect(await raw(900_031, "setvolume - -")).toBe(bad(900_031));
+    expect(await raw(900_032, "setvolume 10 loud")).toBe(bad(900_032));
+    expect(await raw(900_033, "brightness 101")).toBe(bad(900_033));
+    expect(await raw(900_034, "theme purple")).toBe(bad(900_034));
+    expect(await raw(900_035, "recycle !!!notbase64")).toBe(bad(900_035));
+    expect(await raw(900_036, `recycle ${b64("notes.txt")}`)).toBe(bad(900_036));
+    expect(await raw(900_037, `recycle ${b64("\\\\server\\share\\x.txt")}`)).toBe(bad(900_037));
+    expect(await raw(900_038, `recycle ${b64("C:\\Users\\*.txt")}`)).toBe(bad(900_038));
+    expect(await raw(900_039, `recycle ${b64("C:\\Users\\..\\x.txt")}`)).toBe(bad(900_039));
+    expect(await raw(900_040, `recycle ${b64("C:\\x.txt:stream")}`)).toBe(bad(900_040));
+    expect(await raw(900_041, `recycle ${b64(nowhere)}`)).toBe('{"id":900041,"ok":false,"reason":"gone"}');
+    expect(await raw(900_042, `move ${b64(nowhere)} ${b64("C:\\jev-agent-no-such-folder-zq\\y.txt")}`)).toBe('{"id":900042,"ok":false,"reason":"gone"}');
+    expect(await raw(900_043, `move ${b64(nowhere)}`)).toBe(bad(900_043));
+    expect(await raw(900_044, "elevated now")).toBe(bad(900_044));
+  });
+
+  it("refuses to recycle on a drive with no Recycle Bin (a drive letter that isn't there), touching no file", async () => {
+    const b64 = (s: string): string => Buffer.from(s, "utf8").toString("base64");
+    const free = "QRSTUVWXYZ".split("").find((l) => !existsSync(`${l}:\\`));
+    if (!free) return; // every letter in use: nothing to check here
+    expect(await raw(900_045, `recycle ${b64(`${free}:\\jev\\x.txt`)}`)).toBe('{"id":900045,"ok":false,"reason":"nobin"}');
   });
 });

@@ -72,6 +72,21 @@ body {
   white-space: nowrap;
 }
 
+/* A long pill wraps over a few lines, whole words first and anywhere for a long path or command, so all of it shows. */
+.pill.long {
+  align-items: flex-start;
+  border-radius: 18px;
+}
+.pill.long > #pill-text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+}
+.pill.long .mic {
+  /* Level with the first line: (17px * 1.3 line height - 12px dot) / 2. */
+  margin-top: 5px;
+}
+
 /* A dot that grows and fades while speech is being picked up. */
 .mic {
   flex: none;

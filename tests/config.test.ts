@@ -148,7 +148,23 @@ describe("voice control keys", () => {
     expect(c.voiceAiModel).toBe("qwen3:8b");
     expect(c.voiceAiPort).toBe(11434);
     expect(c.voiceWakeWord).toBeUndefined();
+    expect(c.voiceAgent).toBe(true);
+    expect(c.voiceAgentCommands).toBe(false);
     expect(events).toEqual([]);
+  });
+
+  it("the PC agent is on unless voiceAgent is false; a value that is not true or false is off, and says so", () => {
+    const dir = tmp();
+    writeFileSync(path.join(dir, "config.json"), JSON.stringify({ voiceAgent: true }));
+    expect(loadConfig(dir, nullLogger, "win32").config.voiceAgent).toBe(true);
+    writeFileSync(path.join(dir, "config.json"), JSON.stringify({ voiceAgent: false }));
+    expect(loadConfig(dir, nullLogger, "win32").config.voiceAgent).toBe(false);
+    for (const voiceAgent of ["yes", 1, null, [true], {}]) {
+      writeFileSync(path.join(dir, "config.json"), JSON.stringify({ voiceAgent }));
+      const { log, events } = recording();
+      expect(loadConfig(dir, log, "win32").config.voiceAgent).toBe(false);
+      expect(events).toEqual(["config_value_invalid"]);
+    }
   });
 
   it("keeps the user's own voice keys", () => {
@@ -221,15 +237,27 @@ describe("voice control keys", () => {
     expect(events).toEqual(["config_value_invalid"]);
   });
 
+  it("turns agent commands on only for voiceAgentCommands true; anything else is off, and says so", () => {
+    const dir = tmp();
+    writeFileSync(path.join(dir, "config.json"), JSON.stringify({ voiceAgentCommands: true }));
+    expect(loadConfig(dir, nullLogger, "win32").config.voiceAgentCommands).toBe(true);
+    for (const voiceAgentCommands of ["yes", 1, null, [true], {}]) {
+      writeFileSync(path.join(dir, "config.json"), JSON.stringify({ voiceAgentCommands }));
+      const { log, events } = recording();
+      expect(loadConfig(dir, log, "win32").config.voiceAgentCommands).toBe(false);
+      expect(events).toEqual(["config_value_invalid"]);
+    }
+  });
+
   it("does not write the voice keys into a fresh config file (but the config in memory has the defaults)", () => {
     const dir = tmp();
     const r = loadConfig(dir, nullLogger, "win32");
     const onDisk = JSON.parse(readFileSync(r.file, "utf8"));
-    for (const key of ["controlMode", "voiceAi", "voiceAiModel", "voiceAiPort", "voiceWakeWord"]) expect(onDisk).not.toHaveProperty(key);
+    for (const key of ["controlMode", "voiceAi", "voiceAiModel", "voiceAiPort", "voiceWakeWord", "voiceAgent", "voiceAgentCommands"]) expect(onDisk).not.toHaveProperty(key);
     expect(r.config.voiceAi).toBe(true);
   });
 
-  it("defaults: voice mode unchosen, AI on, qwen3:8b on Ollama's own port, no wake word", () => {
+  it("defaults: voice mode unchosen, AI on, qwen3:8b on Ollama's own port, no wake word, agent on, its commands off", () => {
     for (const platform of ["win32", "linux"] as const) {
       const c = defaultConfig(platform);
       expect(c.controlMode).toBeUndefined();
@@ -237,6 +265,8 @@ describe("voice control keys", () => {
       expect(c.voiceAiModel).toBe("qwen3:8b");
       expect(c.voiceAiPort).toBe(11434);
       expect(c.voiceWakeWord).toBeUndefined();
+      expect(c.voiceAgent).toBe(true);
+      expect(c.voiceAgentCommands).toBe(false);
     }
   });
 });

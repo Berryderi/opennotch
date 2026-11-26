@@ -10,8 +10,8 @@ import { needsCurrentScreen, parseCommand, type GrammarContext } from "../core/c
 import { groundWithBrain, matchByName, type GroundResult } from "../core/control/ground";
 import { ControlHelper, type HelperProcess, type UiElement } from "../core/control/helper";
 import { UtteranceListener, type Utterance } from "../core/control/listener";
-import { MAX_BANNER_CHARS, MAX_PILL_CHARS, parseControlAudio, parseControlError, type ControlDrawPayload, type ControlMainToPage, type ControlPageToMain, type PillTone } from "../core/control/pageProtocol";
-import { planWithBrain } from "../core/control/planner";
+import { MAX_BANNER_CHARS, MAX_LONG_PILL_CHARS, MAX_PILL_CHARS, parseControlAudio, parseControlError, type ControlDrawPayload, type ControlMainToPage, type ControlPageToMain, type PillTone } from "../core/control/pageProtocol";
+import { namedCloseTarget, planWithBrain } from "../core/control/planner";
 import { REFUSALS } from "../core/control/safety";
 import type { ScreenInfo } from "../core/control/screens";
 import type { Meta, Parsed, Step } from "../core/control/steps";
@@ -23,6 +23,8 @@ import { scrubError } from "../core/gaze/scrub";
 import type { Logger } from "../core/log";
 import { modelBytes } from "../core/voiceModel";
 import type { OverlayPort } from "../gaze/controller";
+import { AgentDriver, type VoiceAgentDeps } from "./agentVoice";
+import { isFileRequest } from "../core/agent/router";
 
 /** How often the idle timeout and the pill's message expiry are checked while voice control is on. */
 const TICK_MS = 1000;
@@ -43,6 +45,12 @@ const SPEECH_FAILED = "Couldn't download the speech model. Check the internet co
 const OVERLAY_FAILED = "The voice control overlay stopped.";
 const HELPER_FAILED = "The control helper stopped.";
 const MIC_FAILED = "Couldn't start the microphone.";
+const AGENT_BUSY = "Still working on that · say stop to cancel";
+/**
+ * While the agent asks to confirm, these answer "no" to that one call and the agent goes on without it. Every other
+ * phrase the grammar reads as "stop" ("stop", "abort", "never mind", a mishearing) stops the agent: the safer default.
+ */
+const AGENT_DECLINE: ReadonlySet<string> = new Set(["no", "nope", "no thanks", "cancel", "cancel it"]);
 
 export type VoiceOverlayRole = "audio" | "draw";
 
@@ -91,6 +99,11 @@ export interface VoiceControllerDeps {
   notify(text: string): void;
   /** Optional: commands must start with this word. Null: every phrase is a command. */
   wakeWord: string | null;
+  /**
+   * The PC agent (config `voiceAgent`): takes a phrase the planner refused. Absent or null: today's behaviour, where
+   * such a phrase is "I didn't understand that". Read at each turn-on.
+   */
+  agent?: VoiceAgentDeps | null;
 }
 
 interface Overlay {
@@ -114,7 +127,10 @@ interface Session {
   brainTouched: boolean;
   stopTick: () => void;
   stopTimers: Set<() => void>;
-  message: { text: string; tone: PillTone; until: number } | null;
+  /** `long`: an agent answer, which wraps instead of being cut. */
+  message: { text: string; tone: PillTone; until: number; long?: boolean } | null;
+  /** The PC agent for this session; null when the setting is off. */
+  agent: AgentDriver | null;
   speaking: boolean;
   cue: { rect: Rect; ms: number; id: number } | null;
   badges: { n: number; rect: Rect }[];
@@ -211,6 +227,7 @@ export class VoiceController {
       planSeq: 0,
       lastCommandAt: this.deps.now(),
       drawn: new Map(),
+      agent: null,
     };
     s.executor = new Executor({
       helper: s.helper,
@@ -225,6 +242,7 @@ export class VoiceController {
       now: () => this.deps.now(),
       log: this.deps.log,
     });
+    s.agent = this.makeAgent(s);
     this.session = s;
     s.stopTick = this.deps.every(TICK_MS, () => this.whenCurrent(s, () => this.onTick(s)));
     this.deps.log.info("control_on", { head: this.deps.head, screens: screens.length, ai: this.deps.brain !== null });
@@ -248,6 +266,7 @@ export class VoiceController {
     const s = this.session;
     if (!s) return;
     s.executor.cancel("off");
+    s.agent?.stop("off");
     this.session = null;
     s.stopTick();
     for (const stop of s.stopTimers) stop();
@@ -268,6 +287,34 @@ export class VoiceController {
     if (this.session !== s) return;
     this.turnOff(reason);
     this.deps.notify(message);
+  }
+
+  /** The agent's driver for session `s`, when the setting is on. Its pill goes through the session's own pill. */
+  private makeAgent(s: Session): AgentDriver | null {
+    const agent = this.deps.agent;
+    if (!agent) return null;
+    return new AgentDriver({
+      brain: agent.brain,
+      // The session's own executor: the agent's steps and the spoken ones share its confirm and its stop.
+      slots: agent.slots(s.helper, s.executor),
+      helper: s.helper,
+      screens: () => s.screens,
+      every: (ms, fn) => this.deps.every(ms, fn),
+      after: (ms, fn) => this.deps.after(ms, fn),
+      now: () => this.deps.now(),
+      log: this.deps.log,
+      changed: () =>
+        this.whenCurrent(s, () => {
+          // The newest stage replaces what was said or the last note.
+          s.message = null;
+          this.redraw(s);
+        }),
+      finished: (pill) =>
+        this.whenCurrent(s, () => {
+          this.touch(s);
+          this.say(s, pill.text, pill.tone, false, { long: pill.long, ms: pill.ms });
+        }),
+    });
   }
 
   // ---------- parts ----------
@@ -417,7 +464,7 @@ export class VoiceController {
       head: this.deps.head,
       // A number is also an answer while an unsure "open" lists its choices.
       numbersShown: s.executor.numbersShown || s.executor.awaitingNumber,
-      awaitingConfirm: s.executor.awaitingConfirm,
+      awaitingConfirm: s.executor.awaitingConfirm || (s.agent?.awaitingConfirm ?? false),
       layout: s.screens,
     };
   }
@@ -445,10 +492,17 @@ export class VoiceController {
     if (woken === null) {
       // No wake word: only an answer to something already going on is taken ("stop", "confirm", a badge number).
       const answer = parsed !== null && (parsed.kind === "meta" || (parsed.steps.length === 1 && parsed.steps[0]!.op === "clickNumber"));
-      if (!answer || !(s.executor.busy || s.planning)) {
+      if (!answer || !(s.executor.busy || s.planning || s.agent?.busy)) {
         this.deps.log.info("control_ignored", { reason: "wake" });
         return;
       }
+    }
+    if (s.agent?.busy && parsed?.kind !== "meta") {
+      // One request at a time: a second one is not queued (the PC will have changed by then) and does not cut the
+      // first off halfway; "stop" is the way to drop it.
+      this.deps.log.info("control_ignored", { reason: "agent_busy" });
+      this.say(s, AGENT_BUSY, "info");
+      return;
     }
     // Only a phrase that is acted on supersedes a plan the AI is still working on: background speech does not.
     const seq = ++s.seq;
@@ -473,7 +527,7 @@ export class VoiceController {
   /** A phrase that is acted on: a meta command, grammar steps, or the AI for anything the grammar did not read. */
   private act(s: Session, parsed: Parsed | null, text: string, seq: number, heardAt: number): void {
     if (parsed?.kind === "meta") {
-      this.onMeta(s, parsed.meta);
+      this.onMeta(s, parsed.meta, text);
       return;
     }
     if (parsed?.kind === "steps") {
@@ -501,7 +555,7 @@ export class VoiceController {
     }
   }
 
-  private onMeta(s: Session, meta: Meta): void {
+  private onMeta(s: Session, meta: Meta, text: string): void {
     this.touch(s);
     this.deps.log.info("control_understood", { via: "grammar", meta });
     switch (meta) {
@@ -509,9 +563,15 @@ export class VoiceController {
         this.turnOff("voice");
         return;
       case "cancel": {
+        if (s.agent?.awaitingConfirm && AGENT_DECLINE.has(normalise(text))) {
+          s.agent.decline();
+          return;
+        }
         s.seq++;
         s.planning = false;
-        const wasBusy = s.executor.busy;
+        const wasBusy = s.executor.busy || (s.agent?.busy ?? false);
+        // The agent says "Stopped" (and what ran before) itself.
+        s.agent?.stop("voice");
         s.executor.cancel("voice");
         this.deps.cancelPointerCue?.();
         // A run that was stopped reports "Stopped" itself; with nothing running, say it here.
@@ -519,6 +579,7 @@ export class VoiceController {
         return;
       }
       case "confirm":
+        if (s.agent?.confirm()) return;
         if (!s.executor.confirm()) this.say(s, NOTHING_TO_CONFIRM, "info");
         return;
     }
@@ -532,6 +593,13 @@ export class VoiceController {
       this.say(s, REFUSALS.not_understood, "warn");
       return;
     }
+    if (s.agent && (isFileRequest(text) || namedCloseTarget(text) !== null)) {
+      // Files are the agent's: its tools act on them directly and confirm what is permanent. The planner can only
+      // click through Explorer (the real-app run's delete became a click plan that timed out). So is a close that
+      // names a window: close_window confirms the exact window it picked (follow-up 6.2).
+      this.startAgent(s, s.agent, text);
+      return;
+    }
     s.planning = true;
     s.planSeq = seq;
     this.say(s, WORKING_PILL, "doing", true);
@@ -542,7 +610,8 @@ export class VoiceController {
           if (this.endPlanning(s, seq)) return;
           this.deps.log.info("control_understood", { via: "ai", steps: steps?.length ?? 0, ms: this.deps.now() - began });
           if (!steps || steps.length === 0) {
-            this.say(s, REFUSALS.not_understood, "warn");
+            if (s.agent) this.startAgent(s, s.agent, text);
+            else this.say(s, REFUSALS.not_understood, "warn");
             return;
           }
           this.touch(s);
@@ -554,6 +623,17 @@ export class VoiceController {
           this.say(s, REFUSALS.not_understood, "warn");
         }),
     );
+  }
+
+  /** The planner found no steps: the agent takes the phrase. It needs the helper (the PC's windows) like a run does. */
+  private startAgent(s: Session, agent: AgentDriver, text: string): void {
+    if (!s.helperReady) {
+      this.say(s, STARTING_PILL, "info");
+      return;
+    }
+    this.touch(s);
+    this.deps.log.info("control_understood", { via: "agent" });
+    agent.start(text);
   }
 
   /**
@@ -626,25 +706,38 @@ export class VoiceController {
     };
   }
 
-  /** `sticky`: stays until something replaces it (a download, the AI thinking), not for MESSAGE_MS only. */
-  private say(s: Session, text: string, tone: PillTone, sticky = false): void {
+  /**
+   * `sticky`: stays until something replaces it (a download, the AI thinking), not for MESSAGE_MS only. `shown`: the
+   * agent's result, which may wrap up to MAX_LONG_PILL_CHARS and stays `ms` (timed to be read).
+   */
+  private say(s: Session, text: string, tone: PillTone, sticky = false, shown?: { long: boolean; ms: number }): void {
     if (this.session !== s) return;
-    s.message = { text: clip(text, MAX_PILL_CHARS), tone, until: sticky ? Number.POSITIVE_INFINITY : this.deps.now() + MESSAGE_MS };
+    const long = shown?.long === true;
+    s.message = {
+      text: clip(text, long ? MAX_LONG_PILL_CHARS : MAX_PILL_CHARS),
+      tone,
+      until: sticky ? Number.POSITIVE_INFINITY : this.deps.now() + (shown?.ms ?? MESSAGE_MS),
+      ...(long ? { long: true } : {}),
+    };
     this.redraw(s);
   }
 
   private onTick(s: Session): void {
     if (s.message && this.deps.now() >= s.message.until && !s.executor.busy) s.message = null;
     // Idle counts from the last understood command, and not while something is running or the AI is working.
-    if (s.listening && !s.executor.busy && !s.planning && this.deps.now() - s.lastCommandAt >= this.deps.idleMs) {
+    if (s.listening && !s.executor.busy && !s.planning && !s.agent?.busy && this.deps.now() - s.lastCommandAt >= this.deps.idleMs) {
       this.turnOff("idle");
       return;
     }
     this.redraw(s);
   }
 
-  private pill(s: Session): { text: string; tone: PillTone } {
-    if (s.message) return { text: s.message.text, tone: s.message.tone };
+  private pill(s: Session): PillDraw {
+    const agent = s.agent?.status ?? null;
+    // The exact thing waiting for "confirm" is never hidden behind a note.
+    if (agent && s.agent?.awaitingConfirm) return pillOf(agent);
+    if (s.message) return { text: s.message.text, tone: s.message.tone, ...(s.message.long ? { long: true } : {}) };
+    if (agent) return pillOf(agent);
     return { text: s.listening ? LISTENING_PILL : DOWNLOADING_PILL, tone: "idle" };
   }
 
@@ -676,6 +769,13 @@ export class VoiceController {
       overlay.port.send("control:draw", payload);
     }
   }
+}
+
+type PillDraw = NonNullable<ControlDrawPayload["pill"]>;
+
+/** An agent stage or confirm as a pill. `long` is left out unless set, so a short pill is drawn exactly as before. */
+function pillOf(status: { text: string; tone: PillTone; long: boolean }): PillDraw {
+  return { text: clip(status.text, status.long ? MAX_LONG_PILL_CHARS : MAX_PILL_CHARS), tone: status.tone, ...(status.long ? { long: true } : {}) };
 }
 
 function centreOf(r: Rect): Point {

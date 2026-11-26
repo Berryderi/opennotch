@@ -1,0 +1,332 @@
+// What the PC agent shows in the pill, in fixed words per tool (brief agent-wire, 2026-11-12): the exact thing a
+// permanent call asks to confirm, what is going on while it works, and at the end what actually ran. Built only from
+// the checked arguments and the loop's own record of what ran, never from the model's claim about what it did (in the
+// eval it said "closed Spotify" after closing something else). For a question, the model's answer is the result.
+// Pure: none of this text is ever logged.
+import { REFUSALS } from "../control/safety";
+import { MAX_LONG_PILL_CHARS } from "../control/pageProtocol";
+import type { AgentOutcome, AgentStep, ToolCall } from "./loop";
+import { folderWord } from "./actPaths";
+import { knownFolder } from "./folders";
+import { chatPlace, type FrontWindow, isBrowser } from "./sends";
+import { toolByName } from "./tools";
+
+/** The usual time a pill message stays (the voice controller's MESSAGE_MS): the floor for anything longer. */
+const MESSAGE_MS = 5000;
+/**
+ * Silent reading of English non-fiction averages 238 words a minute in adults (Brysbaert 2019, a meta-analysis of
+ * 190 studies, Journal of Memory and Language 109). A pill is read in a glance away from the work, by readers slower
+ * than the average too, so the time allows a quarter less: 180.
+ */
+export const WORDS_PER_MINUTE = 180;
+/** Time to notice the pill changed and look up at it, before reading starts. */
+const LOOK_UP_MS = 1000;
+/** Even the longest answer goes after this: a newer phrase replaces it sooner anyway. */
+export const ANSWER_MAX_MS = 30_000;
+const MS_PER_MINUTE = 60_000;
+/** One action in "what ran" is cut to this, so a long typed text does not crowd out the rest. */
+const RAN_ITEM_CHARS = 80;
+const RAN_JOIN = " · ";
+const CONFIRM_TAIL = ". Say confirm, or no";
+
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+/** Characters that change how the text around them shows (direction overrides) or do not show at all. */
+const HIDDEN_OR_REORDERING = /[­؜​-‏‪-‮⁠-⁤⁦-⁩﻿]/;
+
+const HIDDEN_OR_REORDERING_ALL = new RegExp(HIDDEN_OR_REORDERING.source, "g");
+
+/** Line breaks and tabs become spaces: the pill is one paragraph. */
+function oneLine(s: string): string {
+  // eslint-disable-next-line no-control-regex
+  return s.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
+const text = (v: unknown): string => (typeof v === "string" ? oneLine(v) : "");
+const quoted = (v: unknown): string => `“${text(v)}”`;
+
+/** Fixed words for one checked call. The model's own "why" for a command is never part of it. */
+export function describeCall(call: ToolCall): string {
+  const a = call.args;
+  switch (call.name) {
+    case "system_info":
+      return `Check the PC (${text(a.topic)})`;
+    case "list_windows":
+      return "List the open windows";
+    case "find_apps":
+      return `Look for the app ${quoted(a.query)}`;
+    case "find_files":
+      return `Search files for ${quoted(a.query)}`;
+    case "read_file":
+      return `Read ${text(a.path)}`;
+    case "read_screen":
+      return text(a.window) === "" ? "Read the front window" : `Read the window ${quoted(a.window)}`;
+    case "open":
+      return `Open ${quoted(a.what)}${typeof a.screen === "number" ? ` on screen ${a.screen}` : ""}`;
+    case "focus_window":
+      return `Bring ${quoted(a.window)} to the front`;
+    case "click": {
+      const how = a.button === "double" ? "Double-click" : a.button === "right" ? "Right-click" : "Click";
+      return `${how} ${quoted(a.target)}`;
+    }
+    case "type_text":
+      return `Type ${quoted(a.text)}`;
+    case "press_keys":
+      return `Press ${text(a.keys)}`;
+    case "scroll":
+      return `Scroll ${text(a.direction)}${typeof a.amount === "string" && a.amount !== "normal" ? ` (${a.amount})` : ""}`;
+    case "window_action":
+      return windowAction(a.action, a.screen);
+    case "set_volume":
+      if (typeof a.level === "number") return `Set the volume to ${a.level}%`;
+      return a.mute === false ? "Unmute the sound" : "Mute the sound";
+    case "set_brightness":
+      return `Set the brightness to ${String(a.level)}%`;
+    case "set_theme":
+      return `Switch Windows to ${text(a.mode)} mode`;
+    case "close_window":
+      return text(a.window) === "" ? "Close the front window" : `Close the window ${quoted(a.window)}`;
+    case "delete_to_recycle_bin":
+      return `Delete to the Recycle Bin: ${text(a.path)}`;
+    case "move_file":
+      return `Move ${text(a.path)} to ${text(a.to)}`;
+    case "list_folder": {
+      const known = knownFolder(text(a.folder));
+      return `List what is in ${known ? folderWord(known) : text(a.folder)}`;
+    }
+    case "make_folder": {
+      const known = knownFolder(text(a.place));
+      const where = known === "desktop" ? "on the Desktop" : known ? `in ${folderWord(known)}` : `in ${quoted(a.place)}`;
+      return `Make the folder ${quoted(a.name)} ${where}`;
+    }
+    case "run_command":
+      return `Run this command: ${text(a.command)}`;
+    case "answer":
+      return "Answer";
+    default:
+      return "Use a tool the app does not have";
+  }
+}
+
+function windowAction(action: unknown, screen: unknown): string {
+  switch (action) {
+    case "minimize":
+      return "Minimize the front window";
+    case "maximize":
+      return "Maximize the front window";
+    case "restore":
+      return "Restore the front window";
+    case "snapLeft":
+      return "Snap the front window left";
+    case "snapRight":
+      return "Snap the front window right";
+    case "move":
+      return `Move the front window to screen ${String(screen)}`;
+    default:
+      return "Change the front window";
+  }
+}
+
+/**
+ * The pill text that asks to confirm `call`: shown in full or not at all. "too_long": it does not fit the long pill.
+ * "unshowable": a shown argument holds a line break, an invisible or a direction-changing character, so what the pill
+ * shows could differ from what would run. A "confirm" counts only for this exact text.
+ */
+export function confirmText(call: ToolCall): { ok: true; text: string } | { ok: false; reason: "too_long" | "unshowable" } {
+  for (const [key, value] of Object.entries(call.args)) {
+    if (key === "why" || typeof value !== "string") continue; // the model's own "why" is never shown
+    if (CONTROL.test(value) || HIDDEN_OR_REORDERING.test(value)) return { ok: false, reason: "unshowable" };
+  }
+  const shown = `${describeCall(call)}${CONFIRM_TAIL}`;
+  return shown.length <= MAX_LONG_PILL_CHARS ? { ok: true, text: shown } : { ok: false, reason: "too_long" };
+}
+
+/** "ctrl+enter" as "Ctrl+Enter". */
+function keysLabel(keys: unknown): string {
+  return text(keys).split("+").map((k) => (k === "" ? k : `${k[0]!.toUpperCase()}${k.slice(1)}`)).join("+");
+}
+
+/** Names people know for the processes Enter is most often pressed in; anything else by its process name. */
+const APP_NAMES: Readonly<Record<string, string>> = {
+  code: "Visual Studio Code", windowsterminal: "Windows Terminal", powershell: "PowerShell", pwsh: "PowerShell",
+  cmd: "Command Prompt", explorer: "File Explorer", python: "Python",
+  chrome: "Chrome", msedge: "Edge", firefox: "Firefox", brave: "Brave", opera: "Opera", vivaldi: "Vivaldi", arc: "Arc",
+};
+const MAX_APP_LABEL = 40;
+
+function appLabel(process: string): string {
+  const raw = oneLine(process).replace(HIDDEN_OR_REORDERING_ALL, "").replace(/\.exe$/i, "");
+  return APP_NAMES[raw.toLowerCase()] ?? (raw.slice(0, MAX_APP_LABEL) || "an unknown app");
+}
+
+/** Characters of the front window's title in a send's confirm: enough to tell the chat or the mail. */
+const SEND_TITLE_CHARS = 60;
+const SEND_TAIL = ": this sends what is typed";
+const TYPED_TAIL = ": this may send or post what was typed";
+
+/**
+ * The confirm text for a call that would send (sends.ts): what goes out and where, so the owner can tell before
+ * saying yes ("Press enter in Discord (“#general - Discord”): this sends what is typed"). The title is screen text:
+ * one line, cut, for the pill only. Without a chat window to name (the read failed) it is the plain confirm text.
+ */
+export function sendConfirmText(call: ToolCall, front: FrontWindow | null): ReturnType<typeof confirmText> {
+  const plain = confirmText(call);
+  if (!plain.ok) return plain;
+  let head: string;
+  if (call.name === "open") {
+    head = `Open ${quoted(call.args.what)}: the whole address goes to that site`;
+  } else {
+    if (front === null) return plain;
+    const place = chatPlace(front);
+    const keys = keysLabel(call.args.keys);
+    if (place === null) {
+      // Enter outside the allow list (sends.ts): it may run or submit something, so the owner hears which app.
+      if (call.name !== "press_keys") return plain;
+      // In a browser that is not a chat or mail site, Enter asks only because the agent typed first (sends.ts).
+      head = `Press ${keys} in ${appLabel(front.process)}${isBrowser(front) ? TYPED_TAIL : ""}`;
+    } else {
+      const title = cutAtWord(oneLine(front.title).replace(HIDDEN_OR_REORDERING_ALL, ""), SEND_TITLE_CHARS);
+      const where = `in ${place} (“${title}”)`;
+      head = call.name === "press_keys" ? `Press ${keys} ${where}${SEND_TAIL}` : `${describeCall(call)} ${where}${SEND_TAIL}`;
+    }
+  }
+  const shown = `${head}${CONFIRM_TAIL}`;
+  return shown.length <= MAX_LONG_PILL_CHARS ? { ok: true, text: shown } : { ok: false, reason: "too_long" };
+}
+
+/**
+ * close_window's confirm names the one window its words picked (permRules.pickWindowToClose), not the model's words:
+ * the owner confirms a window. The title is screen text: one line, cut, for the pill only.
+ */
+export function closeConfirmText(win: { process: string; title: string }): string {
+  const app = oneLine(win.process).replace(HIDDEN_OR_REORDERING_ALL, "") || "unknown app";
+  const title = cutAtWord(oneLine(win.title).replace(HIDDEN_OR_REORDERING_ALL, ""), SEND_TITLE_CHARS);
+  return `Close the window ${app} (“${title}”)${CONFIRM_TAIL}`;
+}
+
+const WORKING: Record<string, string> = {
+  system_info: "Checking the PC…",
+  list_windows: "Looking at the open windows…",
+  find_apps: "Looking through your apps…",
+  find_files: "Searching your files…",
+  read_file: "Reading a file…",
+  read_screen: "Reading the screen…",
+  open: "Opening…",
+  focus_window: "Switching windows…",
+  click: "Clicking…",
+  type_text: "Typing…",
+  press_keys: "Pressing keys…",
+  scroll: "Scrolling…",
+  window_action: "Moving a window…",
+  set_volume: "Changing the volume…",
+  set_brightness: "Changing the brightness…",
+  set_theme: "Switching the theme…",
+  close_window: "Closing a window…",
+  delete_to_recycle_bin: "Moving to the Recycle Bin…",
+  move_file: "Moving a file…",
+  list_folder: "Looking in a folder…",
+  make_folder: "Making a folder…",
+  run_command: "Running the command…",
+  answer: "Answering…",
+};
+
+/** What the pill says while a tool runs: fixed words, never its arguments (they may come from a file or the screen). */
+export function workingText(name: string): string {
+  return Object.prototype.hasOwnProperty.call(WORKING, name) ? WORKING[name]! : "Working…";
+}
+
+/** How long a pill of `shown` stays: the usual message time, or reading time at WORDS_PER_MINUTE, up to a ceiling. */
+export function readingMs(shown: string): number {
+  const words = shown.split(/\s+/).filter((w) => w !== "").length;
+  const ms = Math.round(LOOK_UP_MS + (words * MS_PER_MINUTE) / WORDS_PER_MINUTE);
+  return Math.min(ANSWER_MAX_MS, Math.max(MESSAGE_MS, ms));
+}
+
+/** Cut at a word, with "…", to `max` characters. */
+function cutAtWord(s: string, max: number): string {
+  if (s.length <= max) return s;
+  const room = s.slice(0, max - 1);
+  const space = room.lastIndexOf(" ");
+  return `${(space > max / 2 ? room.slice(0, space) : room).trimEnd()}…`;
+}
+
+const isAction = (step: AgentStep): boolean => step.call !== null && step.call.name !== "answer" && toolByName(step.call.name)?.risk !== "read";
+
+/** "Open “Notepad” · Type “hello”", cut to `max` with "and N more". Empty when no action ran. */
+function ranList(steps: readonly AgentStep[], max: number): string {
+  const items = steps.filter((s) => s.status === "ran" && isAction(s)).map((s) => cutAtWord(describeCall(s.call!), RAN_ITEM_CHARS));
+  let shown = items.join(RAN_JOIN);
+  for (let keep = items.length - 1; shown.length > max && keep >= 0; keep--) {
+    shown = `${items.slice(0, keep).join(RAN_JOIN)}${keep > 0 ? RAN_JOIN : ""}and ${items.length - keep} more`;
+  }
+  return shown;
+}
+
+export interface ResultPill {
+  text: string;
+  tone: "info" | "ok" | "warn";
+  /** Wraps over several lines instead of being cut (MAX_LONG_PILL_CHARS). */
+  long: boolean;
+}
+
+/** Ends a short refusal with what ran before it, when something did. */
+function withRan(head: string, tone: ResultPill["tone"], steps: readonly AgentStep[]): ResultPill {
+  const tail = ". Done before that: ";
+  const ran = ranList(steps, MAX_LONG_PILL_CHARS - head.length - tail.length);
+  return ran === "" ? { text: head, tone, long: false } : { text: `${head}${tail}${ran}`, tone, long: true };
+}
+
+/** Why the last action that was asked about did not run. */
+export type DeclineReason = "no" | "timeout" | "too_long" | "unshowable";
+
+/**
+ * The pill at the end of a request. A question (nothing but reads) shows the model's answer. Anything that changed
+ * the PC shows what ran, in fixed words; an action that was tried but never ran says nothing changed, whatever the
+ * answer claims. `stoppedBy` words a stop; `declined` says why a confirm did not go ahead.
+ */
+export function resultPill(
+  result: { outcome: AgentOutcome; answer?: string; steps: readonly AgentStep[] },
+  opts: { stoppedBy?: "voice" | "mouse"; declined?: DeclineReason } = {},
+): ResultPill {
+  const { steps } = result;
+  switch (result.outcome) {
+    case "stopped":
+      return withRan(opts.stoppedBy === "mouse" ? REFUSALS.mouse : REFUSALS.cancelled, "info", steps);
+    case "limit_calls":
+      return withRan("That took too many steps, so I stopped", "warn", steps);
+    case "limit_time":
+      return withRan("That took too long, so I stopped", "warn", steps);
+    case "brain_failed":
+      return withRan("The local AI didn't answer", "warn", steps);
+    case "refused":
+      // The loop's fixed sentence (refuse.ts); nothing was asked or run.
+      return { text: oneLine(result.answer ?? ""), tone: "warn", long: true };
+    case "answered":
+      break;
+  }
+  const prefix = "Done: ";
+  const ran = ranList(steps, MAX_LONG_PILL_CHARS - prefix.length);
+  if (ran !== "") return { text: `${prefix}${ran}`, tone: "ok", long: true };
+  const tried = steps.filter(isAction);
+  if (tried.length > 0) {
+    const declined = tried.filter((s) => s.status === "declined");
+    if (declined.length === 0) return { text: "That didn't work, so nothing was changed", tone: "warn", long: false };
+    return { text: declineText(opts.declined ?? "no", declined.at(-1)!.call!.name), tone: "info", long: false };
+  }
+  const answer = oneLine(result.answer ?? "");
+  if (answer === "") return { text: REFUSALS.not_understood, tone: "warn", long: false };
+  return { text: cutAtWord(answer, MAX_LONG_PILL_CHARS), tone: "ok", long: true };
+}
+
+function declineText(reason: DeclineReason, tool: string): string {
+  switch (reason) {
+    case "no":
+      return "You said no, so nothing was changed";
+    case "timeout":
+      return "No answer in time, so nothing was changed";
+    case "too_long":
+      return `${tool === "run_command" ? "That command" : "That"} is too long to show, so nothing was changed`;
+    case "unshowable":
+      return "That can't be shown exactly, so nothing was changed";
+  }
+}

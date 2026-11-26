@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { BrainStatus } from "../src/core/control/brain";
 import { parseCommand } from "../src/core/control/grammar";
-import type { HelperProcess } from "../src/core/control/helper";
+import type { ControlHelper, HelperProcess, UiElement } from "../src/core/control/helper";
+import { agentActTools } from "../src/control/agentActTools";
 import type { ControlDrawPayload, ControlMainToPage, ControlPageToMain } from "../src/core/control/pageProtocol";
 import { numberScreens, type ScreenInfo } from "../src/core/control/screens";
-import { PLAN_PREVIEW_MS, type OpenResult } from "../src/core/control/executor";
+import { CUE_MS, PLAN_PREVIEW_MS, type Executor, type OpenResult } from "../src/core/control/executor";
 import { SAMPLE_RATE } from "../src/core/voice";
 import type { Logger } from "../src/core/log";
+import { appSlots, readSlot, type AgentSlots, type RunnerSlots } from "../src/control/agentRunner";
+import { readingMs } from "../src/core/agent/describe";
+import type { BrainTurn, ToolBrain } from "../src/core/agent/loop";
 import { VoiceController, type VoiceBrain, type VoiceControllerDeps, type VoiceOverlayPort, type VoiceOverlayRole } from "../src/control/voiceController";
 
 const MS_PER_SECOND = 1000;
@@ -61,21 +65,30 @@ class Timers {
   }
 }
 
-/** A helper process that answers like a desktop with one front window and no elements. */
+/** A helper process that answers like a desktop with one front window and, unless given some, no elements. */
 class FakeProc implements HelperProcess {
   written: string[] = [];
   killed = false;
   private lineCallback: (line: string) => void = () => {};
   private exitCallbacks: ((code: number | null) => void)[] = [];
-  constructor(private readonly foreground: boolean) {
+  constructor(
+    private readonly foreground: boolean,
+    private readonly elements: UiElement[] = [],
+  ) {
     queueMicrotask(() => this.lineCallback('{"ready":true}'));
   }
   write(line: string): void {
     this.written.push(line);
-    const [id, cmd] = line.split(" ");
+    const [id, cmd, ...rest] = line.split(" ");
     const reply = (body: string): void => queueMicrotask(() => this.lineCallback(`{"id":${id},"ok":true${body}}`));
     if (cmd === "wins") reply(`,"windows":[${JSON.stringify({ ...WINDOW, foreground: this.foreground })}]`);
-    else if (cmd === "scan") reply(`,"window":${JSON.stringify(WINDOW)},"elements":[],"truncated":false,"ms":1`);
+    else if (cmd === "scan") reply(`,"window":${JSON.stringify(WINDOW)},"elements":${JSON.stringify(this.elements)},"truncated":false,"ms":1`);
+    else if (cmd === "hit") {
+      // The names of the elements at the point, inside the one window.
+      const [x, y] = rest.map(Number) as [number, number];
+      const names = this.elements.filter((e) => x >= e.rect.x && x < e.rect.x + e.rect.w && y >= e.rect.y && y < e.rect.y + e.rect.h).map((e) => e.name);
+      reply(`,"hwnd":${WINDOW_HWND},"names":${JSON.stringify(names)},"cut":false`);
+    }
     else if (cmd === "pos") reply(',"x":10,"y":10');
     else reply("");
   }
@@ -158,6 +171,13 @@ interface RigOptions {
   barVisible?: () => boolean;
   wakeWord?: string | null;
   head?: boolean;
+  /**
+   * The PC agent (the config setting on): its model plays these turns, one per call; the last repeats. `slots`: fixed
+   * runners, or a function that builds them from the session's own helper and executor (as main.ts does).
+   */
+  agent?: { turns: (BrainTurn | Promise<BrainTurn>)[]; slots?: RunnerSlots | ((helper: ControlHelper, executor: Executor) => AgentSlots) };
+  /** What the fake helper's scan finds in the front window (and its hit test reports at a point). */
+  scan?: UiElement[];
 }
 
 function rig(options: RigOptions = {}) {
@@ -197,6 +217,15 @@ function rig(options: RigOptions = {}) {
           unload: async () => void brainCalls.unload++,
         };
 
+  const agentCalls = { next: 0, said: [] as string[], ran: [] as string[] };
+  const agentBrain: ToolBrain = {
+    next: async ({ messages }) => {
+      const user = messages.find((m) => m.role === "user") as { content: string } | undefined;
+      if (agentCalls.next === 0 && user) agentCalls.said.push(user.content);
+      const turns = options.agent!.turns;
+      return turns[Math.min(agentCalls.next++, turns.length - 1)]!;
+    },
+  };
   const deps: VoiceControllerDeps = {
     log,
     profileDir: PROFILE,
@@ -213,7 +242,7 @@ function rig(options: RigOptions = {}) {
       return overlay;
     },
     spawnHelper: () => {
-      const proc = new FakeProc(true);
+      const proc = new FakeProc(true, options.scan);
       procs.push(proc);
       return proc;
     },
@@ -249,6 +278,25 @@ function rig(options: RigOptions = {}) {
     onChange: (on) => void changes.push(on),
     notify: (text) => void notices.push(text),
     wakeWord: options.wakeWord ?? null,
+    ...(options.agent
+      ? {
+          agent: {
+            brain: agentBrain,
+            slots: (helper, executor) => {
+              const given = options.agent!.slots;
+              if (typeof given === "function") return given(helper, executor);
+              return (
+                given ?? {
+                  read: readSlot(async (name) => {
+                    agentCalls.ran.push(name);
+                    return { ok: true, text: "C: 120 GB free of 476 GB" };
+                  }),
+                }
+              );
+            },
+          },
+        }
+      : {}),
   };
   const controller = new VoiceController(deps);
 
@@ -275,7 +323,7 @@ function rig(options: RigOptions = {}) {
 
   const logged = () => JSON.stringify(events);
   const written = () => procs.flatMap((p) => p.written);
-  return { controller, timers, events, overlays, procs, transcripts, changes, notices, opened, brainCalls, download, warmed, pointerCommands, logged, written, start, say, cancelledCue: () => cancelledCue, helped: () => helped };
+  return { agentCalls, controller, timers, events, overlays, procs, transcripts, changes, notices, opened, brainCalls, download, warmed, pointerCommands, logged, written, start, say, cancelledCue: () => cancelledCue, helped: () => helped };
 }
 
 describe("turning on and off", () => {
@@ -664,6 +712,304 @@ describe("the AI planner", () => {
     await settle();
     r.timers.advance(IDLE_MS + 2000);
     expect(r.controller.on).toBe(false);
+  });
+});
+
+describe("the PC agent (setting on)", () => {
+  const QUESTION = "how much space is left on my c drive";
+  const LONG_ANSWER = "Drive C has 120 GB free of 476 GB, drive D has 800 GB free of 931 GB, and the USB stick E has 3 GB free of 16 GB, so there is plenty of room on all three of them right now.";
+  const refuses = { status: { ok: true, model: "qwen3:8b" } as BrainStatus, answer: { steps: [] } };
+  const answer = (text: string): BrainTurn => ({ call: { name: "answer", args: { text } } });
+  const SYSINFO: BrainTurn = { call: { name: "system_info", args: { topic: "disk" } } };
+  const DELETE: BrainTurn = { call: { name: "delete_to_recycle_bin", args: { path: "C:\\Users\\a\\Downloads\\setup.exe" } } };
+  const CONFIRM_TEXT = "Delete to the Recycle Bin: C:\\Users\\a\\Downloads\\setup.exe. Say confirm, or no";
+  const pills = (r: ReturnType<typeof rig>) => r.overlays[0]!.draws().map((d) => d.pill?.text);
+  function hold() {
+    let release: (t: BrainTurn) => void = () => {};
+    const promise = new Promise<BrainTurn>((resolve) => (release = resolve));
+    return { promise, release: (t: BrainTurn) => release(t) };
+  }
+  function deleting() {
+    const ran: string[] = [];
+    const slots: RunnerSlots = { permanent: { tools: ["delete_to_recycle_bin"], run: async (name) => (ran.push(name), { ok: true, text: "moved" }) } };
+    return { ran, slots };
+  }
+
+  it("a phrase the planner refuses goes to the agent, with the PC's windows; each stage shows, then the answer, long, for its reading time", async () => {
+    const r = rig({ brain: refuses, agent: { turns: [SYSINFO, answer(LONG_ANSWER)] } });
+    await r.start();
+    await r.say(QUESTION);
+    await settle();
+    expect(r.brainCalls.ask).toEqual([`Request: ${QUESTION}`]);
+    expect(r.agentCalls.said[0]).toContain(`Request: ${QUESTION}`);
+    expect(r.agentCalls.said[0]).toContain('- "Untitled" (notepad, screen 1, in front)');
+    expect(r.agentCalls.ran).toEqual(["system_info"]);
+    expect(pills(r)).toEqual(expect.arrayContaining(["Working it out…", "Thinking…", "Checking the PC…"]));
+    expect(r.overlays[0]!.draws().at(-1)!.pill).toEqual({ text: LONG_ANSWER, tone: "ok", long: true });
+    const ms = readingMs(LONG_ANSWER);
+    expect(ms).toBeGreaterThan(5000);
+    r.timers.advance(ms - 1000);
+    expect(r.overlays[0]!.pill()).toBe(LONG_ANSWER);
+    r.timers.advance(2000);
+    expect(r.overlays[0]!.pill()).toBe("Listening · say help");
+    expect(r.events).toContainEqual({ level: "info", event: "control_understood", data: { via: "agent" } });
+  });
+
+  it("grammar commands and plans the planner can make never reach the agent", async () => {
+    const r = rig({ brain: { status: { ok: true, model: "qwen3:8b" }, answer: { steps: [{ op: "window", action: "close" }] } }, agent: { turns: [answer("x")] } });
+    await r.start();
+    await r.say("help");
+    expect(r.helped()).toBe(1);
+    await r.say("get rid of this window for me");
+    r.timers.advance(PLAN_PREVIEW_MS + 50);
+    await settle();
+    expect(r.written().some((l) => / winop 100 close$/.test(l))).toBe(true);
+    expect(r.agentCalls.next).toBe(0);
+  });
+
+  it("with the setting off, a refused phrase is 'I didn't understand that' and no pill is ever long", async () => {
+    const r = rig({ brain: refuses });
+    await r.start();
+    await r.say(QUESTION);
+    expect(r.overlays[0]!.pill()).toBe("I didn't understand that");
+    expect(r.overlays.flatMap((o) => o.draws()).every((d) => d.pill === null || !("long" in d.pill))).toBe(true);
+  });
+
+  it("a request about files skips the planner and goes straight to the agent (real-app run: the planner's click plan timed out)", async () => {
+    const say = "delete the file called throwaway note from my documents";
+    const r = rig({ brain: { status: { ok: true, model: "qwen3:8b" }, answer: { steps: [{ op: "click", what: "throwaway note", button: "left" }] } }, agent: { turns: [answer("x")] } });
+    await r.start();
+    await r.say(say);
+    await settle();
+    expect(r.brainCalls.ask).toEqual([]);
+    expect(r.agentCalls.said[0]).toContain(`Request: ${say}`);
+    expect(r.events).toContainEqual({ level: "info", event: "control_understood", data: { via: "agent" } });
+    // With the setting off, the planner still takes it.
+    const off = rig({ brain: { status: { ok: true, model: "qwen3:8b" }, answer: { steps: [] } } });
+    await off.start();
+    await off.say(say);
+    expect(off.brainCalls.ask).toEqual([`Request: ${say}`]);
+  });
+
+  it("a close that names a window goes straight to the agent (its close_window confirms the exact window) (follow-up 6.2)", async () => {
+    const say = "close the calculator window";
+    const r = rig({ brain: { status: { ok: true, model: "qwen3:8b" }, answer: { steps: [{ op: "window", action: "close" }] } }, agent: { turns: [answer("x")] } });
+    await r.start();
+    await r.say(say);
+    await settle();
+    expect(r.brainCalls.ask).toEqual([]);
+    expect(r.agentCalls.said[0]).toContain(`Request: ${say}`);
+    // "close this window" is the grammar's, as before.
+    await r.say("close this window");
+    expect(r.written().some((l) => / winop 100 close$/.test(l))).toBe(true);
+    expect(r.agentCalls.said).toHaveLength(1);
+  });
+
+  it("opening a file by name is not diverted: the planner still gets a phrase the grammar did not read", async () => {
+    const say = "could you bring my essay up please";
+    const r = rig({ brain: refuses, agent: { turns: [answer("x")] } });
+    await r.start();
+    await r.say(say);
+    await settle();
+    expect(r.brainCalls.ask).toEqual([`Request: ${say}`]);
+  });
+
+  it("without the local AI ready the agent is not tried either", async () => {
+    const r = rig({ brain: { status: { ok: false, reason: "unreachable" } }, agent: { turns: [answer("x")] } });
+    await r.start();
+    await r.say(QUESTION);
+    expect(r.overlays[0]!.pill()).toBe("I didn't understand that");
+    expect(r.agentCalls.next).toBe(0);
+  });
+
+  it("'confirm' approves the agent's permanent call, which runs only then; the pill shows what ran", async () => {
+    const d = deleting();
+    const r = rig({ brain: refuses, agent: { turns: [DELETE, answer("Deleted the Spotify installer.")], slots: d.slots } });
+    await r.start();
+    await r.say("delete the installer in my downloads");
+    await settle();
+    expect(r.overlays[0]!.draws().at(-1)!.pill).toEqual({ text: CONFIRM_TEXT, tone: "warn", long: true });
+    expect(d.ran).toEqual([]);
+    await r.say("confirm");
+    await settle();
+    expect(d.ran).toEqual(["delete_to_recycle_bin"]);
+    expect(r.overlays[0]!.pill()).toBe("Done: Delete to the Recycle Bin: C:\\Users\\a\\Downloads\\setup.exe");
+    expect(r.events).toContainEqual({ level: "info", event: "voice_agent_confirm", data: { tool: "delete_to_recycle_bin", answer: "yes" } });
+  });
+
+  it("'yes' approves too, while the agent asks", async () => {
+    const d = deleting();
+    const r = rig({ brain: refuses, agent: { turns: [DELETE, answer("x")], slots: d.slots } });
+    await r.start();
+    await r.say("delete the installer in my downloads");
+    await settle();
+    await r.say("yes");
+    await settle();
+    expect(d.ran).toEqual(["delete_to_recycle_bin"]);
+  });
+
+  it("'no' and 'cancel' decline: nothing runs, the agent is told and finishes", async () => {
+    for (const word of ["no", "cancel"]) {
+      const d = deleting();
+      const r = rig({ brain: refuses, agent: { turns: [DELETE, answer("I deleted it.")], slots: d.slots } });
+      await r.start();
+      await r.say("delete the installer in my downloads");
+      await settle();
+      await r.say(word);
+      await settle();
+      expect(d.ran, word).toEqual([]);
+      expect(r.agentCalls.next, word).toBe(2);
+      expect(r.overlays[0]!.pill(), word).toBe("You said no, so nothing was changed");
+    }
+  });
+
+  it("a new phrase during a confirm never hides what is waiting for the yes", async () => {
+    const d = deleting();
+    const r = rig({ brain: refuses, agent: { turns: [DELETE, answer("x")], slots: d.slots } });
+    await r.start();
+    await r.say("delete the installer in my downloads");
+    await settle();
+    await r.say("open spotify");
+    expect(r.events).toContainEqual({ level: "info", event: "control_ignored", data: { reason: "agent_busy" } });
+    expect(r.overlays[0]!.pill()).toBe(CONFIRM_TEXT);
+    expect(r.opened).toEqual([]);
+  });
+
+  it("'stop' during a confirm stops the agent: nothing runs and the model is not asked again", async () => {
+    const d = deleting();
+    const r = rig({ brain: refuses, agent: { turns: [DELETE, answer("x")], slots: d.slots } });
+    await r.start();
+    await r.say("delete the installer in my downloads");
+    await settle();
+    await r.say("stop");
+    await settle();
+    expect(d.ran).toEqual([]);
+    expect(r.agentCalls.next).toBe(1);
+    expect(r.overlays[0]!.pill()).toBe("Stopped");
+  });
+
+  it("a bare 'stop' (no wake word) stops the agent while it thinks", async () => {
+    const h = hold();
+    const r = rig({ brain: refuses, wakeWord: "jev", agent: { turns: [h.promise] } });
+    await r.start();
+    await r.say(`jev ${QUESTION}`);
+    await settle();
+    expect(r.overlays[0]!.pill()).toBe("Thinking…");
+    await r.say("stop");
+    expect(r.overlays[0]!.pill()).toBe("Stopped");
+    expect(r.events).not.toContainEqual({ level: "info", event: "control_ignored", data: { reason: "wake" } });
+    h.release(SYSINFO);
+    await settle();
+    expect(r.agentCalls.ran).toEqual([]);
+  });
+
+  it("a new phrase while the agent works is refused with 'still working', and the agent carries on", async () => {
+    const h = hold();
+    const r = rig({ brain: refuses, agent: { turns: [h.promise, answer("Done looking.")] } });
+    await r.start();
+    await r.say(QUESTION);
+    await settle();
+    await r.say("help");
+    expect(r.helped()).toBe(0);
+    expect(r.overlays[0]!.pill()).toBe("Still working on that · say stop to cancel");
+    expect(r.events).toContainEqual({ level: "info", event: "control_ignored", data: { reason: "agent_busy" } });
+    r.timers.advance(6000);
+    expect(r.overlays[0]!.pill()).toBe("Thinking…");
+    h.release(SYSINFO);
+    await settle();
+    expect(r.overlays[0]!.pill()).toBe("Done looking.");
+  });
+
+  it("idle does not turn the mode off while the agent works", async () => {
+    const h = hold();
+    const r = rig({ brain: refuses, agent: { turns: [h.promise, answer("x")] } });
+    await r.start();
+    r.timers.advance(IDLE_MS - 5000);
+    await r.say(QUESTION);
+    await settle();
+    r.timers.advance(IDLE_MS);
+    expect(r.controller.on).toBe(true);
+    h.release(SYSINFO);
+    await settle();
+  });
+
+  it("turning control off stops the agent; a late reply runs nothing", async () => {
+    const h = hold();
+    const r = rig({ brain: refuses, agent: { turns: [h.promise, answer("x")] } });
+    await r.start();
+    await r.say(QUESTION);
+    await settle();
+    r.controller.toggle();
+    h.release(SYSINFO);
+    await settle();
+    expect(r.agentCalls.ran).toEqual([]);
+    expect(r.events).toContainEqual({ level: "info", event: "voice_agent", data: expect.objectContaining({ outcome: "stopped", by: "off" }) });
+  });
+
+  it("never logs what was said, a window title, what a tool read or the answer", async () => {
+    const r = rig({ brain: refuses, agent: { turns: [SYSINFO, answer("Your drive has 120 GB free.")] } });
+    await r.start();
+    await r.say(QUESTION);
+    await settle();
+    const logged = r.logged();
+    for (const word of ["space", "Untitled", "476", "120 GB"]) expect(logged).not.toContain(word);
+  });
+
+  describe("a risky click through the real act runner on the session's own executor (main.ts' slots)", () => {
+    const DELETE_ACCOUNT: UiElement = { type: "Button", name: "Delete account", rect: { x: 100, y: 200, w: 120, h: 30 }, enabled: true, editable: false, password: false };
+    const CLICK: BrainTurn = { call: { name: "click", args: { target: "Delete account" } } };
+    const PRESS_IT = "give the account removal button a click";
+    const realSlots = (helper: ControlHelper, executor: Executor): AgentSlots =>
+      appSlots({
+        read: async () => ({ ok: false, reason: "not in this test" }),
+        act: agentActTools({ executor, helper, screens: () => SCREENS, folders: () => ({ desktop: "C:\\Users\\a\\Desktop", documents: "C:\\Users\\a\\Documents", downloads: "C:\\Users\\a\\Downloads", pictures: "C:\\Users\\a\\Pictures", music: "C:\\Users\\a\\Music", videos: "C:\\Users\\a\\Videos" }), log: { info: () => {}, warn: () => {}, error: () => {} } }),
+        perm: Object.assign(async () => ({ ok: false as const, reason: "not in this test" }), { windowToClose: () => {} }),
+        commands: false,
+      });
+    const clicks = (r: ReturnType<typeof rig>) => r.written().filter((l) => / click /.test(l));
+    async function asking() {
+      const r = rig({ brain: refuses, scan: [DELETE_ACCOUNT], agent: { turns: [CLICK, answer("Clicked it.")], slots: realSlots } });
+      await r.start();
+      // Not a grammar command ("click X" would be), and the planner refuses it: the agent takes it, with click offered.
+      expect(parseCommand(PRESS_IT, { screens: 2, head: false, numbersShown: false, awaitingConfirm: false })).toBeNull();
+      await r.say(PRESS_IT);
+      await settle();
+      return r;
+    }
+
+    it("the executor asks its own confirm: nothing is clicked yet", async () => {
+      const r = await asking();
+      expect(r.written().some((l) => / scan 100$/.test(l))).toBe(true);
+      expect(clicks(r)).toEqual([]);
+      expect(r.overlays[0]!.pill()).toBe("Say confirm to click it, or stop");
+      expect(r.agentCalls.next).toBe(1);
+    });
+
+    it("'confirm' reaches the executor and the click is sent, for that window", async () => {
+      const r = await asking();
+      await r.say("confirm");
+      r.timers.advance(CUE_MS + 50);
+      await settle();
+      expect(clicks(r)).toEqual([expect.stringMatching(/ click 160 215 left 100$/)]);
+      await settle();
+      expect(r.agentCalls.next).toBe(2);
+    });
+
+    it("'stop' ends both the executor's wait and the agent: nothing is clicked and the model is not asked again", async () => {
+      const r = await asking();
+      await r.say("stop");
+      r.timers.advance(CUE_MS + 50);
+      await settle();
+      expect(clicks(r)).toEqual([]);
+      expect(r.agentCalls.next).toBe(1);
+      expect(r.overlays[0]!.pill()).toBe("Stopped");
+      // The executor's wait is gone too: a late "confirm" has nothing to approve.
+      await r.say("confirm");
+      r.timers.advance(CUE_MS + 50);
+      await settle();
+      expect(clicks(r)).toEqual([]);
+      expect(r.overlays[0]!.pill()).toBe("Nothing is waiting for a yes");
+    });
   });
 });
 

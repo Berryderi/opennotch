@@ -191,8 +191,8 @@ function dropRedundantFocusScreen(steps: Step[]): Step[] {
   });
 }
 
-/** True when the plan's key presses are ones the user asked for. */
-function keysAreAsked(steps: readonly Step[], utterance: string): boolean {
+/** True when the plan's key presses are ones the user asked for. Also the PC agent's rule (src/core/agent/loop.ts). */
+export function keysAreAsked(steps: readonly Step[], utterance: string): boolean {
   const heard = new Set(normalise(utterance).split(" "));
   let selectedAll = false;
   for (const step of steps) {
@@ -271,5 +271,40 @@ export async function planWithBrain(text: string, ctx: PlanContext, brain: Brain
     return null; // OllamaBrain has already logged the failure code
   }
   const check = validatePlan(answer, request, ctx);
-  return check.ok ? check.steps : null;
+  return check.ok ? pinNamedClose(request, check.steps) : null;
+}
+
+// A close that names a window (real-app run, 2026-11-13): the planner's window step has no name, so "close the
+// calculator window" became "close the front window" and closed whatever was in front. Checked in code, not left to the
+// prompt: the named window is focused right before the close (the run then acts on it), and when no window has that
+// name the focus fails and nothing is closed.
+const CLOSE_CLAUSE = /^(?:please |can you |could you )?(?:close|quit|exit) (?:the |my )?(.+?)(?: (?:window|app|application|program))?(?: for me)?(?: please)?$/;
+/** Words that name no particular window: the front one, or several. */
+const NOT_A_NAME = new Set(["this", "it", "that", "window", "this window", "that window", "the window", "everything", "all", "all windows", "them", "these", "those", "all of them"]);
+const CLAUSE_BREAK = /,|;|\band then\b|\bthen\b|\band\b/;
+
+/** The window a request names to close ("close the calculator window": "calculator"), or null. Pure. */
+export function namedCloseTarget(request: string): string | null {
+  for (const clause of request.toLowerCase().split(CLAUSE_BREAK)) {
+    const m = CLOSE_CLAUSE.exec(normalise(clause).trim());
+    if (!m) continue;
+    const name = m[1]!.trim();
+    if (NOT_A_NAME.has(name) || /\btabs?$/.test(name)) return null;
+    return name;
+  }
+  return null;
+}
+
+/**
+ * Puts a focus on the named window right before the plan's first window close, unless the plan already focuses it
+ * there. Null when the plan has no room for the extra step (it is dropped whole, like any plan that breaks a rule).
+ */
+function pinNamedClose(request: string, steps: Step[]): Step[] | null {
+  const name = namedCloseTarget(request);
+  const at = steps.findIndex((s) => s.op === "window" && s.action === "close");
+  if (name === null || at < 0) return steps;
+  const before = steps[at - 1];
+  if (before?.op === "focus" && normalise(before.what) === name) return steps;
+  if (steps.length >= MAX_STEPS) return null;
+  return [...steps.slice(0, at), { op: "focus", what: name }, ...steps.slice(at)];
 }

@@ -60,6 +60,50 @@ export type HitReply = { ok: true; hwnd: number; names: string[]; cut: boolean }
 /** Files and folders whose names hold every word, newest first (Windows Search; reads only). */
 export type FindReply = { ok: true; items: { path: string; folder: boolean }[] } | { ok: false; reason: InputFailure };
 
+/** The PC facts the helper reads (the rest come from Node). No serial numbers, account names or addresses. */
+export const SYS_TOPICS = ["disk", "battery", "network", "volume"] as const;
+export type SysTopic = (typeof SYS_TOPICS)[number];
+export interface DriveFacts {
+  /** "C:\" */
+  name: string;
+  kind: "fixed" | "removable";
+  total: number;
+  free: number;
+}
+export interface BatteryFacts {
+  present: boolean;
+  /** Null when Windows does not know. */
+  percent: number | null;
+  charging: boolean;
+  /** On mains power; null when Windows does not know. */
+  plugged: boolean | null;
+  /** Minutes left on battery; null when unknown or plugged in. */
+  minutes: number | null;
+}
+export interface AdapterFacts {
+  name: string;
+  kind: "wifi" | "ethernet" | "other";
+  up: boolean;
+  /** A virtual adapter (Hyper-V, VMware, VirtualBox): up without meaning the PC is online. */
+  virtual: boolean;
+}
+export type SysInfo =
+  | { topic: "disk"; drives: DriveFacts[] }
+  | { topic: "battery"; battery: BatteryFacts }
+  | { topic: "network"; adapters: AdapterFacts[] }
+  | { topic: "volume"; volume: { level: number; muted: boolean } | null };
+
+export type VolumeFacts = { level: number; muted: boolean } | null;
+export type ThemeMode = "dark" | "light";
+/** Windows keeps two switches: apps (windows and their content) and the system (taskbar, Start). */
+export interface ThemeFacts {
+  apps: ThemeMode;
+  system: ThemeMode;
+}
+/** Why the helper refused a recycle or a move: these come back as values; anything else rejects. */
+export type FileOpFailure = "gone" | "blocked" | "nobin" | "toobig" | "exists" | "otherdrive";
+export type FileOpReply = { ok: true } | { ok: false; reason: FileOpFailure };
+
 export interface ControlHelperPort {
   windows(): Promise<WindowInfo[]>;
   scan(hwnd: number): Promise<ScanReply>;
@@ -105,11 +149,17 @@ const MAX_WINDOW_SIDE = 20_000;
 export const CONTROL_HELPER_TIMEOUT_MS = 3000;
 export const CONTROL_SCAN_TIMEOUT_MS = 10_000;
 export const CONTROL_HELPER_START_TIMEOUT_MS = 20_000;
+/** A recycle or a move: the helper adds up a folder's size first, and the Shell can take a while on a big one. */
+export const CONTROL_FILE_TIMEOUT_MS = 60_000;
 
 /** The failure words this helper sends. */
-const FAILURES: readonly string[] = ["elevated", "blocked", "changed", "password", "gone", "error", "bad"];
+const FAILURES: readonly string[] = ["elevated", "blocked", "changed", "password", "gone", "nobin", "toobig", "exists", "otherdrive", "error", "bad"];
 /** The ones that are a refusal on purpose and come back as `{ ok: false }` instead of rejecting. */
 const REFUSALS: readonly string[] = ["elevated", "blocked", "changed", "password", "gone"];
+/** The same for a recycle or a move. */
+const FILE_REFUSALS: readonly string[] = ["gone", "blocked", "nobin", "toobig", "exists", "otherdrive"];
+/** A local absolute path: a drive letter, then the rest (network and device paths never reach the helper). */
+const LOCAL_PATH = /^[A-Za-z]:\\/;
 
 const BUTTONS: readonly string[] = ["left", "right", "double"];
 const OPS: readonly string[] = ["close", "minimize", "maximize", "restore"];
@@ -217,6 +267,89 @@ export function parseFind(body: Record<string, unknown>): Extract<FindReply, { o
   return { ok: true, items: out };
 }
 
+/** Most drives and adapters in one sysinfo reply (the helper stops at the same numbers). */
+export const MAX_DRIVES = 26;
+export const MAX_ADAPTERS = 32;
+const DRIVE_NAME = /^[A-Z]:\\$/;
+const bytes = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+const intIn = (v: unknown, min: number, max: number): v is number => Number.isInteger(v) && (v as number) >= min && (v as number) <= max;
+/** Longer than any battery: a week of minutes. */
+const MAX_BATTERY_MINUTES = 7 * 24 * 60;
+
+function parseDrives(raw: unknown): DriveFacts[] | null {
+  if (!Array.isArray(raw) || raw.length > MAX_DRIVES) return null;
+  const out: DriveFacts[] = [];
+  for (const entry of raw) {
+    const d = isRecord(entry);
+    if (!d || typeof d.name !== "string" || !DRIVE_NAME.test(d.name) || (d.kind !== "fixed" && d.kind !== "removable")) return null;
+    if (!bytes(d.total) || !bytes(d.free) || d.free > d.total) return null;
+    out.push({ name: d.name, kind: d.kind, total: d.total, free: d.free });
+  }
+  return out;
+}
+
+function parseBattery(raw: unknown): BatteryFacts | null {
+  const b = isRecord(raw);
+  if (!b || !flag(b.present) || !flag(b.charging)) return null;
+  if (b.percent !== null && !intIn(b.percent, 0, 100)) return null;
+  if (b.plugged !== null && !flag(b.plugged)) return null;
+  if (b.minutes !== null && !intIn(b.minutes, 0, MAX_BATTERY_MINUTES)) return null;
+  return { present: b.present, percent: b.percent as number | null, charging: b.charging, plugged: b.plugged as boolean | null, minutes: b.minutes as number | null };
+}
+
+function parseAdapters(raw: unknown): AdapterFacts[] | null {
+  if (!Array.isArray(raw) || raw.length > MAX_ADAPTERS) return null;
+  const out: AdapterFacts[] = [];
+  for (const entry of raw) {
+    const a = isRecord(entry);
+    if (!a || !text(a.name) || (a.kind !== "wifi" && a.kind !== "ethernet" && a.kind !== "other") || !flag(a.up) || !flag(a.virtual)) return null;
+    out.push({ name: a.name, kind: a.kind, up: a.up, virtual: a.virtual });
+  }
+  return out;
+}
+
+export function parseSysInfo(topic: SysTopic, body: Record<string, unknown>): SysInfo | null {
+  switch (topic) {
+    case "disk": {
+      const drives = parseDrives(body.drives);
+      return drives && { topic, drives };
+    }
+    case "battery": {
+      const battery = parseBattery(body.battery);
+      return battery && { topic, battery };
+    }
+    case "network": {
+      const adapters = parseAdapters(body.adapters);
+      return adapters && { topic, adapters };
+    }
+    case "volume": {
+      const volume = parseVolume(body.volume);
+      return volume === undefined ? null : { topic, volume };
+    }
+  }
+}
+
+function parseVolume(raw: unknown): VolumeFacts | undefined {
+  if (raw === null) return null;
+  const v = isRecord(raw);
+  if (!v || !intIn(v.level, 0, 100) || !flag(v.muted)) return undefined;
+  return { level: v.level, muted: v.muted };
+}
+
+const themeMode = (v: unknown): v is ThemeMode => v === "dark" || v === "light";
+
+export function parseTheme(raw: unknown): ThemeFacts | null {
+  const t = isRecord(raw);
+  return t && themeMode(t.apps) && themeMode(t.system) ? { apps: t.apps, system: t.system } : null;
+}
+
+/** The brightness percent, null where Windows can't set it, undefined for a malformed reply. */
+export function parseBrightness(raw: unknown): number | null | undefined {
+  if (raw === null) return null;
+  const b = isRecord(raw);
+  return b && intIn(b.level, 0, 100) ? b.level : undefined;
+}
+
 export function parsePoint(body: Record<string, unknown>): Point | null {
   return isCoord(body.x) && isCoord(body.y) ? { x: body.x, y: body.y } : null;
 }
@@ -239,12 +372,26 @@ function buttonArg(button: MouseButton): MouseButton {
   return button;
 }
 
+/** A percent, or "-" for "leave it". */
+function percentArg(level: number | null): string {
+  if (level === null) return "-";
+  if (!Number.isInteger(level) || level < 0 || level > 100) throw new RangeError("control helper: not a percent");
+  return String(level);
+}
+
+/** A local absolute path as base64 UTF-8: spaces and other letters stay out of the line protocol. */
+function pathArg(p: string): string {
+  if (p.length < 4 || p.length > MAX_PATH_CHARS || !LOCAL_PATH.test(p) || CONTROL_CHARS.test(p)) throw new RangeError("control helper: not a local path");
+  return Buffer.from(p, "utf8").toString("base64");
+}
+
 export type ControlRequest =
   | { cmd: "wins" }
   | { cmd: "scan"; hwnd: number }
   | { cmd: "pos" }
   | { cmd: "hit"; at: Point }
   | { cmd: "find"; words: string[] }
+  | { cmd: "sysinfo"; topic: SysTopic }
   | { cmd: "click"; at: Point; button: MouseButton; hwnd: number }
   | { cmd: "clickhere"; button: MouseButton }
   | { cmd: "scroll"; at: Point | null; notches: number }
@@ -252,7 +399,13 @@ export type ControlRequest =
   | { cmd: "keys"; chord: KeyChord; hwnd: number | null }
   | { cmd: "focus"; hwnd: number }
   | { cmd: "winop"; hwnd: number; op: "close" | "minimize" | "maximize" | "restore" }
-  | { cmd: "movewin"; hwnd: number; to: Rect };
+  | { cmd: "movewin"; hwnd: number; to: Rect }
+  | { cmd: "setvolume"; level: number | null; mute: boolean | null }
+  | { cmd: "brightness"; level: number | null }
+  | { cmd: "theme"; mode: ThemeMode | null }
+  | { cmd: "elevated" }
+  | { cmd: "recycle"; path: string }
+  | { cmd: "move"; from: string; to: string };
 
 /** The line the helper reads for a request. Throws RangeError for anything that is not a valid argument. */
 export function controlRequestLine(id: number, req: ControlRequest): string {
@@ -268,6 +421,9 @@ export function controlRequestLine(id: number, req: ControlRequest): string {
       // Plain lower-case words only: they become a Windows Search query in the helper (which checks them again).
       if (req.words.length === 0 || req.words.length > MAX_FIND_WORDS || !req.words.every((w) => FIND_WORD.test(w))) throw new RangeError("control helper: bad search words");
       return `${id} find ${req.words.join(" ")}`;
+    case "sysinfo":
+      if (!(SYS_TOPICS as readonly string[]).includes(req.topic)) throw new RangeError("control helper: unknown sysinfo topic");
+      return `${id} sysinfo ${req.topic}`;
     case "click":
       return `${id} click ${int(req.at.x)} ${int(req.at.y)} ${buttonArg(req.button)} ${hwndArg(req.hwnd)}`;
     case "clickhere":
@@ -295,6 +451,20 @@ export function controlRequestLine(id: number, req: ControlRequest): string {
       if (!(w >= 1 && h >= 1 && w <= MAX_WINDOW_SIDE && h <= MAX_WINDOW_SIDE)) throw new RangeError("control helper: bad window size");
       return `${id} movewin ${hwndArg(req.hwnd)} ${int(x)} ${int(y)} ${int(w)} ${int(h)}`;
     }
+    case "setvolume":
+      if (req.level === null && req.mute === null) throw new RangeError("control helper: a volume change needs a level or mute");
+      return `${id} setvolume ${percentArg(req.level)} ${req.mute === null ? "-" : req.mute ? "on" : "off"}`;
+    case "brightness":
+      return `${id} brightness ${percentArg(req.level)}`;
+    case "theme":
+      if (req.mode !== null && !themeMode(req.mode)) throw new RangeError("control helper: unknown theme");
+      return `${id} theme ${req.mode ?? "-"}`;
+    case "elevated":
+      return `${id} elevated`;
+    case "recycle":
+      return `${id} recycle ${pathArg(req.path)}`;
+    case "move":
+      return `${id} move ${pathArg(req.from)} ${pathArg(req.to)}`;
   }
 }
 
@@ -375,6 +545,11 @@ export class ControlHelper implements ControlHelperPort {
     );
   }
 
+  /** Reads only. Rejects (a HelperError) when the helper fails or the reply is malformed. */
+  sysinfo(topic: SysTopic): Promise<SysInfo> {
+    return this.ask({ cmd: "sysinfo", topic }, this.timeouts.scanTimeoutMs).then((body) => parseSysInfo(topic, body) ?? this.client.invalid());
+  }
+
   click(at: Point, button: MouseButton, expectHwnd: number): Promise<InputReply> {
     return this.input({ cmd: "click", at, button, hwnd: expectHwnd });
   }
@@ -405,6 +580,53 @@ export class ControlHelper implements ControlHelperPort {
 
   moveWindow(hwnd: number, to: Rect): Promise<InputReply> {
     return this.input({ cmd: "movewin", hwnd, to });
+  }
+
+  /** Sets the default speakers' level and/or mute; answers the volume read back after the change (null: no speakers). */
+  setVolume(level: number | null, mute: boolean | null): Promise<VolumeFacts> {
+    return this.ask({ cmd: "setvolume", level, mute }, this.timeouts.scanTimeoutMs).then((body) => {
+      const volume = parseVolume(body.volume);
+      return volume === undefined ? this.client.invalid() : volume;
+    });
+  }
+
+  /** Sets (level) or reads (null) the screen brightness; null back where Windows can't set it (most desktop monitors). */
+  brightness(level: number | null): Promise<number | null> {
+    return this.ask({ cmd: "brightness", level }, this.timeouts.scanTimeoutMs).then((body) => {
+      const read = parseBrightness(body.brightness);
+      return read === undefined ? this.client.invalid() : read;
+    });
+  }
+
+  /** Sets (mode) or reads (null) the per-user dark/light setting; answers what it reads back. */
+  theme(mode: ThemeMode | null): Promise<ThemeFacts> {
+    return this.ask({ cmd: "theme", mode }, this.timeouts.scanTimeoutMs).then((body) => parseTheme(body.theme) ?? this.client.invalid());
+  }
+
+  /** Whether the helper, so the launcher that started it, runs as administrator (or its level can't be read). */
+  elevated(): Promise<boolean> {
+    return this.ask({ cmd: "elevated" }).then((body) => (flag(body.elevated) ? body.elevated : this.client.invalid()));
+  }
+
+  /** Sends one file or folder to the Recycle Bin through the Shell, only where it can be restored from there. */
+  recycle(filePath: string): Promise<FileOpReply> {
+    return this.fileOp({ cmd: "recycle", path: filePath });
+  }
+
+  /** Moves or renames one file or folder; never replaces anything at `to`. */
+  move(from: string, to: string): Promise<FileOpReply> {
+    return this.fileOp({ cmd: "move", from, to });
+  }
+
+  private fileOp(req: ControlRequest): Promise<FileOpReply> {
+    return this.ask(req, CONTROL_FILE_TIMEOUT_MS).then(
+      (): FileOpReply => ({ ok: true }),
+      (err: unknown): FileOpReply => {
+        const reason = (err as { reason?: unknown } | null)?.reason;
+        if (typeof reason === "string" && FILE_REFUSALS.includes(reason)) return { ok: false, reason: reason as FileOpFailure };
+        throw err;
+      },
+    );
   }
 
   private ask(req: ControlRequest, timeoutMs?: number): Promise<Record<string, unknown>> {

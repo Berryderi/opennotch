@@ -3,6 +3,7 @@ import {
   MAX_AUDIO_SAMPLES,
   MAX_BADGES,
   MAX_BANNER_CHARS,
+  MAX_LONG_PILL_CHARS,
   MAX_PILL_CHARS,
   parseControlAudio,
   parseControlDraw,
@@ -110,6 +111,17 @@ describe("parseControlDraw", () => {
     expect(parseControlDraw({ ...draw, pill: { text: "a".repeat(MAX_PILL_CHARS + 1), tone: "info" } })).toBeNull();
     expect(parseControlDraw({ ...draw, banner: "b".repeat(MAX_BANNER_CHARS) })).not.toBeNull();
     expect(parseControlDraw({ ...draw, banner: "b".repeat(MAX_BANNER_CHARS + 1) })).toBeNull();
+  });
+
+  it("a long pill (the agent's answer or confirm) may hold up to MAX_LONG_PILL_CHARS; long is true or left out", () => {
+    const long = { ...draw, pill: { text: "a".repeat(MAX_LONG_PILL_CHARS), tone: "ok", long: true } };
+    expect(parseControlDraw(long)?.pill).toEqual({ text: "a".repeat(MAX_LONG_PILL_CHARS), tone: "ok", long: true });
+    expect(parseControlDraw({ ...draw, pill: { text: "a".repeat(MAX_LONG_PILL_CHARS + 1), tone: "ok", long: true } })).toBeNull();
+    expect(parseControlDraw({ ...draw, pill: { text: "a".repeat(MAX_PILL_CHARS + 1), tone: "ok", long: false } })).toBeNull();
+    expect(parseControlDraw({ ...draw, pill: { text: "x", tone: "ok", long: "yes" } })).toBeNull();
+    // A pill without it parses exactly as before: no long key at all.
+    expect(parseControlDraw(draw)?.pill).toEqual({ text: "Listening", tone: "idle" });
+    expect(MAX_LONG_PILL_CHARS).toBeGreaterThan(MAX_PILL_CHARS);
   });
 
   it("accepts the most badges and refuses one more", () => {

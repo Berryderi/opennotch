@@ -6,6 +6,9 @@
 #   <id> hit <x> <y>                   what a click there would reach: its window and the names at the point (reads only)
 #   <id> find <word> [<word>...]       files and folders whose names hold every word, newest first (Windows Search;
 #                                      reads only; 1-4 words of a-z0-9; paths outside AppData, up to 400 characters)
+#   <id> sysinfo disk|battery|network|volume   facts about this PC (reads only): drive letters and sizes, the
+#                                      battery, adapter names and whether each is up, the speaker volume. No serial
+#                                      numbers, volume labels, account names, MAC or IP addresses.
 #   <id> click <x> <y> left|right|double <hwnd>   move the pointer there, then press, only while <hwnd> is at the point
 #   <id> clickhere left|right|double   press where the pointer is
 #   <id> scroll <x> <y> <notches>      or "scroll - <notches>": turn the wheel (+ is up), at (x, y) or where it is
@@ -14,11 +17,20 @@
 #   <id> focus <hwnd>                  bring a window to the front
 #   <id> winop <hwnd> close|minimize|maximize|restore
 #   <id> movewin <hwnd> <x> <y> <w> <h>
+#   <id> setvolume <0-100>|- on|off|-  the default speakers' level and/or mute; answers the volume read back
+#   <id> brightness <0-100>|-          set (or with "-" only read) the brightness of screens Windows can dim itself
+#                                      (a laptop panel, through WMI); null where none can (most desktop monitors)
+#   <id> theme dark|light|-            set (or read) the dark/light switch in the user's own registry (HKCU only)
+#   <id> elevated                      whether this helper, so the launcher, runs as administrator
+#   <id> recycle <base64-utf8 path>    one file or folder to the Recycle Bin through the Shell, only where it can be
+#                                      restored from there ("nobin"/"toobig" otherwise); never a link or junction
+#   <id> move <base64 from> <base64 to>   move or rename one file or folder; never replaces anything ("exists")
 # Coordinates are physical pixels on the virtual desktop. Unlike gaze-cursor.ps1 this helper returns element names,
 # window titles and process names (each cut to 80 characters) so the launcher can find what the user named. They
 # stay in the launcher's memory. Every string in a reply is escaped to ASCII (\uXXXX outside 0x20-0x7E).
 # Input goes only through SetCursorPos, SendInput, SetForegroundWindow, ShowWindow, SetWindowPos and
-# PostMessage(WM_CLOSE); nothing is written into another process's memory. It refuses a window of a higher
+# PostMessage(WM_CLOSE); nothing is written into another process's memory. Settings change only through Core Audio,
+# WMI brightness and the user's own Personalize key; files only through SHFileOperation (undo on) and MoveFileEx. It refuses a window of a higher
 # integrity level (an admin window), its own process and the launcher's, and a password box.
 # Usage: powershell -NoProfile -ExecutionPolicy Bypass -File control-helper.ps1 <launcher pid>
 # This file stays ASCII: Windows PowerShell reads a script without a BOM in the ANSI code page.
@@ -26,7 +38,7 @@ param([Parameter(Mandatory = $true)][int]$OwnerPid)
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $ErrorActionPreference = "Stop"
 # The UI Automation client ships with .NET Framework (WPF); HashSet is in System.Core. The compiler needs full paths.
-$references = "UIAutomationClient", "UIAutomationTypes", "WindowsBase", "System.Core", "System.Data" | ForEach-Object { [System.Reflection.Assembly]::LoadWithPartialName($_).Location }
+$references = "UIAutomationClient", "UIAutomationTypes", "WindowsBase", "System.Core", "System.Data", "System.Management" | ForEach-Object { [System.Reflection.Assembly]::LoadWithPartialName($_).Location }
 Add-Type -ReferencedAssemblies $references -TypeDefinition @'
 using System;
 using System.Collections.Concurrent;
@@ -34,10 +46,14 @@ using System.Collections.Generic;
 using System.Data.OleDb;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
+using System.Management;
+using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Automation;
+using Microsoft.Win32;
 
 public static class ControlHelper {
   [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
@@ -82,6 +98,52 @@ public static class ControlHelper {
   [DllImport("advapi32.dll")] static extern bool GetTokenInformation(IntPtr token, int infoClass, IntPtr info, int length, out int returned);
   [DllImport("advapi32.dll")] static extern IntPtr GetSidSubAuthorityCount(IntPtr sid);
   [DllImport("advapi32.dll")] static extern IntPtr GetSidSubAuthority(IntPtr sid, uint index);
+  [StructLayout(LayoutKind.Sequential)] struct SYSTEM_POWER_STATUS { public byte ACLineStatus, BatteryFlag, BatteryLifePercent, SystemStatusFlag; public int BatteryLifeTime, BatteryFullLifeTime; }
+  [DllImport("kernel32.dll")] static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS status);
+
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr wParam, string lParam, uint flags, uint timeout, out UIntPtr result);
+  [StructLayout(LayoutKind.Sequential)] struct SHQUERYRBINFO { public int cbSize; public long i64Size; public long i64NumItems; }
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHQueryRecycleBin(string root, ref SHQUERYRBINFO info);
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  struct SHFILEOPSTRUCT { public IntPtr hwnd; public uint wFunc; public string pFrom; public string pTo; public ushort fFlags; [MarshalAs(UnmanagedType.Bool)] public bool fAnyOperationsAborted; public IntPtr hNameMappings; public string lpszProgressTitle; }
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHFileOperation(ref SHFILEOPSTRUCT op);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool GetVolumeNameForVolumeMountPoint(string mountPoint, StringBuilder volume, int length);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool MoveFileEx(string from, string to, uint flags);
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  struct WIN32_FIND_DATA {
+    public uint dwFileAttributes;
+    public System.Runtime.InteropServices.ComTypes.FILETIME ftCreationTime, ftLastAccessTime, ftLastWriteTime;
+    public uint nFileSizeHigh, nFileSizeLow, dwReserved0, dwReserved1;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string cFileName;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)] public string cAlternateFileName;
+  }
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindFirstFile(string name, out WIN32_FIND_DATA data);
+  [DllImport("kernel32.dll")] static extern bool FindClose(IntPtr find);
+
+  // Core Audio, for the speaker volume: the two getters (sysinfo) and the two setters (setvolume). The other slots
+  // keep the interface's method order (COM calls by position) and are never used.
+  [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MMDeviceEnumerator { }
+  [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IMMDeviceEnumerator {
+    [PreserveSig] int NotUsedEnumAudioEndpoints();
+    [PreserveSig] int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice device);
+  }
+  [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IMMDevice {
+    [PreserveSig] int Activate(ref Guid iid, int context, IntPtr parameters, [MarshalAs(UnmanagedType.IUnknown)] out object endpoint);
+  }
+  [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface IAudioEndpointVolume {
+    [PreserveSig] int NotUsed0(); [PreserveSig] int NotUsed1(); [PreserveSig] int NotUsed2();
+    [PreserveSig] int NotUsed3();
+    [PreserveSig] int SetMasterVolumeLevelScalar(float level, IntPtr eventContext);
+    [PreserveSig] int NotUsed5();
+    [PreserveSig] int GetMasterVolumeLevelScalar(out float level);
+    [PreserveSig] int NotUsed7(); [PreserveSig] int NotUsed8(); [PreserveSig] int NotUsed9();
+    [PreserveSig] int NotUsed10();
+    [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool muted, IntPtr eventContext);
+    [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool muted);
+  }
 
   // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: every coordinate in physical pixels, on every monitor.
   static readonly IntPtr PerMonitorAwareV2 = new IntPtr(-4);
@@ -126,7 +188,43 @@ public static class ControlHelper {
   const int MAX_FIND = 20;
   const int MAX_PATH_TEXT = 400;
   const int MAX_HIT_DEPTH = 64;
+  // The launcher's MAX_DRIVES and MAX_ADAPTERS.
+  const int MAX_DRIVES = 26;
+  const int MAX_ADAPTERS = 32;
+  // GetSystemPowerStatus: "no battery" and "unknown" flags, the charging flag, and an unknown percent.
+  const byte BATTERY_NONE = 128, BATTERY_UNKNOWN = 255, BATTERY_CHARGING = 8, PERCENT_UNKNOWN = 255;
+  const int MAX_BATTERY_MINUTES = 7 * 24 * 60;
+  // Core Audio: speakers (eRender), the default console device, any server context, and "no such device".
+  const int E_RENDER = 0, E_CONSOLE = 0, CLSCTX_ALL = 23;
+  static readonly Guid AudioEndpointVolumeId = new Guid("5CDF2C82-841E-4546-9722-0CF74078229A");
   const string CONTROL_TYPE_PREFIX = "ControlType.";
+  // An integrity level at or above this is an administrator's (HIGH_MANDATORY_LEVEL).
+  const int HIGH_INTEGRITY = 0x3000;
+  // Brightness through WMI: the namespace, and how long Windows may take to apply a change (seconds).
+  const string WMI_SCOPE = "root\\wmi";
+  const uint BRIGHTNESS_TIMEOUT_S = 1;
+  // Dark/light mode: the user's own key, and the broadcast that tells open apps and the taskbar to repaint.
+  const string PERSONALIZE = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
+  static readonly IntPtr HWND_BROADCAST = new IntPtr(0xffff);
+  const uint WM_SETTINGCHANGE = 0x001A, SMTO_ABORTIFHUNG = 0x0002, BROADCAST_TIMEOUT_MS = 1000;
+  // The Recycle Bin's own settings per volume (HKCU), and the policy that turns it off.
+  const string BITBUCKET_VOLUMES = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\BitBucket\\Volume";
+  const string EXPLORER_POLICIES = "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer";
+  const long MB = 1024L * 1024L;
+  // When a volume's bin size can't be read, an item must be smaller than this to count as fitting (well under the
+  // smallest default bin of a drive big enough to hold a user's folders).
+  const long FALLBACK_BIN_MB = 1024;
+  // A folder with more entries than this is not measured: it is refused rather than guessed to fit.
+  const int MAX_RECYCLE_ENTRIES = 20000;
+  const uint FO_DELETE = 3;
+  // Silent, no "are you sure" (the launcher asked), undo on (the Recycle Bin), no error dialogs; and the warning
+  // kept: if Windows would still delete for good rather than recycle, the user is asked first.
+  const ushort FOF_SILENT = 0x0004, FOF_NOCONFIRMATION = 0x0010, FOF_ALLOWUNDO = 0x0040, FOF_NOERRORUI = 0x0400, FOF_WANTNUKEWARNING = 0x4000;
+  // A file may be copied across drives by a move; a folder can't, and nothing is ever replaced (no replace flag).
+  const uint MOVEFILE_COPY_ALLOWED = 0x0002;
+  const int ERROR_NOT_SAME_DEVICE = 17, ERROR_FILE_EXISTS = 80, ERROR_ALREADY_EXISTS = 183;
+  const uint FILE_ATTRIBUTE_REPARSE_POINT = 0x400, IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003, IO_REPARSE_TAG_SYMLINK = 0xA000000C;
+  static readonly IntPtr INVALID_HANDLE_VALUE = new IntPtr(-1);
 
   // The only key chords this helper presses. The launcher checks the same list (KEY_CHORDS in steps.ts) and a
   // test keeps the two in step; nothing else is ever sent, whatever the request says.
@@ -171,6 +269,9 @@ public static class ControlHelper {
   // Automation call never holds up the pointer commands. Each queue answers in the order asked.
   static readonly BlockingCollection<string[]> Lookups = new BlockingCollection<string[]>();
   static readonly BlockingCollection<string[]> Inputs = new BlockingCollection<string[]>();
+  // Recycling and moving files run on a third thread (single-threaded apartment, as the Shell expects), so a big
+  // folder never holds up the window lookups.
+  static readonly BlockingCollection<string[]> Files = new BlockingCollection<string[]>();
 
   public static void Run(int owner) {
     ownerPid = (uint)owner;
@@ -183,11 +284,16 @@ public static class ControlHelper {
     Thread inputs = new Thread(InputLoop);
     inputs.IsBackground = true;
     inputs.Start();
+    Thread files = new Thread(FileLoop);
+    files.IsBackground = true;
+    files.SetApartmentState(ApartmentState.STA);
+    files.Start();
     Write("{\"ready\":true}");
     string line;
     while ((line = Console.In.ReadLine()) != null) Handle(line.Split(' '));
     Lookups.CompleteAdding();
     Inputs.CompleteAdding();
+    Files.CompleteAdding();
   }
 
   static void Handle(string[] a) {
@@ -200,10 +306,16 @@ public static class ControlHelper {
       case "wins":
       case "hit":
       case "find":
+      case "sysinfo":
+      case "setvolume":
+      case "brightness":
+      case "theme":
       case "scan": Lookups.Add(a); return;
       case "type":
       case "keys":
       case "focus": Inputs.Add(a); return;
+      case "recycle":
+      case "move": Files.Add(a); return;
       default: Write(Answer(a, ids)); return;
     }
   }
@@ -218,6 +330,7 @@ public static class ControlHelper {
         case "scroll": return Scroll(ids, a);
         case "winop": return WinOp(ids, a);
         case "movewin": return MoveWin(ids, a);
+        case "elevated": return Elevated(ids, a);
         default: return Fail(ids, "bad");
       }
     });
@@ -251,7 +364,18 @@ public static class ControlHelper {
     Condition wanted = new OrCondition(any.ToArray());
     foreach (string[] a in Lookups.GetConsumingEnumerable()) {
       string ids = a[0];
-      Write(Guarded(ids, delegate { return a[1] == "wins" ? Windows(ids) : a[1] == "hit" ? Hit(ids, a) : a[1] == "find" ? Find(ids, a) : Scan(ids, a, cache, wanted); }));
+      Write(Guarded(ids, delegate {
+        switch (a[1]) {
+          case "wins": return Windows(ids);
+          case "hit": return Hit(ids, a);
+          case "find": return Find(ids, a);
+          case "sysinfo": return SysInfo(ids, a);
+          case "setvolume": return SetVolume(ids, a);
+          case "brightness": return Brightness(ids, a);
+          case "theme": return Theme(ids, a);
+          default: return Scan(ids, a, cache, wanted);
+        }
+      }));
     }
   }
 
@@ -264,6 +388,18 @@ public static class ControlHelper {
           case "type": return Type(ids, a);
           case "keys": return Keys(ids, a);
           default: return Focus(ids, a);
+        }
+      }));
+    }
+  }
+
+  static void FileLoop() {
+    foreach (string[] a in Files.GetConsumingEnumerable()) {
+      string ids = a[0];
+      Write(Guarded(ids, delegate {
+        switch (a[1]) {
+          case "recycle": return Recycle(ids, a);
+          default: return Move(ids, a);
         }
       }));
     }
@@ -458,6 +594,332 @@ public static class ControlHelper {
       return Fail(id, "blocked");
     }
     return "{\"id\":" + id + ",\"ok\":true,\"items\":[" + items + "]}";
+  }
+
+  // ---------- system facts ----------
+
+  // "sysinfo <topic>": facts about this PC for the launcher's PC agent. Reads only, and only what is listed in the
+  // header: drive letters and sizes (no volume labels), the battery, adapter names and whether each is up (no MAC or
+  // IP addresses), the speaker volume. Nothing names the user, the PC or its hardware's serial numbers.
+  static string SysInfo(string id, string[] a) {
+    if (a.Length != 3) return Fail(id, "bad");
+    switch (a[2]) {
+      case "disk": return OkWith(id, "drives", Drives());
+      case "battery": return OkWith(id, "battery", Battery());
+      case "network": return OkWith(id, "adapters", Adapters());
+      case "volume": return OkWith(id, "volume", Volume());
+      default: return Fail(id, "bad");
+    }
+  }
+
+  static string Drives() {
+    StringBuilder list = new StringBuilder();
+    int count = 0;
+    foreach (DriveInfo d in DriveInfo.GetDrives()) {
+      if (count >= MAX_DRIVES) break;
+      // Network drives are left out: asking a server for its free space could wait on the network.
+      if (d.DriveType != DriveType.Fixed && d.DriveType != DriveType.Removable) continue;
+      long total, free;
+      try {
+        if (!d.IsReady) continue;
+        total = d.TotalSize;
+        free = d.AvailableFreeSpace;
+      } catch (Exception) { continue; }
+      if (total < 0 || free < 0 || free > total) continue;
+      if (count > 0) list.Append(',');
+      list.Append("{\"name\":").Append(Quote(d.Name)).Append(",\"kind\":\"").Append(d.DriveType == DriveType.Fixed ? "fixed" : "removable")
+        .Append("\",\"total\":").Append(total.ToString(CultureInfo.InvariantCulture)).Append(",\"free\":").Append(free.ToString(CultureInfo.InvariantCulture)).Append('}');
+      count++;
+    }
+    return "[" + list + "]";
+  }
+
+  static string Battery() {
+    SYSTEM_POWER_STATUS s;
+    if (!GetSystemPowerStatus(out s)) throw new InvalidOperationException();
+    bool present = s.BatteryFlag != BATTERY_UNKNOWN && (s.BatteryFlag & BATTERY_NONE) == 0;
+    string plugged = s.ACLineStatus == 1 ? "true" : s.ACLineStatus == 0 ? "false" : "null";
+    string percent = present && s.BatteryLifePercent != PERCENT_UNKNOWN && s.BatteryLifePercent <= 100 ? s.BatteryLifePercent.ToString(CultureInfo.InvariantCulture) : "null";
+    int minutesLeft = s.BatteryLifeTime / 60;
+    string minutes = present && s.ACLineStatus == 0 && s.BatteryLifeTime >= 0 && minutesLeft <= MAX_BATTERY_MINUTES ? minutesLeft.ToString(CultureInfo.InvariantCulture) : "null";
+    return "{\"present\":" + Bool(present) + ",\"percent\":" + percent + ",\"charging\":" + Bool(present && (s.BatteryFlag & BATTERY_CHARGING) != 0) +
+      ",\"plugged\":" + plugged + ",\"minutes\":" + minutes + "}";
+  }
+
+  static string Adapters() {
+    StringBuilder list = new StringBuilder();
+    int count = 0;
+    foreach (NetworkInterface n in NetworkInterface.GetAllNetworkInterfaces()) {
+      if (count >= MAX_ADAPTERS) break;
+      NetworkInterfaceType t = n.NetworkInterfaceType;
+      if (t == NetworkInterfaceType.Loopback || t == NetworkInterfaceType.Tunnel) continue;
+      string kind = t == NetworkInterfaceType.Wireless80211 ? "wifi" :
+        t == NetworkInterfaceType.Ethernet || t == NetworkInterfaceType.GigabitEthernet || t == NetworkInterfaceType.FastEthernetT ||
+        t == NetworkInterfaceType.FastEthernetFx || t == NetworkInterfaceType.Ethernet3Megabit ? "ethernet" : "other";
+      // The description names the hardware model; it is only checked here, never sent.
+      string description = n.Description ?? "";
+      bool isVirtual = description.IndexOf("virtual", StringComparison.OrdinalIgnoreCase) >= 0 || description.IndexOf("hyper-v", StringComparison.OrdinalIgnoreCase) >= 0;
+      if (count > 0) list.Append(',');
+      list.Append("{\"name\":").Append(Quote(n.Name)).Append(",\"kind\":\"").Append(kind).Append("\",\"up\":").Append(Bool(n.OperationalStatus == OperationalStatus.Up))
+        .Append(",\"virtual\":").Append(Bool(isVirtual)).Append('}');
+      count++;
+    }
+    return "[" + list + "]";
+  }
+
+  // The default speakers' volume and mute, or null when there is no output device.
+  static string Volume() {
+    IMMDeviceEnumerator devices = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+    IMMDevice device = null;
+    object endpoint = null;
+    try {
+      if (devices.GetDefaultAudioEndpoint(E_RENDER, E_CONSOLE, out device) != 0 || device == null) return "null";
+      Guid iid = AudioEndpointVolumeId;
+      if (device.Activate(ref iid, CLSCTX_ALL, IntPtr.Zero, out endpoint) != 0 || endpoint == null) return "null";
+      IAudioEndpointVolume volume = (IAudioEndpointVolume)endpoint;
+      float level;
+      bool muted;
+      if (volume.GetMasterVolumeLevelScalar(out level) != 0 || volume.GetMute(out muted) != 0) throw new InvalidOperationException();
+      int percent = Math.Max(0, Math.Min(100, Round(level * 100)));
+      return "{\"level\":" + percent.ToString(CultureInfo.InvariantCulture) + ",\"muted\":" + Bool(muted) + "}";
+    } finally {
+      if (endpoint != null) Marshal.ReleaseComObject(endpoint);
+      if (device != null) Marshal.ReleaseComObject(device);
+      Marshal.ReleaseComObject(devices);
+    }
+  }
+
+  // ---------- settings: volume, brightness, dark mode ----------
+
+  // "setvolume <0-100>|- on|off|-": the default speakers' level and/or mute, then the volume read back (null when
+  // there is no output device). At least one of the two must change.
+  static string SetVolume(string id, string[] a) {
+    if (a.Length != 4) return Fail(id, "bad");
+    bool setLevel = a[2] != "-";
+    int level = setLevel ? Int(a[2]) : 0;
+    if (setLevel && (level < 0 || level > 100)) return Fail(id, "bad");
+    if (a[3] != "-" && a[3] != "on" && a[3] != "off") return Fail(id, "bad");
+    if (!setLevel && a[3] == "-") return Fail(id, "bad");
+    IMMDeviceEnumerator devices = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+    IMMDevice device = null;
+    object endpoint = null;
+    try {
+      if (devices.GetDefaultAudioEndpoint(E_RENDER, E_CONSOLE, out device) != 0 || device == null) return OkWith(id, "volume", "null");
+      Guid iid = AudioEndpointVolumeId;
+      if (device.Activate(ref iid, CLSCTX_ALL, IntPtr.Zero, out endpoint) != 0 || endpoint == null) return OkWith(id, "volume", "null");
+      IAudioEndpointVolume volume = (IAudioEndpointVolume)endpoint;
+      if (setLevel && volume.SetMasterVolumeLevelScalar(level / 100f, IntPtr.Zero) != 0) return Fail(id, "blocked");
+      if (a[3] != "-" && volume.SetMute(a[3] == "on", IntPtr.Zero) != 0) return Fail(id, "blocked");
+    } finally {
+      if (endpoint != null) Marshal.ReleaseComObject(endpoint);
+      if (device != null) Marshal.ReleaseComObject(device);
+      Marshal.ReleaseComObject(devices);
+    }
+    return OkWith(id, "volume", Volume());
+  }
+
+  // "brightness <0-100>|-": sets (with "-" only reads) the brightness of the screens Windows can dim itself, through
+  // WMI (a laptop's own panel), then the level read back. Null where no screen can be dimmed that way: a desktop
+  // monitor has its own buttons, and WMI answers "not supported".
+  static string Brightness(string id, string[] a) {
+    if (a.Length != 3) return Fail(id, "bad");
+    bool set = a[2] != "-";
+    int level = set ? Int(a[2]) : 0;
+    if (set && (level < 0 || level > 100)) return Fail(id, "bad");
+    try {
+      ManagementScope scope = new ManagementScope(WMI_SCOPE);
+      if (set) {
+        using (ManagementObjectSearcher search = new ManagementObjectSearcher(scope, new ObjectQuery("SELECT * FROM WmiMonitorBrightnessMethods")))
+        using (ManagementObjectCollection all = search.Get()) {
+          foreach (ManagementObject m in all) {
+            using (m) m.InvokeMethod("WmiSetBrightness", new object[] { BRIGHTNESS_TIMEOUT_S, (byte)level });
+          }
+        }
+      }
+      using (ManagementObjectSearcher search = new ManagementObjectSearcher(scope, new ObjectQuery("SELECT CurrentBrightness FROM WmiMonitorBrightness")))
+      using (ManagementObjectCollection all = search.Get()) {
+        foreach (ManagementObject m in all) {
+          using (m) {
+            int now = Math.Max(0, Math.Min(100, Convert.ToInt32(m["CurrentBrightness"], CultureInfo.InvariantCulture)));
+            return OkWith(id, "brightness", "{\"level\":" + now.ToString(CultureInfo.InvariantCulture) + "}");
+          }
+        }
+      }
+    } catch (ManagementException) {
+    } catch (COMException) {
+    }
+    return OkWith(id, "brightness", "null");
+  }
+
+  // "theme dark|light|-": sets (with "-" only reads) Windows' dark/light switches for apps and for the system (taskbar,
+  // Start), in the user's own Personalize key only; nothing machine-wide and nothing that needs admin. Then tells open
+  // windows the setting changed, so they repaint. A missing value reads as light, Windows' own default.
+  static string Theme(string id, string[] a) {
+    if (a.Length != 3 || (a[2] != "-" && a[2] != "dark" && a[2] != "light")) return Fail(id, "bad");
+    bool write = a[2] != "-";
+    using (RegistryKey key = Registry.CurrentUser.OpenSubKey(PERSONALIZE, write)) {
+      if (key == null) return Fail(id, "blocked");
+      if (write) {
+        int light = a[2] == "light" ? 1 : 0;
+        key.SetValue("AppsUseLightTheme", light, RegistryValueKind.DWord);
+        key.SetValue("SystemUsesLightTheme", light, RegistryValueKind.DWord);
+      }
+      string json = "{\"apps\":" + ModeJson(key.GetValue("AppsUseLightTheme")) + ",\"system\":" + ModeJson(key.GetValue("SystemUsesLightTheme")) + "}";
+      if (write) {
+        UIntPtr result;
+        SendMessageTimeout(HWND_BROADCAST, WM_SETTINGCHANGE, UIntPtr.Zero, "ImmersiveColorSet", SMTO_ABORTIFHUNG, BROADCAST_TIMEOUT_MS, out result);
+      }
+      return OkWith(id, "theme", json);
+    }
+  }
+
+  static string ModeJson(object value) { return value is int && (int)value == 0 ? "\"dark\"" : "\"light\""; }
+
+  // "elevated": whether this helper runs as administrator. It runs with the launcher's own token, so this is the
+  // launcher's answer too. A level that can't be read counts as elevated.
+  static string Elevated(string id, string[] a) {
+    if (a.Length != 2) return Fail(id, "bad");
+    bool elevated = ownIntegrity == UNKNOWN_INTEGRITY || ownIntegrity >= HIGH_INTEGRITY;
+    return "{\"id\":" + id + ",\"ok\":true,\"elevated\":" + Bool(elevated) + "}";
+  }
+
+  // ---------- files: recycle, move ----------
+
+  // A path from the launcher (base64 UTF-8), checked again here: a local absolute path ("C:\..."), no network or
+  // device path, no wildcard or alternate stream, no "." or ".." part, no part ending in a dot or a space (Windows
+  // drops those), at most MAX_PATH_TEXT characters. Null when it fails any of these.
+  static string PathArg(string base64) {
+    string p = new UTF8Encoding(false, true).GetString(Convert.FromBase64String(base64));
+    if (p.Length < 4 || p.Length > MAX_PATH_TEXT) return null;
+    char drive = p[0];
+    if (!((drive >= 'A' && drive <= 'Z') || (drive >= 'a' && drive <= 'z')) || p[1] != ':' || p[2] != '\\') return null;
+    if (p.IndexOf(':', 2) >= 0) return null;
+    foreach (char c in p) {
+      if (c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|' || c == '/') return null;
+    }
+    foreach (string part in p.Substring(3).Split('\\')) {
+      if (part.Length == 0 || part == "." || part == ".." || part.EndsWith(".", StringComparison.Ordinal) || part.EndsWith(" ", StringComparison.Ordinal)) return null;
+    }
+    return p;
+  }
+
+  // A symbolic link or a junction. Other reparse points (OneDrive's cloud files and folders) are ordinary items here.
+  // An item that can't be read counts as a link (fails closed).
+  static bool IsLink(string p) {
+    WIN32_FIND_DATA data;
+    IntPtr find = FindFirstFile(p, out data);
+    if (find == INVALID_HANDLE_VALUE) return true;
+    FindClose(find);
+    return (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 && (data.dwReserved0 == IO_REPARSE_TAG_SYMLINK || data.dwReserved0 == IO_REPARSE_TAG_MOUNT_POINT);
+  }
+
+  // "recycle <base64 path>": one existing file or folder to the Recycle Bin through the Shell, so it can be restored.
+  // Refused before anything happens: a link or junction ("blocked"); a drive without a Recycle Bin, a bin set to
+  // delete at once, or the policy that turns it off ("nobin"); an item bigger than the bin holds or too big to measure
+  // ("toobig"). In each of those Windows would delete for good instead of recycling. FOF_WANTNUKEWARNING stays on as
+  // the last net: should Windows still decide to delete for good, the user is asked first, and a "no" is "nobin".
+  static string Recycle(string id, string[] a) {
+    if (a.Length != 3) return Fail(id, "bad");
+    string p = PathArg(a[2]);
+    if (p == null) return Fail(id, "bad");
+    // The drive's bin first (it needs no item, so a missing drive is "nobin"), then the item, then its size.
+    long capacity;
+    string refused = BinRefusal(p, out capacity);
+    if (refused != null) return Fail(id, refused);
+    bool folder = Directory.Exists(p);
+    if (!folder && !File.Exists(p)) return Fail(id, "gone");
+    if (IsLink(p)) return Fail(id, "blocked");
+    long size = SizeOf(p, folder);
+    if (size < 0 || size >= capacity) return Fail(id, "toobig");
+    SHFILEOPSTRUCT op = new SHFILEOPSTRUCT();
+    op.wFunc = FO_DELETE;
+    // The list of paths ends with an empty one: two nulls.
+    op.pFrom = p + "\0\0";
+    op.fFlags = (ushort)(FOF_SILENT | FOF_NOCONFIRMATION | FOF_ALLOWUNDO | FOF_NOERRORUI | FOF_WANTNUKEWARNING);
+    int result = SHFileOperation(ref op);
+    if (op.fAnyOperationsAborted) return Fail(id, "nobin");
+    if (result != 0 || File.Exists(p) || Directory.Exists(p)) return Fail(id, "blocked");
+    return Ok(id);
+  }
+
+  // Bytes in a file, or in everything under a folder (links are not followed, as the Shell recycles the link itself).
+  // -1 when a folder holds more than MAX_RECYCLE_ENTRIES entries or part of it can't be read.
+  static long SizeOf(string p, bool folder) {
+    if (!folder) return new FileInfo(p).Length;
+    long total = 0;
+    int seen = 0;
+    Stack<string> pending = new Stack<string>();
+    pending.Push(p);
+    try {
+      while (pending.Count > 0) {
+        foreach (FileSystemInfo item in new DirectoryInfo(pending.Pop()).EnumerateFileSystemInfos()) {
+          if (++seen > MAX_RECYCLE_ENTRIES) return -1;
+          if ((item.Attributes & FileAttributes.Directory) != 0) {
+            if (!IsLink(item.FullName)) pending.Push(item.FullName);
+          } else {
+            total += ((FileInfo)item).Length;
+          }
+        }
+      }
+    } catch (UnauthorizedAccessException) { return -1; }
+    catch (IOException) { return -1; }
+    return total;
+  }
+
+  // Null when the drive of `p` has a Recycle Bin that keeps what it is given, with its size in `capacity` (an item
+  // that big or bigger would be deleted for good); otherwise "nobin". A drive that is not there is not fixed: "nobin".
+  static string BinRefusal(string p, out long capacity) {
+    capacity = FALLBACK_BIN_MB * MB;
+    string root = Path.GetPathRoot(p);
+    if (new DriveInfo(root).DriveType != DriveType.Fixed) return "nobin";
+    SHQUERYRBINFO info = new SHQUERYRBINFO();
+    info.cbSize = Marshal.SizeOf(typeof(SHQUERYRBINFO));
+    if (SHQueryRecycleBin(root, ref info) != 0) return "nobin";
+    if (PolicyOn(Registry.CurrentUser) || PolicyOn(Registry.LocalMachine)) return "nobin";
+    StringBuilder volume = new StringBuilder(64);
+    if (GetVolumeNameForVolumeMountPoint(root, volume, volume.Capacity)) {
+      string name = volume.ToString();
+      int open = name.IndexOf('{'), close = name.IndexOf('}');
+      if (open >= 0 && close > open) {
+        using (RegistryKey key = Registry.CurrentUser.OpenSubKey(BITBUCKET_VOLUMES + "\\" + name.Substring(open, close - open + 1))) {
+          if (key != null) {
+            object nuke = key.GetValue("NukeOnDelete");
+            if (nuke is int && (int)nuke != 0) return "nobin";
+            object max = key.GetValue("MaxCapacity");
+            if (max is int && (int)max > 0) capacity = (int)max * MB;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  // The "don't move files to the Recycle Bin" policy, read only.
+  static bool PolicyOn(RegistryKey hive) {
+    using (RegistryKey key = hive.OpenSubKey(EXPLORER_POLICIES)) {
+      object value = key == null ? null : key.GetValue("NoRecycleFiles");
+      return value is int && (int)value != 0;
+    }
+  }
+
+  // "move <base64 from> <base64 to>": moves or renames one file or folder. Never replaces anything: "exists" when
+  // something is already at `to` (checked first, and Windows refuses again at the move itself, since the replace flag
+  // is never passed). A new name that differs only in case is the same item on Windows, so that rename is allowed.
+  // A folder can't move to another drive ("otherdrive"); a link or junction is refused ("blocked").
+  static string Move(string id, string[] a) {
+    if (a.Length != 4) return Fail(id, "bad");
+    string from = PathArg(a[2]), to = PathArg(a[3]);
+    if (from == null || to == null) return Fail(id, "bad");
+    bool folder = Directory.Exists(from);
+    if (!folder && !File.Exists(from)) return Fail(id, "gone");
+    if (IsLink(from)) return Fail(id, "blocked");
+    bool caseOnly = String.Equals(from, to, StringComparison.OrdinalIgnoreCase);
+    if (!caseOnly && (File.Exists(to) || Directory.Exists(to))) return Fail(id, "exists");
+    if (MoveFileEx(from, to, folder ? 0 : MOVEFILE_COPY_ALLOWED)) return Ok(id);
+    int error = Marshal.GetLastWin32Error();
+    if (error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS) return Fail(id, "exists");
+    if (error == ERROR_NOT_SAME_DEVICE) return Fail(id, "otherdrive");
+    return Fail(id, "blocked");
   }
 
   // "hit <x> <y>": what a click at the point would reach right now. The launcher asks this just before it clicks
@@ -811,6 +1273,8 @@ public static class ControlHelper {
   }
 
   static string Ok(string id) { return "{\"id\":" + id + ",\"ok\":true}"; }
+  // `json` is built here from numbers, fixed words and Quote()d strings only.
+  static string OkWith(string id, string key, string json) { return "{\"id\":" + id + ",\"ok\":true,\"" + key + "\":" + json + "}"; }
   static string Fail(string id, string reason) { return "{\"id\":" + id + ",\"ok\":false,\"reason\":\"" + reason + "\"}"; }
   // An exception's type name is an identifier: safe inside JSON quotes, and it carries no user data.
   static string Fail(string id, string reason, string error) { return "{\"id\":" + id + ",\"ok\":false,\"reason\":\"" + reason + "\",\"error\":\"" + error + "\"}"; }

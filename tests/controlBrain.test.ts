@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { type Brain, BrainError, OllamaBrain, ollamaUrlAllowed } from "../src/core/control/brain";
+import { AGENT_CONTEXT_TOKENS } from "../src/core/agent/ollamaToolBrain";
 import type { Logger } from "../src/core/log";
 
 const PORT = 11434;
@@ -20,7 +21,7 @@ function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }
 
-function rig(handler: Handler, opts: { model?: string; timeoutMs?: number; port?: number } = {}) {
+function rig(handler: Handler, opts: { model?: string; timeoutMs?: number; port?: number; contextTokens?: number } = {}) {
   const calls: Call[] = [];
   const logs: { event: string; data: Record<string, unknown> }[] = [];
   const log: Logger = {
@@ -47,6 +48,7 @@ function rig(handler: Handler, opts: { model?: string; timeoutMs?: number; port?
     timeoutMs: opts.timeoutMs ?? 5000,
     log,
     now: () => (t += 25),
+    ...(opts.contextTokens !== undefined ? { contextTokens: opts.contextTokens } : {}),
   });
   return { brain, calls, logs };
 }
@@ -282,14 +284,40 @@ describe("OllamaBrain.ask", () => {
   });
 });
 
+describe("one context size for every call (the PC agent on)", () => {
+  // Ollama reloads the model when num_ctx changes between calls: measured 2026-11-12, 4-6 s per switch on this PC.
+  it("asks and warms with the given size, so the planner, grounding and the agent share one loaded model", async () => {
+    const { brain, calls } = rig(ollama(), { contextTokens: AGENT_CONTEXT_TOKENS });
+    await brain.warm();
+    await brain.ask({ system: "S", user: "U", schema: SCHEMA, maxTokens: 50 });
+    expect(calls[0]!.body).toEqual({ model: "qwen3:8b", prompt: "", stream: false, keep_alive: "10m", options: { num_ctx: AGENT_CONTEXT_TOKENS } });
+    expect((calls.find((c) => c.url.endsWith("/api/chat"))!.body!.options as { num_ctx: number }).num_ctx).toBe(AGENT_CONTEXT_TOKENS);
+  });
+
+  it("the agent's own size is that size", () => {
+    expect(AGENT_CONTEXT_TOKENS).toBe(8192);
+  });
+});
+
 describe("OllamaBrain.warm and unload", () => {
-  it("warm loads the model with an empty prompt and keep_alive", async () => {
+  it("warm loads the model with an empty prompt, keep_alive, and the context size the questions use", async () => {
     const { brain, calls } = rig(ollama());
     await brain.warm();
     expect(calls).toHaveLength(1);
     expect(calls[0]!.url).toBe(`${BASE}/api/generate`);
     expect(calls[0]!.method).toBe("POST");
-    expect(calls[0]!.body).toEqual({ model: "qwen3:8b", prompt: "", stream: false, keep_alive: "10m" });
+    expect(calls[0]!.body).toEqual({ model: "qwen3:8b", prompt: "", stream: false, keep_alive: "10m", options: { num_ctx: 4096 } });
+  });
+
+  it("warms at the same num_ctx a question asks with, so the first question does not reload the model", async () => {
+    // Without a size Ollama loads at its own default (40,960 for qwen3:8b on Ollama 0.40.16), and the first question
+    // at 4,096 then reloads it: measured 2026-11-12, 17 s to warm plus 6.2 s on the first question.
+    const { brain, calls } = rig(ollama());
+    await brain.warm();
+    await brain.ask({ system: "S", user: "U", schema: SCHEMA, maxTokens: 50 });
+    const warmCtx = (calls[0]!.body!.options as { num_ctx: number }).num_ctx;
+    const askCtx = (calls.find((c) => c.url.endsWith("/api/chat"))!.body!.options as { num_ctx: number }).num_ctx;
+    expect(warmCtx).toBe(askCtx);
   });
 
   it("unload sets keep_alive to 0", async () => {
