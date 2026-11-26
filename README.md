@@ -234,7 +234,27 @@ the pill shows what actually ran, not what the AI says it did.
 Settings in `config.json`: `controlMode` (`voice` or `head`), `voiceAi` (`true`/`false`), `voiceAiModel` (default
 `qwen3:8b`), `voiceAiPort` (default `11434`), `voiceWakeWord` (optional: commands must start with this word),
 `voiceAgent` (default `true`), `voiceAgentCommands` (default `false`), `gazeHotkey` (default `Control+Alt+G`),
-`gazeIdleMs` (optional; overrides the idle times).
+`gazeIdleMs` (optional; overrides the idle times), and the three cloud brain settings below.
+
+#### Claude as the agent's brain (optional, off by default)
+
+The local model picks the agent's steps unless you choose Claude. To use it:
+
+1. Make an API key in the [Anthropic Console](https://console.anthropic.com/settings/keys) and set a monthly spend
+   limit for your organization there ([Limits](https://console.anthropic.com/settings/limits)).
+2. In the home window (tray → the control window), paste it into **Claude API key** and press **Save**. The key is
+   stored encrypted with Windows (Electron `safeStorage`, DPAPI, tied to your Windows account) in
+   `%APPDATA%\jev-launcher\claude-key.bin`. It is never written to `config.json` or a log, and the window only shows
+   "A key is saved". **Remove** deletes it.
+3. Turn on **Use Claude for requests the agent handles**.
+
+Only the PC agent uses it: basic commands, the launcher bar and the planner stay on this PC. Every guard stays the
+same: Claude only chooses the next tool call; what needs "confirm", what is refused and what may be typed are still
+decided by the app. The app also stops using the cloud for the rest of the day once `voiceAgentCloudDailyUsd` is used
+up (the pill says so and the local model answers), counted from each response's token counts at the prices in
+`src/core/agent/claudeModels.ts` (dated 2026-11-03). Ollama still has to be running, for the planner and as the
+fallback. If Claude refuses a request, the pill says "The cloud model declined that."; if it can't be reached or the
+key is refused, the pill says why and nothing is retried.
 
 #### Head pointer
 
@@ -270,6 +290,9 @@ with nothing personal in it; add what you want.
 | `aliases` | Presets: `"gaming": ["Rocket League", "Discord", "Spotify"]` |
 | `voiceAgent` | Voice control's PC agent, default `true`; `false` turns it off (then requests the planner can't do get "I didn't understand that") |
 | `voiceAgentCommands` | Lets the PC agent run PowerShell commands, each after "confirm"; default `false` |
+| `voiceAgentBrain` | Which AI picks the PC agent's steps: `"local"` (default) or `"claude"` (only while a key is saved in the home window; the switch there sets this) |
+| `voiceAgentCloudModel` | The Claude model for `"claude"`: `claude-haiku-5-5` (default), `claude-sonnet-5-5`, `claude-opus-5-5` or `claude-fable-5-2` |
+| `voiceAgentCloudDailyUsd` | Dollars of Claude use a day before the agent goes back to the local model for the rest of the day; default `1.00`, `0` never uses it |
 
 Tray → **Refresh app list and settings** re-reads this file and rescans installed apps.
 
@@ -299,6 +322,15 @@ or camera picture is saved.
 
 **The PC agent** adds nothing new: it uses the same local model at the same `127.0.0.1` address. What it reads for
 you (window titles, screen text, file names, a file you asked it to read) goes only to that model and is never logged.
+
+**The cloud brain (off by default)** is the one exception, and only if you save your own Claude API key and turn it on
+in the home window. Then, for each request the PC agent handles, these go to Anthropic at
+`https://api.anthropic.com/v1/messages` (the only address added to the allow list, and only while it is on): what you
+said, the titles of your open windows and the screen layout, and whatever the agent reads on screen or in files for
+that request (screen text, file names, a file's text it read), plus the tool list and the agent's rules. Anthropic's
+API terms and data retention apply to what it receives. Basic commands, the launcher bar, the planner, the speech model
+and audio still stay on the PC. The logs get only token counts, cost, times and fixed error codes, never the key or
+what was sent.
 
 ## Measured
 

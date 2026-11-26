@@ -5,6 +5,7 @@ import path from "node:path";
 import { BrowserWindow } from "electron";
 import { HOME_PAGE_PARSERS, type HomePageToMain, type HomeSection, type HomeState } from "../core/control/homeProtocol";
 import type { Logger } from "../core/log";
+import { CLOUD_PAGE_PARSERS, type CloudPageToMain, type CloudState } from "./cloudProtocol";
 
 const WINDOW_WIDTH = 800;
 const WINDOW_HEIGHT = 760;
@@ -19,6 +20,10 @@ export interface HomeWindow {
   send(state: HomeState): void;
   /** Listens to one page message. The payload has already passed its parser in homeProtocol.ts. */
   on<K extends keyof HomePageToMain>(channel: K, listener: (payload: HomePageToMain[K]) => void): void;
+  /** The cloud brain section's state (never the key); kept and sent again on reload like `send`. */
+  sendCloud(state: CloudState): void;
+  /** Listens to one of the cloud section's messages, after its parser in cloudProtocol.ts. */
+  onCloud<K extends keyof CloudPageToMain>(channel: K, listener: (payload: CloudPageToMain[K]) => void): void;
   close(): void;
 }
 
@@ -29,19 +34,23 @@ export interface HomeWindowOptions {
 }
 
 type Listener = (payload: never) => void;
+type Channel = keyof HomePageToMain | keyof CloudPageToMain;
+const PARSERS: Record<Channel, (raw: unknown) => unknown> = { ...HOME_PAGE_PARSERS, ...CLOUD_PAGE_PARSERS };
 
 export function createHomeWindow({ log, onClosed }: HomeWindowOptions): HomeWindow {
   let win: BrowserWindow | null = null;
   let loaded = false;
   let state: HomeState | null = null;
+  let cloudState: CloudState | null = null;
   let pendingSection: HomeSection | undefined;
-  const listeners: [keyof HomePageToMain, Listener][] = [];
+  const listeners: [Channel, Listener][] = [];
 
   const live = (): BrowserWindow | null => (win && !win.isDestroyed() ? win : null);
 
   const pushState = (): void => {
     const w = live();
     if (w && loaded && state) w.webContents.send("home:state", state);
+    if (w && loaded && cloudState) w.webContents.send("home:cloud-state", cloudState);
   };
   const pushSection = (): void => {
     const w = live();
@@ -101,9 +110,9 @@ export function createHomeWindow({ log, onClosed }: HomeWindowOptions): HomeWind
     return created;
   }
 
-  function attach(contents: Electron.WebContents, channel: keyof HomePageToMain, listener: Listener): void {
+  function attach(contents: Electron.WebContents, channel: Channel, listener: Listener): void {
     contents.ipc.on(channel, (_event, raw: unknown) => {
-      const payload = (HOME_PAGE_PARSERS[channel] as (raw: unknown) => unknown)(raw);
+      const payload = PARSERS[channel](raw);
       if (payload === null) {
         // The channel name is fixed text; what the page sent is not logged.
         log.warn("home_payload_invalid", { channel });
@@ -136,6 +145,15 @@ export function createHomeWindow({ log, onClosed }: HomeWindowOptions): HomeWind
       pushState();
     },
     on(channel, listener) {
+      listeners.push([channel, listener as Listener]);
+      const w = live();
+      if (w) attach(w.webContents, channel, listener as Listener);
+    },
+    sendCloud(next) {
+      cloudState = next;
+      pushState();
+    },
+    onCloud(channel, listener) {
       listeners.push([channel, listener as Listener]);
       const w = live();
       if (w) attach(w.webContents, channel, listener as Listener);

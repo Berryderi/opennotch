@@ -1,3 +1,4 @@
+import { ollamaUrlAllowed } from "./control/brain";
 import { FACE_MODEL, KWS_MODEL } from "./gaze/models";
 import type { Logger } from "./log";
 import { MATCH_MODEL } from "./matchModel";
@@ -42,6 +43,22 @@ export function hostOf(url: string): string {
   } catch {
     return "(unparseable)";
   }
+}
+
+/** The cloud brain's only address (the Messages API), when Andrei has turned it on with his own key. */
+export const CLAUDE_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
+
+/** Exactly the Messages endpoint, by string equality, like the Ollama check: no parsing to be talked around. */
+export function claudeUrlAllowed(url: string): boolean {
+  return url === CLAUDE_MESSAGES_URL;
+}
+
+/**
+ * What main may fetch: a pinned model file; the local AI's loopback address while voiceAi is on; and the cloud
+ * brain's address only while the cloud brain is on (the setting chosen and a key saved).
+ */
+export function mainUrlAllowed(url: string, s: { voiceAi: boolean; voiceAiPort: number; cloudBrain: boolean }): boolean {
+  return pinnedModelUrl(url) || (s.voiceAi && ollamaUrlAllowed(url, s.voiceAiPort)) || (s.cloudBrain && claudeUrlAllowed(url));
 }
 
 /** A `fetch` that refuses any URL `allowed` rejects; each refusal is logged by host, never by full URL. */

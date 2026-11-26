@@ -205,6 +205,20 @@ kbd {
 .status-row button:hover { border-color: var(--muted); }
 .status-row button:disabled { opacity: 0.5; cursor: default; }
 
+.key-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+.key-label { flex-basis: 100%; font-weight: 600; }
+.key-input {
+  flex: 1 1 16rem;
+  min-height: var(--tap);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+.key-input:disabled, .link-button:disabled { opacity: 0.5; cursor: default; }
+
 .switch-row { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-3) 0; }
 /* A real checkbox (role=switch) drawn as a pill: on = filled track with the knob on the right, so state is not colour alone. */
 .switch {

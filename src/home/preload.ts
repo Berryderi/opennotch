@@ -2,6 +2,7 @@
 // Type-only imports: a sandboxed preload cannot load other files.
 import { contextBridge, ipcRenderer } from "electron";
 import type { HomeBridge, HomeMainToPage } from "../core/control/homeProtocol";
+import type { CloudBridge, CloudMainToPage } from "./cloudProtocol";
 
 const bridge: HomeBridge = {
   setMode: (payload) => ipcRenderer.send("home:set-mode", payload),
@@ -18,3 +19,14 @@ const bridge: HomeBridge = {
 };
 
 contextBridge.exposeInMainWorld("jevHome", bridge);
+
+// The cloud brain section: the key goes to main on Save; nothing ever brings it back.
+const cloud: CloudBridge = {
+  setCloud: (payload) => ipcRenderer.send("home:cloud-set", payload),
+  saveKey: (payload) => ipcRenderer.send("home:cloud-key-save", payload),
+  removeKey: () => ipcRenderer.send("home:cloud-key-remove", {}),
+  onCloudState: (callback) => {
+    ipcRenderer.on("home:cloud-state", (_event, state: CloudMainToPage["home:cloud-state"]) => callback(state));
+  },
+};
+contextBridge.exposeInMainWorld("jevCloud", cloud);

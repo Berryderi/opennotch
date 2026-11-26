@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { type CloudModelId, DEFAULT_CLOUD_MODEL, isCloudModel } from "./agent/claudeModels";
 import type { Logger } from "./log";
 import { currentPlatform, type Platform } from "./platform";
 import type { Entry } from "./types";
@@ -33,6 +34,12 @@ export const CONTROL_IDLE_DEFAULT_MS: Record<ControlModeSetting, number> = { voi
 const DEFAULT_VOICE_AI_MODEL = "qwen3:8b";
 const DEFAULT_VOICE_AI_PORT = 11434;
 const MAX_PORT = 65_535;
+
+/** Which AI picks the PC agent's calls: the local model, or Claude on Andrei's own key (brief cloud-brain, 2026-11-25). */
+export type AgentBrainSetting = "local" | "claude";
+const AGENT_BRAINS: readonly string[] = ["local", "claude"] satisfies AgentBrainSetting[];
+/** Andrei sets the cap; one dollar is many hundreds of Haiku requests. */
+const DEFAULT_CLOUD_DAILY_USD = 1;
 
 export interface Website {
   name: string;
@@ -70,6 +77,15 @@ export interface Config {
   voiceAgent: boolean;
   /** The PC agent may offer run_command (always behind "confirm"). Off by default until the rest has been tried. */
   voiceAgentCommands: boolean;
+  /**
+   * "claude": the agent's calls are picked by Claude through the API, only while a key is saved (home window);
+   * without one, the local model. "local" (the default): everything stays on this PC.
+   */
+  voiceAgentBrain: AgentBrainSetting;
+  /** The Claude model for the cloud brain: one of CLOUD_MODELS. */
+  voiceAgentCloudModel: CloudModelId;
+  /** Past this many dollars of cloud use in a day, the rest of the day uses the local model. */
+  voiceAgentCloudDailyUsd: number;
   /** Chrome profile folder or display name → nicknames; the first nickname becomes the label. */
   chromeProfiles: Record<string, string[]>;
   /** Profiles (folder, display name or nickname) offered when a website names none; empty = all. */
@@ -94,6 +110,9 @@ export function defaultConfig(platform: Platform, home: string = os.homedir(), u
     voiceAiPort: DEFAULT_VOICE_AI_PORT,
     voiceAgent: true,
     voiceAgentCommands: false,
+    voiceAgentBrain: "local",
+    voiceAgentCloudModel: DEFAULT_CLOUD_MODEL,
+    voiceAgentCloudDailyUsd: DEFAULT_CLOUD_DAILY_USD,
     chromeProfiles: {},
     personalProfiles: [],
     websites: [
@@ -211,6 +230,19 @@ function withValidVoiceKeys(config: Config, defaults: Config, log: Logger): Conf
     log.warn("config_value_invalid", { key: "voiceAgentCommands" });
     out.voiceAgentCommands = defaults.voiceAgentCommands;
   }
+  if (typeof out.voiceAgentBrain !== "string" || !AGENT_BRAINS.includes(out.voiceAgentBrain)) {
+    // Local: a value nobody meant must never send anything off the PC.
+    log.warn("config_value_invalid", { key: "voiceAgentBrain" });
+    out.voiceAgentBrain = "local";
+  }
+  if (!isCloudModel(out.voiceAgentCloudModel)) {
+    log.warn("config_value_invalid", { key: "voiceAgentCloudModel" });
+    out.voiceAgentCloudModel = defaults.voiceAgentCloudModel;
+  }
+  if (typeof out.voiceAgentCloudDailyUsd !== "number" || !Number.isFinite(out.voiceAgentCloudDailyUsd) || out.voiceAgentCloudDailyUsd < 0) {
+    log.warn("config_value_invalid", { key: "voiceAgentCloudDailyUsd" });
+    out.voiceAgentCloudDailyUsd = defaults.voiceAgentCloudDailyUsd;
+  }
   if (out.voiceWakeWord !== undefined && (typeof out.voiceWakeWord !== "string" || out.voiceWakeWord.trim() === "")) {
     log.warn("config_value_invalid", { key: "voiceWakeWord" });
     delete out.voiceWakeWord;
@@ -240,7 +272,7 @@ export function controlIdleMs(config: Config): number {
 }
 
 /** The keys a fresh install leaves out of config.json: the defaults apply without being written, so a later default change reaches everyone who never set them. */
-const UNWRITTEN_DEFAULT_KEYS = ["voiceAi", "voiceAiModel", "voiceAiPort", "voiceAgent", "voiceAgentCommands"] as const;
+const UNWRITTEN_DEFAULT_KEYS = ["voiceAi", "voiceAiModel", "voiceAiPort", "voiceAgent", "voiceAgentCommands", "voiceAgentBrain", "voiceAgentCloudModel", "voiceAgentCloudDailyUsd"] as const;
 
 export function loadConfig(dir: string, log: Logger, platform: Platform = currentPlatform()): LoadedConfig {
   const home = os.homedir();

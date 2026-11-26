@@ -1,5 +1,6 @@
 // The home window's page: shows what main sends and turns clicks into messages. No logic that decides anything lives
 // here; main re-validates every message. Text is set with textContent only.
+import { setupCloud } from "./cloud";
 import { formatHotkey, statusRows, type HomeBridge, type HomeSection, type HomeState, type StatusRow } from "../core/control/homeProtocol";
 
 declare global {
@@ -172,4 +173,5 @@ if (!bridge) {
   });
 
   if (location.hash === "#help") showSection("help");
+  setupCloud();
 }

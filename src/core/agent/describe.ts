@@ -286,7 +286,19 @@ export type DeclineReason = "no" | "timeout" | "too_long" | "unshowable";
  */
 export function resultPill(
   result: { outcome: AgentOutcome; answer?: string; steps: readonly AgentStep[] },
-  opts: { stoppedBy?: "voice" | "mouse"; declined?: DeclineReason } = {},
+  opts: { stoppedBy?: "voice" | "mouse"; declined?: DeclineReason; note?: string } = {},
+): ResultPill {
+  const { note } = opts;
+  if (note === undefined) return pillFor(result, opts);
+  // The brain's note (brainSwitch.ts): why the cloud failed replaces "the local AI didn't answer"; any other note comes first.
+  if (result.outcome === "brain_failed") return withRan(oneLine(note), "warn", result.steps);
+  const pill = pillFor(result, opts);
+  return { text: cutAtWord(`${oneLine(note)}. ${pill.text}`, MAX_LONG_PILL_CHARS), tone: pill.tone, long: true };
+}
+
+function pillFor(
+  result: { outcome: AgentOutcome; answer?: string; steps: readonly AgentStep[] },
+  opts: { stoppedBy?: "voice" | "mouse"; declined?: DeclineReason },
 ): ResultPill {
   const { steps } = result;
   switch (result.outcome) {

@@ -35,15 +35,21 @@ const CANT_SHOW: Readonly<Record<"too_long" | "unshowable", string>> = {
 };
 const callKey = (call: ToolCall): string => JSON.stringify([call.name, call.args]);
 
+/**
+ * The agent's brain. takeNote: a line for the request that just ended (the cloud brain's "used the local model" or
+ * why the cloud failed), shown with its pill; read once, at the end.
+ */
+export type AgentBrain = ToolBrain & { takeNote?(): string | null };
+
 /** What main gives the voice controller to run the agent (VoiceControllerDeps.agent). */
 export interface VoiceAgentDeps {
-  brain: ToolBrain;
+  brain: AgentBrain;
   /** The tool runners for one voice session, on its control helper. */
   slots(helper: ControlHelper, executor: Executor): AgentSlots;
 }
 
 export interface AgentDriverPorts {
-  brain: ToolBrain;
+  brain: AgentBrain;
   /** The runners, and the act runner's start-of-request call (newRequest clears its window pin). */
   slots: AgentSlots;
   helper: Pick<ControlHelperPort, "windows" | "pointer">;
@@ -236,7 +242,8 @@ export class AgentDriver {
   private finish(req: Request, result: AgentResult): void {
     const ran = result.steps.filter((s) => s.status === "ran").length;
     this.ports.log.info("voice_agent", { outcome: result.outcome, calls: result.steps.length, ran, asked: req.asked, approved: req.approved, ms: this.ports.now() - req.started });
-    const pill = resultPill(result, req.declined ? { declined: req.declined } : {});
+    const note = this.ports.brain.takeNote?.() ?? null;
+    const pill = resultPill(result, { ...(req.declined ? { declined: req.declined } : {}), ...(note !== null ? { note } : {}) });
     this.ports.finished({ ...pill, ms: readingMs(pill.text) });
   }
 

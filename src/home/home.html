@@ -58,10 +58,31 @@
           <input id="ai-switch" class="switch" type="checkbox" role="switch" disabled />
           <label for="ai-switch">
             <span class="switch-title">Use the AI helper for other requests</span>
-            <span class="muted small">It runs on this PC, so nothing you say or see leaves it.</span>
+            <span id="ai-privacy" class="muted small">It runs on this PC, so nothing you say or see leaves it.</span>
           </label>
         </div>
         <p class="muted small">The microphone, and the camera in head mode, are on only while this is turned on.</p>
+      </section>
+
+      <section id="cloud" class="block" aria-labelledby="cloud-title">
+        <h2 id="cloud-title">Claude for the agent (optional)</h2>
+        <p class="muted">Off unless you save your own Claude API key and turn it on. The local AI stays the default.</p>
+        <p id="cloud-leaves" class="small"></p>
+        <div class="switch-row">
+          <input id="cloud-switch" class="switch" type="checkbox" role="switch" aria-describedby="cloud-switch-note" disabled />
+          <label for="cloud-switch">
+            <span class="switch-title">Use Claude for requests the agent handles</span>
+            <span id="cloud-switch-note" class="muted small">Loading…</span>
+          </label>
+        </div>
+        <form id="cloud-form" class="key-row" autocomplete="off">
+          <label for="cloud-key" class="key-label">Claude API key</label>
+          <input id="cloud-key" class="key-input" type="password" autocomplete="off" spellcheck="false" aria-describedby="cloud-status" />
+          <button id="cloud-save" class="link-button" type="submit">Save</button>
+          <button id="cloud-remove" class="link-button" type="button" disabled>Remove</button>
+        </form>
+        <p id="cloud-status" class="small" role="status" aria-live="polite"></p>
+        <p id="cloud-spend" class="muted small"></p>
       </section>
 
       <section id="help" class="block" aria-labelledby="help-title" tabindex="-1">

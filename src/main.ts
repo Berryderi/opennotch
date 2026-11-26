@@ -1,4 +1,4 @@
-import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, powerMonitor, screen, session, shell, Tray, utilityProcess, type NativeImage } from "electron";
+import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, powerMonitor, safeStorage, screen, session, shell, Tray, utilityProcess, type NativeImage } from "electron";
 import { existsSync, writeFileSync } from "node:fs";
 import { lstat } from "node:fs/promises";
 import os from "node:os";
@@ -8,7 +8,7 @@ import { buildCatalog } from "./core/catalog";
 import { findBrowser } from "./core/catalog/chrome";
 import { CatalogIndex, toWire } from "./core/catalogIndex";
 import { appDataDir, controlIdleMs, controlMode, gazeIdleMs, loadConfig, saveConfigPatch, type Config } from "./core/config";
-import { OllamaBrain, ollamaUrlAllowed } from "./core/control/brain";
+import { OllamaBrain } from "./core/control/brain";
 import { controlHelperScript } from "./core/control/helper";
 import type { OpenResult } from "./core/control/executor";
 import { decideOpen } from "./core/control/openChoice";
@@ -18,7 +18,13 @@ import { numberScreens, type ScreenInfo } from "./core/control/screens";
 import { loadLlamaEmbedder } from "./core/llamaEmbedder";
 import { type Embedder, LocalJudge, VectorCache } from "./core/localJudge";
 import { MATCH_MODEL, matchModelDir, matchModelFile } from "./core/matchModel";
-import { guardedFetch, hostOf, localPageUrl, pinnedModelUrl } from "./core/netGuard";
+import { guardedFetch, hostOf, localPageUrl, mainUrlAllowed } from "./core/netGuard";
+import { CloudKeyStore } from "./core/cloudKey";
+import { type CloudChoice, SwitchingBrain } from "./core/agent/brainSwitch";
+import { ClaudeToolBrain, claudeMessages } from "./core/agent/claudeToolBrain";
+import { CloudSpend } from "./core/agent/cloudSpend";
+import { AGENT_LIMITS } from "./core/agent/loop";
+import type { CloudNotice, CloudState } from "./home/cloudProtocol";
 import { calibrationFile, loadCalibration, saveCalibration } from "./core/gaze/calibration";
 import { cursorCalibrationFile, loadCursorCalibration, saveCursorCalibration } from "./core/gaze/cursorCalibration";
 import { cursorHelperScript } from "./core/gaze/cursorHelper";
@@ -292,8 +298,17 @@ async function start(): Promise<void> {
   const words = WordStore.load(path.join(dataDir, "words.json"), log);
   // Requests from the main process go through here, and only the pinned model files pass. The global
   // fetch is replaced too, so code that calls fetch() directly is checked as well.
-  // The local AI's loopback address passes too, only while voiceAi is on and only on the configured port.
-  const netFetch = guardedFetch((url) => pinnedModelUrl(url) || (config.voiceAi && ollamaUrlAllowed(url, config.voiceAiPort)), log, globalThis.fetch.bind(globalThis));
+  // The local AI's loopback address passes too, only while voiceAi is on and only on the configured port; and the
+  // Claude Messages endpoint, only while the cloud brain is on (chosen in the home window and a key saved).
+  // The Claude API key: encrypted with Windows (safeStorage, DPAPI) in the data folder, never in config.json or a log.
+  const cloudKey = new CloudKeyStore(
+    path.join(dataDir, "claude-key.bin"),
+    { available: () => safeStorage.isEncryptionAvailable(), encrypt: (text) => safeStorage.encryptString(text), decrypt: (data) => safeStorage.decryptString(data) },
+    log,
+  );
+  const cloudSpend = CloudSpend.load(path.join(dataDir, "cloud-spend.json"), log, Date.now);
+  const cloudBrainOn = (): boolean => config.voiceAi && config.voiceAgent && config.voiceAgentBrain === "claude" && cloudKey.has();
+  const netFetch = guardedFetch((url) => mainUrlAllowed(url, { voiceAi: config.voiceAi, voiceAiPort: config.voiceAiPort, cloudBrain: cloudBrainOn() }), log, globalThis.fetch.bind(globalThis));
   globalThis.fetch = netFetch;
   // Decides on the device; nothing about the user is sent anywhere.
   const judge = new LocalJudge(localEmbedder(dataDir, netFetch, log), VectorCache.load(path.join(matchModelDir(dataDir), "vectors.json"), log), log);
@@ -562,15 +577,52 @@ async function start(): Promise<void> {
     music: app.getPath("music"),
     videos: app.getPath("videos"),
   });
-  /** The PC agent for voice control: config voiceAgent (on by default) and the local AI on. Read at each turn-on. */
-  const voiceAgent = (): VoiceAgentDeps | null => {
-    if (!config.voiceAi || !config.voiceAgent) return null;
+  const localAgentBrain = (): OllamaToolBrain => {
     const key = `${config.voiceAiPort}/${config.voiceAiModel}`;
     if (agentBrain?.key !== key) {
       agentBrain = { key, value: new OllamaToolBrain({ port: config.voiceAiPort, model: config.voiceAiModel, fetch: netFetch, timeoutMs: BRAIN_TIMEOUT_MS, log, now: Date.now }) };
     }
+    return agentBrain.value;
+  };
+  /** Bumped when the key is saved or removed, so the cloud brain is rebuilt with the new one. */
+  let cloudKeyVersion = 0;
+  let cloudBrain: { key: string; value: ClaudeToolBrain } | null = null;
+  /** The cloud brain for this request, or why the local model answers (brief cloud-brain). Read at each request. */
+  const cloudChoice = (): CloudChoice => {
+    if (!cloudBrainOn()) return config.voiceAgentBrain === "claude" && !cloudKey.has() ? { off: "no_key" } : { off: "setting" };
+    const apiKey = cloudKey.read();
+    if (apiKey === null) return { off: "no_key" };
+    const key = `${config.voiceAgentCloudModel}/${cloudKeyVersion}`;
+    if (cloudBrain?.key !== key) {
+      cloudBrain = {
+        key,
+        value: new ClaudeToolBrain({
+          messages: claudeMessages(apiKey, netFetch),
+          model: config.voiceAgentCloudModel,
+          timeoutMs: AGENT_LIMITS.maxMs,
+          log,
+          now: Date.now,
+          spent: (usd) => {
+            cloudSpend.add(usd);
+            pushCloud();
+          },
+        }),
+      };
+    }
+    return { brain: cloudBrain.value };
+  };
+  const agentBrainSwitch = new SwitchingBrain({
+    local: { next: (req) => localAgentBrain().next(req) },
+    cloud: cloudChoice,
+    spend: cloudSpend,
+    dailyUsd: () => config.voiceAgentCloudDailyUsd,
+    log,
+  });
+  /** The PC agent for voice control: config voiceAgent (on by default) and the local AI on. Read at each turn-on. */
+  const voiceAgent = (): VoiceAgentDeps | null => {
+    if (!config.voiceAi || !config.voiceAgent) return null;
     return {
-      brain: agentBrain.value,
+      brain: agentBrainSwitch,
       // One set of runners per voice session, on its helper and its own executor (risky-click confirm and stop).
       slots: (helper, executor) =>
         appSlots({
@@ -727,7 +779,23 @@ async function start(): Promise<void> {
     platformSupported: platform === "win32",
   });
   const home = createHomeWindow({ log, onClosed: () => {} });
-  const pushHome = (): void => home.send(homeState());
+  /** The cloud brain section's state: whether a key is saved, never the key. `notice` answers a Save or Remove once. */
+  const cloudState = (notice: CloudNotice | null = null): CloudState => ({
+    brain: config.voiceAgentBrain,
+    hasKey: cloudKey.has(),
+    canStore: safeStorage.isEncryptionAvailable(),
+    model: config.voiceAgentCloudModel,
+    spentUsd: cloudSpend.today(),
+    dailyUsd: config.voiceAgentCloudDailyUsd,
+    notice,
+  });
+  function pushCloud(notice: CloudNotice | null = null): void {
+    home.sendCloud(cloudState(notice));
+  }
+  const pushHome = (): void => {
+    home.send(homeState());
+    pushCloud();
+  };
   /** Looks up whether the local AI is usable, for the home window's row. Never blocks a command. */
   const refreshAi = (): void => {
     const ai = voiceBrain();
@@ -771,6 +839,17 @@ async function start(): Promise<void> {
     startVoiceDownload().catch(() => {}); // startVoiceDownload has logged the failure; the row goes back to "missing".
   });
   home.on("home:open-settings", () => void shell.openPath(loaded.file));
+  home.onCloud("home:cloud-set", ({ enabled }) => saveSetting({ voiceAgentBrain: enabled ? "claude" : "local" }));
+  home.onCloud("home:cloud-key-save", ({ key }) => {
+    const result = cloudKey.save(key);
+    if (result === "saved") cloudKeyVersion += 1;
+    pushCloud(result);
+  });
+  home.onCloud("home:cloud-key-remove", () => {
+    const removed = cloudKey.remove();
+    cloudKeyVersion += 1;
+    pushCloud(removed ? "removed" : "failed");
+  });
 
   /** The mode turned on or off, or a setting changed: the tray and the home window follow. */
   function controlChanged(): void {
