@@ -143,6 +143,12 @@ mode), when the PC locks, or when the screens change. When it turns on, each scr
 **screen 1 is your main display**, the others follow left to right. A pill at the top of the main screen shows that
 it is listening, what it heard, what it is doing, and why something was refused.
 
+**One button:** `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\make-voice-shortcut.ps1` puts a
+**Jev Voice** shortcut on the Desktop and in the Start menu. Clicking it starts the launcher with `--voice` (or reaches
+the one already running): voice control becomes the mode and turns on (a click while it is on leaves it on). With the
+local AI on and Ollama not answering on port 11434, it first starts the installed Ollama app
+(`%LOCALAPPDATA%\Programs\Ollama\ollama app.exe`, nothing else) and waits up to 20 seconds for it.
+
 #### Voice control: what you can say (both modes)
 
 | Say | Does |

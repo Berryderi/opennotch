@@ -1,5 +1,5 @@
 import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, powerMonitor, screen, session, shell, Tray, utilityProcess, type NativeImage } from "electron";
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { lstat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -39,6 +39,7 @@ import { WordStore } from "./core/wordStore";
 import { Resolver } from "./core/resolver";
 import type { LaunchOutcome, LaunchRequest, ResolveReply, VoiceStatus } from "./core/types";
 import { MAX_LISTEN_MS, MODEL_LOAD_FAILED, SAMPLE_RATE, VoiceEngine, type WorkerHandle } from "./core/voice";
+import { ensureOllama, ollamaAppFile, VOICE_FLAG } from "./core/voiceButton";
 import { downloadModel, modelReady, removeCorruptFiles, voiceModelDir, type VoiceModel } from "./core/voiceModel";
 import { agentReadTools } from "./control/agentReadTools";
 import type { UserFolders } from "./core/agent/actPaths";
@@ -392,7 +393,9 @@ async function start(): Promise<void> {
   // `electron <repo> --toggle` (set up by scripts/setup-linux.sh) and lands in second-instance below.
   const hotkeyOk = platform === "win32" ? globalShortcut.register(config.hotkey, toggle) : null;
   if (hotkeyOk === false) log.error("hotkey_unavailable", { hotkey: config.hotkey });
-  app.on("second-instance", (_event, argv) => (argv.includes(HOME_FLAG) ? showHome() : toggle()));
+  // Set once voice control exists, further down.
+  let onVoiceFlag = (): void => {};
+  app.on("second-instance", (_event, argv) => (argv.includes(VOICE_FLAG) ? onVoiceFlag() : argv.includes(HOME_FLAG) ? showHome() : toggle()));
   app.on("will-quit", () => globalShortcut.unregisterAll());
 
   ipcMain.handle("resolve", async (_event, id: number, text: string): Promise<ResolveReply> => {
@@ -815,8 +818,44 @@ async function start(): Promise<void> {
   log.info("started", { platform, hotkey: config.hotkey, hotkeyOk, gazeHotkeyOk, gazeMode: config.gazeMode, controlMode: controlMode(config), browser: browser?.name ?? null, aimTest });
   // Control modes are Windows-only for now (see the tray item).
   if (aimTest && platform === "win32") gaze.toggle();
-  // First start (no mode chosen yet), or asked for: the home window.
-  if (process.argv.includes(HOME_FLAG) || (platform === "win32" && !aimTest && config.controlMode === undefined)) showHome();
+  /**
+   * The "Jev Voice" shortcut: voice control on (chosen as the mode if it was not), with Ollama started first if it is
+   * not running. Already on: left on. A second click while this runs is ignored.
+   */
+  let voiceStarting = false;
+  const startVoiceFromShortcut = async (): Promise<void> => {
+    if (platform !== "win32" || aimTest || voiceStarting) return;
+    voiceStarting = true;
+    try {
+      if (controlMode(config) !== "voice" && gaze.on) gaze.stop();
+      if (config.controlMode !== "voice") saveSetting({ controlMode: "voice" });
+      const ai = voiceBrain();
+      if (ai) {
+        const outcome = await ensureOllama({
+          reachable: async () => {
+            const status = await ai.status();
+            return status.ok || status.reason !== "unreachable";
+          },
+          appExists: (file) => existsSync(file),
+          spawn: (file) => spawnDetached({ file, args: [] }, () => log.error("voice_shortcut_ai_spawn_failed", {})),
+          sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+          onStarting: () => tray.displayBalloon({ title: "Voice control", content: "Starting the local AI. Voice control turns on in a few seconds." }),
+          appFile: ollamaAppFile(),
+          port: config.voiceAiPort,
+        });
+        log.info("voice_shortcut_ai", { outcome });
+      }
+      if (!gaze.on) gaze.toggle();
+    } catch (err) {
+      log.error("voice_shortcut_failed", { error: String(err) });
+    } finally {
+      voiceStarting = false;
+    }
+  };
+  onVoiceFlag = () => void startVoiceFromShortcut();
+  if (process.argv.includes(VOICE_FLAG)) onVoiceFlag();
+  // First start (no mode chosen yet), or asked for: the home window. The voice shortcut chooses the mode itself.
+  else if (process.argv.includes(HOME_FLAG) || (platform === "win32" && !aimTest && config.controlMode === undefined)) showHome();
 }
 
 /**
