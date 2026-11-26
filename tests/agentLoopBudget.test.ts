@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { AGENT_HISTORY_CHARS, AGENT_RESULT_CHARS, CHARS_PER_TOKEN, fitHistory, historyBudget, historyChars, LEFT_OUT, MIN_HISTORY_CHARS, TEMPLATE_TOKENS, toolListChars } from "../src/core/agent/budget";
 import { type AgentMessage, type AgentPorts, type BrainTurn, runAgent, type ToolBrain } from "../src/core/agent/loop";
 import { AGENT_CONTEXT_TOKENS, MAX_REPLY_TOKENS } from "../src/core/agent/ollamaToolBrain";
-import { TOOLS } from "../src/core/agent/tools";
+import { CLOUD_ONLY_TOOLS, TOOLS } from "../src/core/agent/tools";
 
 const sys: AgentMessage = { role: "system", content: "S".repeat(1500) };
 const user: AgentMessage = { role: "user", content: "Request: summarize my notes\n\nThe PC right now:\n" + "W".repeat(2500) };
@@ -18,7 +18,9 @@ describe("context budget", () => {
     expect(toolListChars(TOOLS)).toBe(JSON.stringify(TOOLS.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.params } }))).length);
     // Any offered list: the whole one, one group, none (more-tools: 23 tools filled the context; 35 overflow it).
     for (const tools of [TOOLS, TOOLS.slice(0, 5), []]) {
-      const fits = Math.ceil(toolListChars(tools) / CHARS_PER_TOKEN) + Math.ceil(historyBudget(tools) / CHARS_PER_TOKEN) + MAX_REPLY_TOKENS + TEMPLATE_TOKENS;
+      // The local model is sent the list without the cloud-only tools (SwitchingBrain).
+      const sent = tools.filter((t) => !CLOUD_ONLY_TOOLS.includes(t.name));
+      const fits = Math.ceil(toolListChars(sent) / CHARS_PER_TOKEN) + Math.ceil(historyBudget(tools) / CHARS_PER_TOKEN) + MAX_REPLY_TOKENS + TEMPLATE_TOKENS;
       expect(fits, `${tools.length} tools`).toBeLessThanOrEqual(AGENT_CONTEXT_TOKENS);
     }
   });

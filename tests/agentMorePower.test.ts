@@ -7,7 +7,7 @@ import { moreSetup, tryCall } from "./agentMoreSetup";
 function power(ok = true) {
   const asked: string[] = [];
   const setup = moreSetup({
-    helper: { move: async () => ({ ok: false, reason: "blocked" }), media: async () => ({ ok: true }), power: async (a) => (asked.push(`helper:${a}`), ok ? { ok: true } : { ok: false, reason: "blocked" }) },
+    helper: { windows: async () => [], move: async () => ({ ok: false, reason: "blocked" }), media: async () => ({ ok: true }), power: async (a) => (asked.push(`helper:${a}`), ok ? { ok: true } : { ok: false, reason: "blocked" }) },
     shutdown: async (restart) => (asked.push(restart ? "shutdown:restart" : "shutdown:off"), ok),
   });
   return { ...setup, asked };

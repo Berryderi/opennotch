@@ -37,7 +37,7 @@ function files(over: Parameters<typeof moreSetup>[0] = {}) {
   const moves: [string, string][] = [];
   const setup = moreSetup({
     folders: () => folders,
-    helper: {
+    helper: { windows: async () => [],
       media: async () => ({ ok: true }), power: async () => ({ ok: true }),
       move: async (from, to) => {
         moves.push([from, to]);
@@ -181,9 +181,9 @@ describe("rename_file (undoable)", () => {
   });
 
   it("passes on the helper's refusal, and checks the new name is there", async () => {
-    const refused = files({ helper: { media: async () => ({ ok: true }), power: async () => ({ ok: true }), move: async () => ({ ok: false, reason: "blocked" }) } });
+    const refused = files({ helper: { windows: async () => [], media: async () => ({ ok: true }), power: async () => ({ ok: true }), move: async () => ({ ok: false, reason: "blocked" }) } });
     expect(await refused.run("rename_file", { path: inDocs("list.txt"), name: "x" })).toEqual({ ok: false, reason: "Windows refused: the item may be open in an app, or be a link." });
-    const lying = files({ helper: { media: async () => ({ ok: true }), power: async () => ({ ok: true }), move: async () => ({ ok: true }) } });
+    const lying = files({ helper: { windows: async () => [], media: async () => ({ ok: true }), power: async () => ({ ok: true }), move: async () => ({ ok: true }) } });
     expect(await lying.run("rename_file", { path: inDocs("list.txt"), name: "x" })).toEqual({ ok: false, reason: "Windows said it was done, but nothing has the new name." });
   });
 

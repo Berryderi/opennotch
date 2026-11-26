@@ -15,7 +15,13 @@ import type { ToolSpec } from "./tools";
 /** The most characters one tool result may hand the model: about 1000 tokens, so a few results fit qwen3:8b's context. */
 export const TOOL_TEXT_CAP = 4000;
 
-export type ToolResult = { ok: true; text: string } | { ok: false; reason: string };
+/** A picture a tool hands the model (look_at_screen): base64, in memory only, never written to disk or logged. */
+export interface ToolImage {
+  mediaType: "image/jpeg" | "image/png";
+  base64: string;
+}
+
+export type ToolResult = { ok: true; text: string; image?: ToolImage } | { ok: false; reason: string };
 /** What the agent loop calls. `args` is the model's JSON, unchecked. */
 export type ToolRunner = (name: string, args: unknown) => Promise<ToolResult>;
 

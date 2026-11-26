@@ -5,7 +5,7 @@
 import type { Logger } from "../log";
 import { CloudBrainError, type CloudFailure } from "./claudeToolBrain";
 import type { AgentMessage, BrainTurn, ToolBrain } from "./loop";
-import type { ToolSpec } from "./tools";
+import { CLOUD_ONLY_TOOLS, type ToolSpec } from "./tools";
 
 /** The cloud brain to use now, or why there is none. */
 export type CloudChoice = { brain: ToolBrain } | { off: "setting" | "no_key" };
@@ -32,12 +32,17 @@ export interface SwitchingBrainDeps {
 
 export class SwitchingBrain implements ToolBrain {
   private current: ToolBrain | null = null;
-  private onCloud = false;
+  private cloudNow = false;
   private note: string | null = null;
   private noKeyNoted = false;
   private limitNotedDay: string | null = null;
 
   constructor(private readonly deps: SwitchingBrainDeps) {}
+
+  /** Whether the cloud brain answers the request now (look_at_screen's runner asks before it takes a picture). */
+  get onCloud(): boolean {
+    return this.cloudNow;
+  }
 
   /** The note for the request that just ended, once. */
   takeNote(): string | null {
@@ -49,12 +54,13 @@ export class SwitchingBrain implements ToolBrain {
   async next(req: { messages: readonly AgentMessage[]; tools: readonly ToolSpec[] }): Promise<BrainTurn> {
     const fresh = !req.messages.some((m) => m.role === "assistant");
     if (fresh || this.current === null) this.choose();
-    else if (this.onCloud && this.overLimit()) this.toLocal();
+    else if (this.cloudNow && this.overLimit()) this.toLocal();
     const brain = this.current!;
     try {
-      return await brain.next(req);
+      // The local model is never shown a cloud-only tool, so it can't even name one.
+      return await brain.next(this.cloudNow ? req : { ...req, tools: req.tools.filter((t) => !CLOUD_ONLY_TOOLS.includes(t.name)) });
     } catch (err) {
-      if (this.onCloud && err instanceof CloudBrainError) this.note = BRAIN_NOTES[err.failure];
+      if (this.cloudNow && err instanceof CloudBrainError) this.note = BRAIN_NOTES[err.failure];
       throw err;
     }
   }
@@ -94,6 +100,6 @@ export class SwitchingBrain implements ToolBrain {
 
   private use(brain: ToolBrain, cloud: boolean): void {
     this.current = brain;
-    this.onCloud = cloud;
+    this.cloudNow = cloud;
   }
 }

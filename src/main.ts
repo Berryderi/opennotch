@@ -23,6 +23,8 @@ import { guardedFetch, hostOf, localPageUrl, mainUrlAllowed } from "./core/netGu
 import { CloudKeyStore } from "./core/cloudKey";
 import { type CloudChoice, SwitchingBrain } from "./core/agent/brainSwitch";
 import { ClaudeToolBrain, claudeMessages } from "./core/agent/claudeToolBrain";
+import { fitLongEdge } from "./core/agent/look";
+import type { ToolImage } from "./core/agent/readTools";
 import { CloudSpend } from "./core/agent/cloudSpend";
 import { AGENT_LIMITS } from "./core/agent/loop";
 import type { CloudNotice, CloudState } from "./home/cloudProtocol";
@@ -30,7 +32,7 @@ import { calibrationFile, loadCalibration, saveCalibration } from "./core/gaze/c
 import { cursorCalibrationFile, loadCursorCalibration, saveCursorCalibration } from "./core/gaze/cursorCalibration";
 import { cursorHelperScript } from "./core/gaze/cursorHelper";
 import type { CursorMainToPage, CursorPageToMain } from "./core/gaze/cursorProtocol";
-import { layoutFrom, toRect, type Layout } from "./core/gaze/displays";
+import { layoutFrom, toRect, type Layout, type Rect } from "./core/gaze/displays";
 import { desktopIconsScript, readDesktopIcons, toPrimaryWindow } from "./core/gaze/icons";
 import type { KeywordSet, KwsWorkerHandle } from "./core/gaze/keyword";
 import { gazeMenuItems, type ControlKind } from "./core/gaze/menu";
@@ -89,6 +91,8 @@ const VOICE_TIMEOUT_MS = 30_000;
 /** Slack over the bar's own cap before a recording is refused as malformed. */
 const VOICE_SLACK_MS = 5_000;
 const MS_PER_SECOND = 1000;
+/** look_at_screen's JPEG quality: screen text stays sharp, and a picture is a few hundred KB, not megabytes of PNG. */
+const LOOK_JPEG_QUALITY = 85;
 const MAX_VOICE_SAMPLES = ((MAX_LISTEN_MS + VOICE_SLACK_MS) / MS_PER_SECOND) * SAMPLE_RATE;
 const PERCENT = 100;
 /** The first request after Ollama loads the model from disk takes several seconds; a stuck one is given up after this. */
@@ -198,6 +202,30 @@ function gazeController(
 /** Every display in physical and DIP pixels. Electron's nativeOrigin is X11-only, so the physical rectangles come from dipToScreenRect. */
 function currentLayout(): Layout {
   return layoutFrom(screen.getAllDisplays(), screen.getPrimaryDisplay().id, (bounds) => screen.dipToScreenRect(null, bounds));
+}
+
+/** One screen's picture at its own size (physical px), so it is neither cut nor scaled up; null when Windows gives none. */
+async function screenPicture(shown: ScreenInfo): Promise<NativeImage | null> {
+  const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: shown.bounds.w, height: shown.bounds.h } });
+  const source = sources.find((s) => s.display_id === String(shown.id));
+  return source && !source.thumbnail.isEmpty() ? source.thumbnail : null;
+}
+
+/**
+ * look_at_screen's picture: the screen, or the window's part of it, scaled to LOOK_MAX_EDGE, as JPEG in memory.
+ * Never written to disk or logged. The crop is in the screen's pixels, scaled to the picture Windows gave.
+ */
+async function lookPicture(shown: ScreenInfo, crop: Rect | null): Promise<ToolImage | null> {
+  let picture = await screenPicture(shown);
+  if (!picture) return null;
+  if (crop) {
+    const scale = picture.getSize().width / shown.bounds.w;
+    picture = picture.crop({ x: Math.round(crop.x * scale), y: Math.round(crop.y * scale), width: Math.max(1, Math.round(crop.w * scale)), height: Math.max(1, Math.round(crop.h * scale)) });
+  }
+  const size = picture.getSize();
+  const fit = fitLongEdge(size.width, size.height);
+  if (fit.w !== size.width || fit.h !== size.height) picture = picture.resize({ width: fit.w, height: fit.h, quality: "best" });
+  return picture.isEmpty() ? null : { mediaType: "image/jpeg", base64: picture.toJPEG(LOOK_JPEG_QUALITY).toString("base64") };
 }
 
 /** Every display for voice control: screen 1 is the main one, the rest follow left to right. Physical px, like the helper's. */
@@ -679,12 +707,10 @@ async function start(): Promise<void> {
             openSettings: (uri) => shell.openExternal(uri).then(() => true, () => false),
             screens: currentScreens,
             now: () => new Date(),
-            captureScreen: async (shown) => {
-              // One source per call at that screen's own size (physical px), so it is neither cut nor scaled up.
-              const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: shown.bounds.w, height: shown.bounds.h } });
-              const source = sources.find((s) => s.display_id === String(shown.id));
-              return source && !source.thumbnail.isEmpty() ? source.thumbnail.toPNG() : null;
-            },
+            captureScreen: async (shown) => (await screenPicture(shown))?.toPNG() ?? null,
+            // Only while Claude answers this request; the local model is never even shown the tool.
+            cloudBrainAnswering: () => agentBrainSwitch.onCloud,
+            lookAt: lookPicture,
             log,
           }),
           commands: config.voiceAgentCommands,

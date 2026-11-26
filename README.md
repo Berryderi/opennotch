@@ -340,7 +340,10 @@ you (window titles, screen text, file names, a file you asked it to read) goes o
 in the home window. Then, for each request the PC agent handles, these go to Anthropic at
 `https://api.anthropic.com/v1/messages` (the only address added to the allow list, and only while it is on): what you
 said, the titles of your open windows and the screen layout, and whatever the agent reads on screen or in files for
-that request (screen text, file names, a file's text it read), plus the tool list and the agent's rules. Anthropic's
+that request (screen text, file names, a file's text it read), plus the tool list and the agent's rules. When the
+agent looks at the screen (`look_at_screen`, a tool only the cloud brain has), a picture of that screen or of the active
+window goes too, scaled down to 1568 pixels on its long edge; it is kept in memory for that request only, never
+saved to disk and never logged, and its tokens count in the day's spend like the rest. Anthropic's
 API terms and data retention apply to what it receives. Basic commands, the launcher bar, the planner, the speech model
 and audio still stay on the PC. The logs get only token counts, cost, times and fixed error codes, never the key or
 what was sent.

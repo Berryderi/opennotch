@@ -41,7 +41,7 @@ export interface CloudBridge {
 
 /** What is sent to Anthropic while Claude is on: shown beside the switch. */
 export const CLOUD_LEAVES_TEXT =
-  "When it is on, these go to Anthropic for each request the agent handles: what you said, the titles of your open windows, and whatever the agent reads on screen or in files for that request. Basic commands and everything else stay on this PC.";
+  "When it is on, these go to Anthropic for each request the agent handles: what you said, the titles of your open windows, whatever the agent reads on screen or in files for that request, and a picture of the screen or the active window when the agent looks at it. Basic commands and everything else stay on this PC.";
 
 /** Far longer than any key: anything longer is not one. Its shape is checked in main (cloudKey.ts). */
 const MAX_KEY_CHARS = 1000;

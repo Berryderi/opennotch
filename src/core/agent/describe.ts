@@ -104,6 +104,8 @@ export function describeCall(call: ToolCall): string {
     }
     case "list_timers":
       return "List the timers";
+    case "look_at_screen":
+      return typeof a.screen === "number" ? `Look at screen ${a.screen}` : "Look at the active window";
     case "cancel_timer":
       return a.all === true ? "Cancel every timer" : `Cancel timer ${String(a.id)}`;
     case "open_settings": {
@@ -300,6 +302,7 @@ const WORKING: Record<string, string> = {
   lock_pc: "Locking the PC…",
   power: "Telling Windows…",
   list_timers: "Looking at the timers…",
+  look_at_screen: "Looking at the screen…",
   cancel_timer: "Cancelling a timer…",
   zip: "Zipping…",
   unzip: "Unzipping…",

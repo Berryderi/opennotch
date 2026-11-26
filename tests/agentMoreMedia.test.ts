@@ -7,7 +7,7 @@ import { moreSetup } from "./agentMoreSetup";
 
 function media(reply: { ok: true } | { ok: false; reason: "blocked" } = { ok: true }) {
   const pressed: MediaKey[] = [];
-  const setup = moreSetup({ helper: { move: async () => ({ ok: false, reason: "blocked" }), media: async (key) => (pressed.push(key), reply), power: async () => ({ ok: true }) } });
+  const setup = moreSetup({ helper: { windows: async () => [], move: async () => ({ ok: false, reason: "blocked" }), media: async (key) => (pressed.push(key), reply), power: async () => ({ ok: true }) } });
   return { ...setup, pressed };
 }
 

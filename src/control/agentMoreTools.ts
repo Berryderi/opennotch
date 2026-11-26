@@ -1,5 +1,6 @@
 // The PC agent's added tools (brief more-tools, 2026-11-25): web searches and sites in Chrome, the clipboard,
-// screenshots, notes, copying, renaming and zipping files, media keys, Settings pages, timers and power. One runner
+// screenshots, notes, copying, renaming and zipping files, media keys, Settings pages, timers, power and (Claude
+// brain only) looking at the screen. One runner
 // for all of them, filed by risk class in agentRunner.ts like the others; the loop's confirm gate and send rule
 // (sends.ts) apply before a call gets here, and each tool still enforces its own limits here.
 // Logs: the tool's name, whether it worked and how long it took; never an argument, a path, the clipboard or a note.
@@ -13,9 +14,11 @@ import { type AgentTimers, clockTime, durationWords } from "../core/agent/timers
 import { folderWord, insideOrSame, USER_FOLDER_NAMES, userPath, type InsidePath, type UserFolderName, type UserFolders } from "../core/agent/actPaths";
 import type { ControlHelper, MediaKey } from "../core/control/helper";
 import { FILE_REFUSALS } from "./agentPermTools";
+import type { Rect } from "../core/gaze/displays";
+import { overlaps, windowShot } from "../core/agent/look";
 import type { ScreenInfo } from "../core/control/screens";
 import type { ChromeProfile } from "../core/types";
-import { capText, checkArgs, type ToolResult, type ToolRunner } from "../core/agent/readTools";
+import { capText, checkArgs, type ToolImage, type ToolResult, type ToolRunner } from "../core/agent/readTools";
 import { toolByName } from "../core/agent/tools";
 import { webTarget } from "../core/agent/web";
 import type { Logger } from "../core/log";
@@ -39,7 +42,14 @@ export interface AgentMoreDeps {
   /** A PNG of one whole screen, in memory (Electron's desktopCapturer in the app); null when Windows gives none. */
   captureScreen(screen: ScreenInfo): Promise<Buffer | null>;
   /** The voice session's control helper: rename_file moves through it (it never replaces anything, refuses links), media_key presses through it. */
-  helper: Pick<ControlHelper, "move" | "media" | "power">;
+  helper: Pick<ControlHelper, "move" | "media" | "power" | "windows">;
+  /** Whether the cloud brain answers the request now: look_at_screen takes no picture otherwise. */
+  cloudBrainAnswering(): boolean;
+  /**
+   * One screen (or the part `crop` gives, in its own pixels) as a picture with its long edge at most LOOK_MAX_EDGE,
+   * in memory only (Electron in the app); null when Windows gives none.
+   */
+  lookAt(screen: ScreenInfo, crop: Rect | null): Promise<ToolImage | null>;
   /** Restarts (true) or shuts down (false) through Windows' shutdown.exe, never forcing apps closed. False: it did not start. */
   shutdown(restart: boolean): Promise<boolean>;
   /** The app's timer store (one for the whole app, so a timer outlives a voice session). */
@@ -82,7 +92,7 @@ export function screenshotName(at: Date, screen: number | null): string {
 /** The most set_clipboard puts there: well over what the model writes in one reply (512 tokens). */
 export const MAX_CLIPBOARD_SET = 4000;
 
-export const MORE_READ_TOOLS = ["read_clipboard", "list_timers"] as const;
+export const MORE_READ_TOOLS = ["read_clipboard", "list_timers", "look_at_screen"] as const;
 export const MORE_UNDOABLE_TOOLS = ["search_web", "set_clipboard", "save_screenshot", "write_note", "copy_file", "rename_file", "zip", "unzip", "media_key", "open_settings", "set_timer", "cancel_timer", "lock_pc"] as const;
 export const MORE_PERM_TOOLS = ["power"] as const;
 const MORE_TOOL_NAMES: readonly string[] = [...MORE_READ_TOOLS, ...MORE_UNDOABLE_TOOLS, ...MORE_PERM_TOOLS];
@@ -378,7 +388,35 @@ export function agentMoreTools(deps: AgentMoreDeps): ToolRunner {
     }
   };
 
-  const handlers: Record<string, (args: Record<string, unknown>) => Promise<string>> = {
+  /** look_at_screen { screen? }: a picture for Claude only; never written to disk, never logged. */
+  const lookAtScreen = async (args: Record<string, unknown>): Promise<{ text: string; image: ToolImage }> => {
+    if (!deps.cloudBrainAnswering()) throw new Refusal("look_at_screen works only while the Claude brain answers.");
+    const screens = deps.screens();
+    const windows = await deps.helper.windows();
+    // read_screen's rule: an admin window is never read. The stacking order isn't known, so one that shares any area
+    // with the picture counts, in front or behind (security review); a minimized one shows nothing.
+    const adminOver = (area: Rect): boolean => windows.some((w) => w.elevated && !w.minimized && overlaps(w.rect, area));
+    let target: { screen: ScreenInfo; crop: Rect | null; text: string };
+    if (typeof args.screen === "number") {
+      const screen = screens.find((s) => s.number === args.screen);
+      if (!screen) throw new Refusal(`There is no screen ${String(args.screen)}: this PC has ${screens.length}.`);
+      if (adminOver(screen.bounds)) throw new Refusal(`An admin window is open on screen ${screen.number}: it can't be read. Minimize it, or look at another window.`);
+      target = { screen, crop: null, text: `Here is screen ${screen.number}.` };
+    } else {
+      const front = windows.find((w) => w.foreground && !w.minimized);
+      const shot = front ? windowShot(front.rect, screens) : null;
+      if (!front || !shot) throw new Refusal("No window is active: name a screen instead.");
+      if (front.elevated) throw new Refusal("That is an admin window: it can't be read.");
+      if (adminOver(front.rect)) throw new Refusal("An admin window overlaps the active window: it can't be read. Minimize it first.");
+      target = { ...shot, text: `Here is the active window (${front.process}).` };
+    }
+    const image = await deps.lookAt(target.screen, target.crop);
+    if (!image) throw new Refusal("Windows did not give a picture of that screen.");
+    return { text: target.text, image };
+  };
+
+  const handlers: Record<string, (args: Record<string, unknown>) => Promise<string | { text: string; image: ToolImage }>> = {
+    look_at_screen: lookAtScreen,
     lock_pc: lockPc,
     power: powerAction,
     set_timer: setTimer,
@@ -409,7 +447,8 @@ export function agentMoreTools(deps: AgentMoreDeps): ToolRunner {
       if (!checked.ok) result = checked;
       else {
         try {
-          result = { ok: true, text: capText(await handlers[name]!(checked.args)) };
+          const out = await handlers[name]!(checked.args);
+          result = typeof out === "string" ? { ok: true, text: capText(out) } : { ok: true, text: capText(out.text), image: out.image };
         } catch (err) {
           const told = err instanceof Refusal || err instanceof ZipRefusal;
           result = { ok: false, reason: told ? err.message : "Couldn't do that." };

@@ -7,7 +7,7 @@ import { isKeyChord, type Step } from "../control/steps";
 import { typedPlaceholder, typedTextFromUtterance } from "../control/text";
 import type { Logger } from "../log";
 import { AGENT_RESULT_CHARS, fitHistory, historyBudget } from "./budget";
-import { capText, checkArgs, type ToolRunner } from "./readTools";
+import { capText, checkArgs, type ToolImage, type ToolRunner } from "./readTools";
 import { refusalFor } from "./refuse";
 import { needsConfirm, type ToolSpec, TOOLS } from "./tools";
 
@@ -22,7 +22,8 @@ export type BrainTurn = { call: ToolCall } | { text: string };
 export type AgentMessage =
   | { role: "system" | "user"; content: string }
   | { role: "assistant"; call: ToolCall }
-  | { role: "tool"; name: string; content: string };
+  /** image: look_at_screen's picture; only the cloud brain sends it on (the local one reads content only). */
+  | { role: "tool"; name: string; content: string; image?: ToolImage };
 
 /** A language model with tool calling: the conversation and the tools in, one turn out. Rejects on failure. */
 export interface ToolBrain {
@@ -268,9 +269,9 @@ export async function runAgent(
   const refused = refusalFor(req.say);
   if (refused !== null) return finish("refused", refused);
 
-  const tell = (name: string, content: string): void => {
+  const tell = (name: string, content: string, image?: ToolImage): void => {
     // Tools cap their own text (4,000); the agent keeps less, so several results fit beside the tool list.
-    messages.push({ role: "tool", name, content: capText(content, AGENT_RESULT_CHARS) });
+    messages.push({ role: "tool", name, content: capText(content, AGENT_RESULT_CHARS), ...(image ? { image } : {}) });
   };
 
   for (;;) {
@@ -327,10 +328,12 @@ export async function runAgent(
 
     let shown: string;
     let status: StepStatus;
+    let image: ToolImage | undefined;
     try {
       const result = await ports.run(c.name, c.args);
       status = result.ok ? "ran" : "failed";
       shown = result.ok ? result.text : `error: ${result.reason}`;
+      image = result.ok ? result.image : undefined;
     } catch {
       // The error's own text may hold what was read from the screen or a file: the model gets a fixed line only.
       status = "failed";
@@ -338,6 +341,6 @@ export async function runAgent(
     }
     steps.push({ call: c, status, brainMs });
     log.info("agent_step", { tool: c.name, status, ms: brainMs });
-    tell(c.name, shown);
+    tell(c.name, shown, image);
   }
 }

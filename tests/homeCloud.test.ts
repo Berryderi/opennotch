@@ -30,6 +30,7 @@ describe("home window: cloud brain messages", () => {
     expect(CLOUD_LEAVES_TEXT).toContain("titles of your open windows");
     expect(CLOUD_LEAVES_TEXT).toContain("reads on screen or in files");
     expect(CLOUD_LEAVES_TEXT).toContain("Anthropic");
+    expect(CLOUD_LEAVES_TEXT).toContain("a picture of the screen or the active window when the agent looks at it");
   });
 
   it("never shows the key: only whether one is saved", () => {

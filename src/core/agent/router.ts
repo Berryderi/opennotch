@@ -9,7 +9,8 @@ export const TOOL_GROUPS = {
   files: ["find_files", "read_file", "list_folder", "open", "make_folder", "delete_to_recycle_bin", "move_file", "copy_file", "rename_file", "zip", "unzip"],
   windows: ["list_windows", "focus_window", "window_action", "close_window", "press_keys", "open", "find_apps"],
   typing: ["open", "focus_window", "click", "type_text", "press_keys", "read_screen", "scroll", "find_apps"],
-  screen: ["read_screen", "list_windows", "scroll", "focus_window"],
+  // look_at_screen reaches only the cloud brain (SwitchingBrain): offering it here costs the local model nothing.
+  screen: ["read_screen", "look_at_screen", "list_windows", "scroll", "focus_window"],
   commands: ["run_command"],
   web: ["search_web", "open"],
   clipboard: ["read_clipboard", "set_clipboard", "press_keys"],
@@ -28,7 +29,7 @@ const WORDS: readonly [ToolGroup, RegExp][] = [
   ["facts", /\b(space|disk|storage|memory|ram|cpu|battery|internet|wi-?fi|connected|network|time|date|running|using|slow)\b/],
   ["windows", /\b(windows?|screens?|monitors?|minimi[sz]e|maximi[sz]e|snap|half|close|move|tab|front|apps?|open)\b/],
   ["typing", /\b(type|write|search|look up|find a video|play|pause|click|save|message|enter|press|scroll)\b/],
-  ["screen", /\b(page|says|playing|on (the|my) screen|this|what('s| is) on)\b/],
+  ["screen", /\b(page|says|playing|on (the|my) screen|this|what('s| is) on|look at|see|seeing)\b/],
   ["commands", /\b(command|powershell|terminal|script)\b/],
   ["web", /\b(search|google|look up|go to|websites?|site|browser|chrome|online|web|youtube)\b/],
   ["clipboard", /\b(clipboard|cop(y|ied)|past(e|ed))\b/],

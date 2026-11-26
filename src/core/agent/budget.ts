@@ -3,7 +3,7 @@
 // results are left out until the whole conversation fits; the system prompt and the request are never touched.
 import type { AgentMessage } from "./loop";
 import { AGENT_CONTEXT_TOKENS, MAX_REPLY_TOKENS } from "./ollamaToolBrain";
-import type { ToolSpec } from "./tools";
+import { CLOUD_ONLY_TOOLS, type ToolSpec } from "./tools";
 
 /** A cautious count: English and JSON run about 3.5 to 4 characters a token, so 3 overestimates the tokens. */
 export const CHARS_PER_TOKEN = 3;
@@ -44,7 +44,8 @@ export function fitHistory(messages: readonly AgentMessage[], budget: number): A
     const m = out[i]!;
     if (m.role !== "tool" || m.content.length <= LEFT_OUT.length) continue;
     total -= m.content.length - LEFT_OUT.length;
-    out[i] = { ...m, content: LEFT_OUT };
+    // A picture goes with its text: a left-out result shows nothing of what it was.
+    out[i] = { role: "tool", name: m.name, content: LEFT_OUT };
   }
   return out;
 }
@@ -60,6 +61,8 @@ export function toolListChars(tools: readonly ToolSpec[]): number {
  * tool takes room from the oldest results instead of letting Ollama drop the system prompt.
  */
 export function historyBudget(tools: readonly ToolSpec[]): number {
+  // The local model is never shown a cloud-only tool (SwitchingBrain), and the cloud brain keeps its own history.
+  const local = tools.filter((t) => !CLOUD_ONLY_TOOLS.includes(t.name));
   // One token less: the tool list and the history are each counted rounded up.
-  return Math.min(AGENT_HISTORY_CHARS, ROOM_CHARS - toolListChars(tools) - CHARS_PER_TOKEN);
+  return Math.min(AGENT_HISTORY_CHARS, ROOM_CHARS - toolListChars(local) - CHARS_PER_TOKEN);
 }

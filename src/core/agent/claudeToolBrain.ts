@@ -14,6 +14,7 @@ import { BrainError, type BrainErrorCode } from "../control/brain";
 import type { Logger } from "../log";
 import { type CloudModelId, costUsd } from "./claudeModels";
 import type { AgentMessage, BrainTurn, ToolBrain, ToolCall } from "./loop";
+import type { ToolImage } from "./readTools";
 import type { ToolSpec } from "./tools";
 
 /** Room for a short think plus one call with a 500-character text, or a few sentences of answer. */
@@ -139,7 +140,7 @@ export class ClaudeToolBrain implements ToolBrain {
     if (a.role === "assistant" && result?.role === "tool" && convo?.last && convo.last.call === a.call) {
       const uses = convo.last.content.filter((b): b is Anthropic.ToolUseBlock => b.type === "tool_use");
       const results: Anthropic.ToolResultBlockParam[] = uses.map((u, i) =>
-        i === 0 ? { type: "tool_result", tool_use_id: u.id, content: result.content, is_error: isError(result.content) } : { type: "tool_result", tool_use_id: u.id, content: "error: one tool call per reply: call it again on its own.", is_error: true },
+        i === 0 ? { type: "tool_result", tool_use_id: u.id, content: resultContent(result.content, result.image), is_error: isError(result.content) } : { type: "tool_result", tool_use_id: u.id, content: "error: one tool call per reply: call it again on its own.", is_error: true },
       );
       convo.sent = [...convo.sent, { role: "assistant", content: convo.last.content }, { role: "user", content: results }];
       convo.last = null;
@@ -185,6 +186,15 @@ export class ClaudeToolBrain implements ToolBrain {
 
 const isError = (content: string): boolean => content.startsWith("error:");
 
+/** A result's text, and look_at_screen's picture after it as an image block (sent once, then cached with the rest). */
+function resultContent(text: string, image: ToolImage | undefined): Anthropic.ToolResultBlockParam["content"] {
+  if (!image) return text;
+  return [
+    { type: "text", text },
+    { type: "image", source: { type: "base64", media_type: image.mediaType, data: image.base64 } },
+  ];
+}
+
 function rebuild(messages: readonly AgentMessage[], userText: string): Anthropic.MessageParam[] {
   const out: Anthropic.MessageParam[] = [{ role: "user", content: userText }];
   let n = 0;
@@ -195,7 +205,7 @@ function rebuild(messages: readonly AgentMessage[], userText: string): Anthropic
       pending = `toolu_local_${n}`;
       out.push({ role: "assistant", content: [{ type: "tool_use", id: pending, name: m.call.name, input: m.call.args }] });
     } else if (m.role === "tool" && pending !== null) {
-      out.push({ role: "user", content: [{ type: "tool_result", tool_use_id: pending, content: m.content, is_error: isError(m.content) }] });
+      out.push({ role: "user", content: [{ type: "tool_result", tool_use_id: pending, content: resultContent(m.content, m.image), is_error: isError(m.content) }] });
       pending = null;
     }
   }
