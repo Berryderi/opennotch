@@ -103,6 +103,12 @@ export interface ThemeFacts {
 /** Why the helper refused a recycle or a move: these come back as values; anything else rejects. */
 export type FileOpFailure = "gone" | "blocked" | "nobin" | "toobig" | "exists" | "otherdrive";
 export type FileOpReply = { ok: true } | { ok: false; reason: FileOpFailure };
+/** The keyboard's media keys the helper presses (the agent's media_key); nothing else goes by this command. */
+export const MEDIA_KEYS = ["play_pause", "next", "previous", "mute"] as const;
+export type MediaKey = (typeof MEDIA_KEYS)[number];
+/** What the helper does to the session itself (the agent's lock_pc and power sleep); restart and shut down are not its. */
+export const POWER_OPS = ["lock", "sleep"] as const;
+export type PowerOp = (typeof POWER_OPS)[number];
 
 export interface ControlHelperPort {
   windows(): Promise<WindowInfo[]>;
@@ -405,7 +411,9 @@ export type ControlRequest =
   | { cmd: "theme"; mode: ThemeMode | null }
   | { cmd: "elevated" }
   | { cmd: "recycle"; path: string }
-  | { cmd: "move"; from: string; to: string };
+  | { cmd: "move"; from: string; to: string }
+  | { cmd: "media"; key: MediaKey }
+  | { cmd: "power"; op: PowerOp };
 
 /** The line the helper reads for a request. Throws RangeError for anything that is not a valid argument. */
 export function controlRequestLine(id: number, req: ControlRequest): string {
@@ -465,6 +473,12 @@ export function controlRequestLine(id: number, req: ControlRequest): string {
       return `${id} recycle ${pathArg(req.path)}`;
     case "move":
       return `${id} move ${pathArg(req.from)} ${pathArg(req.to)}`;
+    case "media":
+      if (!(MEDIA_KEYS as readonly string[]).includes(req.key)) throw new RangeError("control helper: not a media key");
+      return `${id} media ${req.key}`;
+    case "power":
+      if (!(POWER_OPS as readonly string[]).includes(req.op)) throw new RangeError("control helper: not a power operation");
+      return `${id} power ${req.op}`;
   }
 }
 
@@ -572,6 +586,16 @@ export class ControlHelper implements ControlHelperPort {
 
   focus(hwnd: number): Promise<InputReply> {
     return this.input({ cmd: "focus", hwnd });
+  }
+
+  /** Presses one of the keyboard's media keys: Windows sends it to whatever plays, so no window is checked. */
+  media(key: MediaKey): Promise<InputReply> {
+    return this.input({ cmd: "media", key });
+  }
+
+  /** Locks the session, or puts the PC to sleep half a second after answering (so the answer gets out first). */
+  power(op: PowerOp): Promise<InputReply> {
+    return this.input({ cmd: "power", op });
   }
 
   windowOp(hwnd: number, op: "close" | "minimize" | "maximize" | "restore"): Promise<InputReply> {

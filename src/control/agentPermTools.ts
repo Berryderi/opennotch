@@ -60,7 +60,8 @@ const CLOSE_REFUSALS: Record<InputFailure, string> = {
   changed: "Windows refused to close that window.",
   password: "Windows refused to close that window.",
 };
-const FILE_REFUSALS: Record<FileOpFailure, string> = {
+/** What the model is told when the helper refuses a file operation (also the added tools' rename_file). */
+export const FILE_REFUSALS: Record<FileOpFailure, string> = {
   nobin: "Not deleted: that drive's Recycle Bin is off or missing, so Windows would delete it for good.",
   toobig: "Not deleted: it is too big for the Recycle Bin (or holds too many files to check), so Windows would delete it for good.",
   gone: "No such file or folder.",

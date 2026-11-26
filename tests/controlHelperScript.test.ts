@@ -156,6 +156,15 @@ describe.skipIf(process.platform !== "win32")("resources/control-helper.ps1 on t
     expect(await raw(900_020, "find essay'")).toBe('{"id":900020,"ok":false,"reason":"bad"}');
     expect(await raw(900_021, "find")).toBe('{"id":900021,"ok":false,"reason":"bad"}');
     expect(await raw(900_022, "find Essay")).toBe('{"id":900022,"ok":false,"reason":"bad"}');
+    // Media keys outside the four, and none at all: refused (a real one is never sent from a test: it would act).
+    expect(await raw(900_023, "media louder")).toBe('{"id":900023,"ok":false,"reason":"bad"}');
+    expect(await raw(900_024, "media")).toBe('{"id":900024,"ok":false,"reason":"bad"}');
+    expect(await raw(900_025, "media PLAY_PAUSE")).toBe('{"id":900025,"ok":false,"reason":"bad"}');
+    // Power: anything but lock or sleep is refused (a real lock or sleep is never sent from a test).
+    expect(await raw(900_026, "power restart")).toBe('{"id":900026,"ok":false,"reason":"bad"}');
+    expect(await raw(900_027, "power hibernate")).toBe('{"id":900027,"ok":false,"reason":"bad"}');
+    expect(await raw(900_028, "power")).toBe('{"id":900028,"ok":false,"reason":"bad"}');
+    expect(await raw(900_029, "power lock now")).toBe('{"id":900029,"ok":false,"reason":"bad"}');
   });
 
   it("reads the theme and the brightness without changing either, and whether it runs as administrator", async () => {

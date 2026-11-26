@@ -47,6 +47,15 @@ export function commandFor(target: Target, chromeExe: string | null, platform: P
   }
 }
 
+/**
+ * An https address in Chrome (the agent's search_web), in a profile folder when given. Only https: an argument that
+ * starts with "--" would be a Chrome switch, and no other scheme is ever the agent's to open.
+ */
+export function browserCommand(url: string, chromeExe: string | null, profileDir: string | null): Command {
+  if (!url.startsWith("https://")) throw new LaunchError("only https addresses are opened");
+  return { file: requireChrome(chromeExe), args: [...(profileDir ? [`--profile-directory=${profileDir}`] : []), url] };
+}
+
 /** Starts the process and lets it outlive the launcher; argument array, no shell. */
 export function spawnDetached(cmd: Command, onError: (err: Error) => void): void {
   const child = spawn(cmd.file, cmd.args, { detached: true, stdio: "ignore" });

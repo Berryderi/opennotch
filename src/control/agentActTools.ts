@@ -14,7 +14,7 @@ import { commandOpenRefusal, inputRefusal } from "../core/agent/actWindows";
 import { capText, checkArgs, type ToolResult, type ToolRunner } from "../core/agent/readTools";
 import { toolByName } from "../core/agent/tools";
 import type { ToolCall } from "../core/agent/loop";
-import { sendNeedsConfirm } from "../core/agent/sends";
+import { putText, sendNeedsConfirm } from "../core/agent/sends";
 import type { Executor } from "../core/control/executor";
 import type { ControlHelper, ControlHelperPort, ThemeFacts, ThemeMode, WindowInfo } from "../core/control/helper";
 import type { ScreenInfo } from "../core/control/screens";
@@ -94,7 +94,7 @@ export function agentActTools(deps: AgentActDeps): AgentActRunner {
   let pin: number | null = null;
   /** The window the owner just confirmed a send for, with the call it was for (one use). */
   let confirmed: (ConfirmedWindow & { key: string }) | null = null;
-  /** The type_text calls this request sent to the executor: Enter in a browser after them is a send (sends.ts). */
+  /** The calls this request sent to the executor that put text in a window (typing, a paste): Enter in a browser after them is a send (sends.ts). */
   let typed: ToolCall[] = [];
 
   const step = async (name: ActStepTool, args: Record<string, unknown>, allowed: ConfirmedWindow | null): Promise<string> => {
@@ -131,7 +131,7 @@ export function agentActTools(deps: AgentActDeps): AgentActRunner {
       sendRefused = true;
       return false;
     };
-    if (made.step.op === "type") typed.push(sending);
+    if (putText(sending)) typed.push(sending);
     const outcome = await deps.executor.run([made.step], { source: "agent", heardAt: nowMs(), inputGuard });
     const after = await windows();
     pin = after ? (after.find((w) => w.foreground)?.hwnd ?? UNKNOWN_PIN) : UNKNOWN_PIN;

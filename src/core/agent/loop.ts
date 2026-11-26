@@ -6,7 +6,7 @@ import { keysAreAsked } from "../control/planner";
 import { isKeyChord, type Step } from "../control/steps";
 import { typedPlaceholder, typedTextFromUtterance } from "../control/text";
 import type { Logger } from "../log";
-import { AGENT_HISTORY_CHARS, AGENT_RESULT_CHARS, fitHistory } from "./budget";
+import { AGENT_RESULT_CHARS, fitHistory, historyBudget } from "./budget";
 import { capText, checkArgs, type ToolRunner } from "./readTools";
 import { refusalFor } from "./refuse";
 import { needsConfirm, type ToolSpec, TOOLS } from "./tools";
@@ -117,6 +117,12 @@ function ruleBroken(c: ToolCall, say: string, ran: readonly AgentStep[]): string
   if (c.name === "type_text" && typedPlaceholder(String(c.args.text))) {
     return `"${String(c.args.text)}" stands for text the owner did not say: answer asking for the exact words to type.`;
   }
+  // A reminder shows later as the launcher's own note (more-tools item 10): text from a page or a file must not get to
+  // speak with the launcher's voice ("call this number, your PC is infected").
+  const about = c.name === "set_timer" && typeof c.args.about === "string" ? c.args.about.trim() : "";
+  if (about !== "" && (!typedTextFromUtterance(about, say) || typedPlaceholder(about))) {
+    return "set_timer: the reminder may only be the owner's own words, in the order said: leave it out or use them.";
+  }
   // The clipboard would carry text from one window to another around the rule above (security review, 2026-11-12):
   // each clipboard action, by key or by a click on its menu item, needs its own word in the request.
   // Erasing keys: the planner's rule (asked for in words, never after select-all), over what this request tried. A
@@ -129,6 +135,9 @@ function ruleBroken(c: ToolCall, say: string, ran: readonly AgentStep[]): string
   // in notes the owner only asked to summarize) can't even ask. run_command has no single verb: confirm and a setting.
   const asked = PERMANENT_WORDS.get(c.name);
   if (asked !== undefined && !asked.words.test(say)) return `${c.name} only when the owner said ${asked.said}.`;
+  // power: the word for that very action (more-tools item 11), so "put it to sleep" can never become a shut down.
+  const power = c.name === "power" ? POWER_WORDS.get(String(c.args.action)) : undefined;
+  if (power !== undefined && !power.words.test(say)) return `power ${String(c.args.action)} only when the owner said ${power.said}.`;
   const key = c.name === "press_keys" ? CLIPBOARD_KEYS.get(String(c.args.keys).toLowerCase().replace(/\s+/g, "")) : undefined;
   const verbs = key !== undefined ? [key] : c.name === "click" ? clipboardVerbs(String(c.args.target)) : [];
   // The target side folds endings ("Pasting options"); the request needs the verb itself ("how many copies" is no ask).
@@ -149,10 +158,30 @@ function pressedSteps(calls: readonly ToolCall[]): Step[] {
   });
 }
 
+/**
+ * Tools that run only when the request has their word: the permanent ones, and added tools an instruction inside a
+ * page, a file or the clipboard must not set off (more-tools, 2026-11-25): reading the clipboard (it may hold a
+ * password just copied) or overwriting it.
+ */
 const PERMANENT_WORDS: ReadonlyMap<string, { words: RegExp; said: string }> = new Map([
   ["move_file", { words: /\b(move|rename|put|call it)\b/i, said: "move, rename, put or call it" }],
   ["delete_to_recycle_bin", { words: /\b(delete|remove|trash|recycle|bin|get rid of)\b/i, said: "delete, remove, trash, recycle, bin or get rid of" }],
   ["close_window", { words: /\b(close|quit|exit|shut)\b/i, said: "close, quit, exit or shut" }],
+  ["read_clipboard", { words: /\b(clipboard|copied|paste[ds]?)\b/i, said: "clipboard, copied or paste" }],
+  ["set_clipboard", { words: /\b(clipboard|copy)\b/i, said: "clipboard or copy" }],
+  ["lock_pc", { words: /\block\b/i, said: "lock" }],
+  ["set_timer", { words: /\b(timers?|remind(ers?)?|alarms?|countdown|wake me)\b/i, said: "timer, remind, alarm or countdown" }],
+  ["cancel_timer", { words: /\b(cancel|stop|remove|delete|clear|forget|never ?mind|turn off)\b/i, said: "cancel, stop, remove, clear or never mind" }],
+  ["copy_file", { words: /\b(copy|copies|duplicate)\b/i, said: "copy or duplicate" }],
+  ["rename_file", { words: /\b(rename|call it|name it)\b/i, said: "rename, call it or name it" }],
+  ["write_note", { words: /\b(notes?|jot|write (it |this |that )?down)\b/i, said: "note, jot or write down" }],
+]);
+
+const POWER_WORDS: ReadonlyMap<string, { words: RegExp; said: string }> = new Map([
+  ["sleep", { words: /\b(sleep|suspend)\b/i, said: "sleep or suspend" }],
+  ["restart", { words: /\b(restart|reboot)\b/i, said: "restart or reboot" }],
+  // "turn the music off" is not a shut down: turning off needs the PC (or "it", "everything") named.
+  ["shut_down", { words: /\b(shut ?down|shut (it|the (pc|computer|laptop)) down|power (it )?off|(turn|switch) (it|everything|the (pc|computer|laptop|machine)) off|(turn|switch) off (the |my )?(pc|computer|laptop|machine|everything))\b/i, said: "shut down, power off or turn off the PC" }],
 ]);
 
 const CLIPBOARD_KEYS: ReadonlyMap<string, string> = new Map([["ctrl+c", "copy"], ["ctrl+x", "cut"], ["ctrl+v", "paste"]]);
@@ -225,6 +254,8 @@ export async function runAgent(
   const steps: AgentStep[] = [];
   const offered = req.offered;
   const tools = offered ? TOOLS.filter((t) => t.name === "answer" || offered.includes(t.name)) : TOOLS;
+  /** What is left of the context beside the tools offered (budget.ts). */
+  const budget = historyBudget(tools);
   let invalid = 0;
   /** Time spent waiting for the owner's "confirm": not the agent's time, so not counted against maxMs. */
   let waited = 0;
@@ -249,7 +280,7 @@ export async function runAgent(
     if (left <= 0) return finish("limit_time");
 
     const asked = now();
-    const got = await race(brain.next({ messages: fitHistory(messages, AGENT_HISTORY_CHARS), tools }), left, signal);
+    const got = await race(brain.next({ messages: fitHistory(messages, budget), tools }), left, signal);
     const brainMs = now() - asked;
     if (got.kind === "stopped" || signal?.aborted) return finish("stopped");
     if (got.kind === "timeout") return finish("limit_time");

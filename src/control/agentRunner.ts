@@ -8,6 +8,7 @@ import { type ToolRisk, toolByName } from "../core/agent/tools";
 import type { ToolCall } from "../core/agent/loop";
 import { ACT_READ_TOOLS, ACT_UNDOABLE_TOOLS, type AgentActRunner, type ConfirmedWindow } from "./agentActTools";
 import { PERM_TOOL_NAMES, type AgentPermRunner, type ShownWindow } from "./agentPermTools";
+import { MORE_PERM_TOOLS, MORE_READ_TOOLS, MORE_UNDOABLE_TOOLS } from "./agentMoreTools";
 
 export const NOT_IN_APP = "that tool is not in the app yet";
 
@@ -40,15 +41,17 @@ export type AgentSlots = RunnerSlots & {
 /**
  * The app's runners in their slots (main.ts): the read tools, plus list_folder on the act runner (a read that shares
  * make_folder's folder rules); the act runner's undoable tools; the permanent tools; run_command only with commands on.
+ * The added tools (agentMoreTools) join each slot by their own risk class.
  */
-export function appSlots(p: { read: ToolRunner; act: AgentActRunner; perm: AgentPermRunner; commands: boolean }): AgentSlots {
+export function appSlots(p: { read: ToolRunner; act: AgentActRunner; perm: AgentPermRunner; more: ToolRunner; commands: boolean }): AgentSlots {
   const act: ToolRunner = (name, args) => p.act(name, args);
-  const read: ToolRunner = (name, args) => ((ACT_READ_TOOLS as readonly string[]).includes(name) ? act(name, args) : p.read(name, args));
+  const toMore = (names: readonly string[], other: ToolRunner): ToolRunner => (name, args) => (names.includes(name) ? p.more(name, args) : other(name, args));
+  const read: ToolRunner = toMore(MORE_READ_TOOLS, (name, args) => ((ACT_READ_TOOLS as readonly string[]).includes(name) ? act(name, args) : p.read(name, args)));
   const slots = agentSlots(
     {
-      read: { tools: [...READ_TOOL_NAMES, ...ACT_READ_TOOLS], run: read },
-      undoable: { tools: ACT_UNDOABLE_TOOLS, run: act },
-      permanent: { tools: PERM_TOOL_NAMES, run: p.perm },
+      read: { tools: [...READ_TOOL_NAMES, ...ACT_READ_TOOLS, ...MORE_READ_TOOLS], run: read },
+      undoable: { tools: [...ACT_UNDOABLE_TOOLS, ...MORE_UNDOABLE_TOOLS], run: toMore(MORE_UNDOABLE_TOOLS, act) },
+      permanent: { tools: [...PERM_TOOL_NAMES, ...MORE_PERM_TOOLS], run: toMore(MORE_PERM_TOOLS, p.perm) },
     },
     { commands: p.commands },
   );

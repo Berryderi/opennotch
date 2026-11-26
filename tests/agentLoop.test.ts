@@ -9,8 +9,8 @@ const quiet: Logger = { info: () => {}, warn: () => {}, error: () => {} };
 
 const call = (name: string, args: Record<string, unknown> = {}): BrainTurn => ({ call: { name, args } });
 const ANSWER = call("answer", { text: "done" });
-/** A request that says each permanent tool's word (close, delete, move): what the confirm-gate tests need. */
-const ASKED = "close, delete and move it";
+/** A request that says each permanent tool's word (close, delete, move, restart): what the confirm-gate tests need. */
+const ASKED = "close, delete and move it, restart";
 
 /** A brain that plays a fixed script, one turn per call, and remembers what it was shown. */
 function scripted(turns: (BrainTurn | Error)[]) {
@@ -273,6 +273,7 @@ describe("agent loop: the confirm gate", () => {
     delete_to_recycle_bin: { path: "C:\\Users\\a\\Downloads\\x.exe" },
     move_file: { path: "C:\\a.txt", to: "C:\\b.txt" },
     run_command: { command: "New-Item x", why: "make a folder" },
+    power: { action: "restart" },
   };
 
   it("covers every permanent tool in this test", () => {

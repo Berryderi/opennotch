@@ -441,6 +441,15 @@ describe("agentActTools with the real executor: every guard applies unchanged", 
       expect(typed.desk.inputs).toEqual(["type 5"]);
     });
 
+    it("in a browser, Enter after this request's paste needs the confirmed window too (security review of 89e2091)", async () => {
+      const chrome = win({ hwnd: 5, pid: 50, process: "chrome", title: "Some forum - Google Chrome", foreground: true });
+      const pasted = withRealExecutor();
+      pasted.desk.wins = [chrome];
+      expect((await pasted.run("press_keys", { keys: "ctrl+v" })).ok).toBe(true);
+      expect((await pasted.run(ENTER.name, ENTER.args)).ok).toBe(false);
+      expect(pasted.desk.inputs).toEqual(["keys ctrl+v"]);
+    });
+
     it("a send-like click in a chat window is refused unless confirmed for that window; confirmed, the executor still asks its own", async () => {
       const send = { name: "click", args: { target: "Send" } };
       const element = { type: "Button", name: "Send", rect: rect(10, 10, 40, 20), enabled: true, editable: false, password: false };

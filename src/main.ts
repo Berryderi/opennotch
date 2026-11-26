@@ -1,7 +1,8 @@
-import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, powerMonitor, safeStorage, screen, session, shell, Tray, utilityProcess, type NativeImage } from "electron";
+import { app, BrowserWindow, clipboard, desktopCapturer, globalShortcut, ipcMain, Menu, nativeImage, powerMonitor, safeStorage, screen, session, shell, Tray, utilityProcess, type NativeImage } from "electron";
 import { existsSync, writeFileSync } from "node:fs";
 import { lstat } from "node:fs/promises";
 import os from "node:os";
+import { spawn } from "node:child_process";
 import path from "node:path";
 import { autostartEntry, autostartFile, isAutostartEnabled, setAutostart } from "./core/autostart";
 import { buildCatalog } from "./core/catalog";
@@ -35,7 +36,7 @@ import type { KeywordSet, KwsWorkerHandle } from "./core/gaze/keyword";
 import { gazeMenuItems, type ControlKind } from "./core/gaze/menu";
 import { FACE_MODEL, faceModelDir, kwsModelDir } from "./core/gaze/models";
 import type { GazeRoots } from "./core/gaze/overlayRules";
-import { launchAll, spawnDetached } from "./core/launch";
+import { browserCommand, launchAll, spawnDetached } from "./core/launch";
 import { createLogger, type Logger } from "./core/log";
 import { MemoryStore } from "./core/memory";
 import { currentPlatform } from "./core/platform";
@@ -51,6 +52,8 @@ import { agentReadTools } from "./control/agentReadTools";
 import type { UserFolders } from "./core/agent/actPaths";
 import { agentActTools } from "./control/agentActTools";
 import { agentPermTools } from "./control/agentPermTools";
+import { agentMoreTools } from "./control/agentMoreTools";
+import { AgentTimers, timerDueText } from "./core/agent/timers";
 import { appSlots } from "./control/agentRunner";
 import type { VoiceAgentDeps } from "./control/agentVoice";
 import { ControlMode, type VoiceWiring } from "./control/mode";
@@ -555,6 +558,20 @@ async function start(): Promise<void> {
     const timer = setTimeout(fn, ms);
     return () => clearTimeout(timer);
   };
+  /** The voice controller made last: a timer that comes due shows on its pill when voice control is on. */
+  let latestVoice: VoiceController | null = null;
+  /** The agent's timers, for the whole app (a timer outlives a voice session); in memory, so lost when the launcher quits. */
+  const agentTimers = new AgentTimers({
+    now: Date.now,
+    after,
+    due: (timer) => {
+      // The words are the owner's own (the loop's rule), shown here only: never logged.
+      const text = timerDueText(timer);
+      if (platform === "win32") tray.displayBalloon({ title: "Reminder", content: text });
+      latestVoice?.announce(text);
+      log.info("agent_timer_due", {});
+    },
+  });
   // The local AI, built when first needed and again if the port or model in the settings changed.
   let brain: { key: string; value: OllamaBrain } | null = null;
   const voiceBrain = (): OllamaBrain | null => {
@@ -629,6 +646,47 @@ async function start(): Promise<void> {
           read: agentReadTools({ helper, apps: async () => (await index.current()).catalog.entries, screens: currentScreens, log }),
           act: agentActTools({ executor, helper, screens: currentScreens, folders: userFolders, log }),
           perm: agentPermTools({ helper, folders: userFolders, log }),
+          more: agentMoreTools({
+            openUrl: (url, profileDir) => {
+              try {
+                spawnDetached(browserCommand(url, chromeExe, profileDir), () => log.error("control_spawn_failed", {}));
+                return true;
+              } catch {
+                return false;
+              }
+            },
+            profiles: async () => (await index.current()).catalog.profiles,
+            clipboard: {
+              // No text but something there (an image, copied files): not text, rather than "empty".
+              read: async () => {
+                const text = await clipboard.readText();
+                if (text !== "") return { kind: "text", text };
+                return (await clipboard.read()).some((item) => item.types.length > 0) ? { kind: "other" } : { kind: "text", text };
+              },
+              write: (text) => clipboard.writeText(text),
+            },
+            folders: userFolders,
+            helper,
+            timers: agentTimers,
+            shutdown: (restart) =>
+              new Promise<boolean>((resolve) => {
+                // By full path (no PATH lookup); "/t 0" does not force apps closed (a longer wait implies /f).
+                const child = spawn(path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "shutdown.exe"), [restart ? "/r" : "/s", "/t", "0"], { detached: true, stdio: "ignore" });
+                child.once("spawn", () => (child.unref(), resolve(true)));
+                child.once("error", () => resolve(false));
+              }),
+            // Only ever one of SETTINGS_PAGES' fixed addresses (the runner looks it up; the model names a page).
+            openSettings: (uri) => shell.openExternal(uri).then(() => true, () => false),
+            screens: currentScreens,
+            now: () => new Date(),
+            captureScreen: async (shown) => {
+              // One source per call at that screen's own size (physical px), so it is neither cut nor scaled up.
+              const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: shown.bounds.w, height: shown.bounds.h } });
+              const source = sources.find((s) => s.display_id === String(shown.id));
+              return source && !source.thumbnail.isEmpty() ? source.thumbnail.toPNG() : null;
+            },
+            log,
+          }),
           commands: config.voiceAgentCommands,
         }),
     };
@@ -729,7 +787,8 @@ async function start(): Promise<void> {
         return voiceAgent();
       },
     };
-    return new VoiceController(deps);
+    latestVoice = new VoiceController(deps);
+    return latestVoice;
   };
 
   const control = new ControlMode({

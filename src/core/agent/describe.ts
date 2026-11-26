@@ -10,6 +10,9 @@ import { folderWord } from "./actPaths";
 import { knownFolder } from "./folders";
 import { chatPlace, type FrontWindow, isBrowser } from "./sends";
 import { toolByName } from "./tools";
+import { siteDomain } from "./web";
+import { SETTINGS_PAGES, type SettingsPage } from "./settingsPages";
+import { durationWords } from "./timers";
 
 /** The usual time a pill message stays (the voice controller's MESSAGE_MS): the floor for anything longer. */
 const MESSAGE_MS = 5000;
@@ -44,6 +47,9 @@ function oneLine(s: string): string {
 
 const text = (v: unknown): string => (typeof v === "string" ? oneLine(v) : "");
 const quoted = (v: unknown): string => `“${text(v)}”`;
+
+const POWER_WORDS: Readonly<Record<string, string>> = { sleep: "Put the PC to sleep", restart: "Restart the PC", shut_down: "Shut down the PC" };
+const MEDIA_WORDS: Readonly<Record<string, string>> = { play_pause: "Press play/pause", next: "Skip to the next track", previous: "Go back a track", mute: "Press mute" };
 
 /** Fixed words for one checked call. The model's own "why" for a command is never part of it. */
 export function describeCall(call: ToolCall): string {
@@ -84,6 +90,44 @@ export function describeCall(call: ToolCall): string {
       return `Set the brightness to ${String(a.level)}%`;
     case "set_theme":
       return `Switch Windows to ${text(a.mode)} mode`;
+    case "read_clipboard":
+      return "Read the clipboard";
+    case "set_clipboard":
+      return `Put ${quoted(a.text)} on the clipboard`;
+    case "lock_pc":
+      return "Lock the PC";
+    case "power":
+      return POWER_WORDS[text(a.action)] ?? "Change the PC's power";
+    case "set_timer": {
+      const ms = (typeof a.minutes === "number" ? a.minutes * 60_000 : 0) + (typeof a.seconds === "number" ? a.seconds * 1000 : 0);
+      return `Set a ${durationWords(ms)} timer${text(a.about) === "" ? "" : `: ${quoted(a.about)}`} (lost if the launcher quits)`;
+    }
+    case "list_timers":
+      return "List the timers";
+    case "cancel_timer":
+      return a.all === true ? "Cancel every timer" : `Cancel timer ${String(a.id)}`;
+    case "open_settings": {
+      const page = Object.prototype.hasOwnProperty.call(SETTINGS_PAGES, text(a.page)) ? SETTINGS_PAGES[text(a.page) as SettingsPage].label : text(a.page);
+      return `Open Settings at ${page}`;
+    }
+    case "media_key":
+      return MEDIA_WORDS[text(a.key)] ?? "Press a media key";
+    case "zip":
+      return `Zip ${text(a.path)}`;
+    case "unzip":
+      return `Unzip ${text(a.path)}`;
+    case "copy_file":
+      return `Copy ${text(a.path)} to ${text(a.to)}`;
+    case "rename_file":
+      return `Rename ${text(a.path)} to ${quoted(a.name)}`;
+    case "write_note":
+      return text(a.title) === "" ? `Make a note: ${quoted(a.text)}` : `Add ${quoted(a.text)} to the note ${quoted(a.title)}`;
+    case "save_screenshot":
+      return typeof a.screen === "number" ? `Save a screenshot of screen ${a.screen}` : "Save a screenshot of every screen";
+    case "search_web": {
+      const where = a.query !== undefined ? `Search Google for ${quoted(a.query)}` : `Go to ${siteDomain(a.site) ?? text(a.site)}`;
+      return text(a.profile) === "" ? where : `${where} in Chrome (${text(a.profile)})`;
+    }
     case "close_window":
       return text(a.window) === "" ? "Close the front window" : `Close the window ${quoted(a.window)}`;
     case "delete_to_recycle_bin":
@@ -137,7 +181,8 @@ export function confirmText(call: ToolCall): { ok: true; text: string } | { ok: 
     if (key === "why" || typeof value !== "string") continue; // the model's own "why" is never shown
     if (CONTROL.test(value) || HIDDEN_OR_REORDERING.test(value)) return { ok: false, reason: "unshowable" };
   }
-  const shown = `${describeCall(call)}${CONFIRM_TAIL}`;
+  // power asks as a plain question: "Restart the PC now? Say confirm, or no".
+  const shown = call.name === "power" ? `${describeCall(call)} now? Say confirm, or no` : `${describeCall(call)}${CONFIRM_TAIL}`;
   return shown.length <= MAX_LONG_PILL_CHARS ? { ok: true, text: shown } : { ok: false, reason: "too_long" };
 }
 
@@ -190,6 +235,10 @@ export function sendConfirmText(call: ToolCall, front: FrontWindow | null): Retu
   let head: string;
   if (call.name === "open") {
     head = `Open ${quoted(call.args.what)}: the whole address goes to that site`;
+  } else if (call.name === "search_web") {
+    head = `${describeCall(call)}${call.args.query !== undefined ? ": these words go to Google" : ": a site you did not name"}`;
+  } else if (call.name === "set_clipboard") {
+    head = `${describeCall(call)}: words you did not say`;
   } else {
     if (front === null) return plain;
     const place = chatPlace(front);
@@ -238,6 +287,22 @@ const WORKING: Record<string, string> = {
   set_volume: "Changing the volume…",
   set_brightness: "Changing the brightness…",
   set_theme: "Switching the theme…",
+  search_web: "Opening the browser…",
+  read_clipboard: "Reading the clipboard…",
+  set_clipboard: "Copying to the clipboard…",
+  save_screenshot: "Taking a screenshot…",
+  write_note: "Writing the note…",
+  copy_file: "Copying a file…",
+  rename_file: "Renaming…",
+  media_key: "Pressing a media key…",
+  open_settings: "Opening Settings…",
+  set_timer: "Setting a timer…",
+  lock_pc: "Locking the PC…",
+  power: "Telling Windows…",
+  list_timers: "Looking at the timers…",
+  cancel_timer: "Cancelling a timer…",
+  zip: "Zipping…",
+  unzip: "Unzipping…",
   close_window: "Closing a window…",
   delete_to_recycle_bin: "Moving to the Recycle Bin…",
   move_file: "Moving a file…",

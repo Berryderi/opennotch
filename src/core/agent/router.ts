@@ -6,22 +6,38 @@
 export const TOOL_GROUPS = {
   facts: ["system_info", "list_windows"],
   settings: ["set_volume", "set_brightness", "set_theme", "system_info"],
-  files: ["find_files", "read_file", "list_folder", "open", "make_folder", "delete_to_recycle_bin", "move_file"],
+  files: ["find_files", "read_file", "list_folder", "open", "make_folder", "delete_to_recycle_bin", "move_file", "copy_file", "rename_file", "zip", "unzip"],
   windows: ["list_windows", "focus_window", "window_action", "close_window", "press_keys", "open", "find_apps"],
   typing: ["open", "focus_window", "click", "type_text", "press_keys", "read_screen", "scroll", "find_apps"],
   screen: ["read_screen", "list_windows", "scroll", "focus_window"],
   commands: ["run_command"],
+  web: ["search_web", "open"],
+  clipboard: ["read_clipboard", "set_clipboard", "press_keys"],
+  screenshot: ["save_screenshot"],
+  notes: ["write_note"],
+  media: ["media_key", "set_volume"],
+  settingsPages: ["open_settings"],
+  timers: ["set_timer", "list_timers", "cancel_timer"],
+  power: ["lock_pc", "power"],
 } as const satisfies Record<string, readonly string[]>;
 export type ToolGroup = keyof typeof TOOL_GROUPS;
 
 const WORDS: readonly [ToolGroup, RegExp][] = [
-  ["files", /\b(files?|essays?|notes|documents?|docs?|receipts?|folders?|downloads?|desktop|pictures?|photos?|music|videos?|pdfs?|installers?|rename|delete|get rid of|wrote)\b/],
+  ["files", /\b(files?|essays?|notes|documents?|docs?|receipts?|folders?|downloads?|desktop|pictures?|photos?|music|videos?|pdfs?|installers?|rename|delete|get rid of|wrote|duplicate|zips?|unzip|compress|extract|unpack)\b/],
   ["settings", /\b(volume|sound|mute|unmute|louder|quieter|bright(er|ness)?|dim(mer)?|dark mode|light mode|dark|theme)\b/],
   ["facts", /\b(space|disk|storage|memory|ram|cpu|battery|internet|wi-?fi|connected|network|time|date|running|using|slow)\b/],
   ["windows", /\b(windows?|screens?|monitors?|minimi[sz]e|maximi[sz]e|snap|half|close|move|tab|front|apps?|open)\b/],
   ["typing", /\b(type|write|search|look up|find a video|play|pause|click|save|message|enter|press|scroll)\b/],
   ["screen", /\b(page|says|playing|on (the|my) screen|this|what('s| is) on)\b/],
   ["commands", /\b(command|powershell|terminal|script)\b/],
+  ["web", /\b(search|google|look up|go to|websites?|site|browser|chrome|online|web|youtube)\b/],
+  ["clipboard", /\b(clipboard|cop(y|ied)|past(e|ed))\b/],
+  ["screenshot", /\b(screenshots?|screen ?shots?|capture)\b/],
+  ["notes", /\b(notes?|jot|write (it |this |that )?down)\b/],
+  ["media", /\b(play|pause|resume|songs?|tracks?|music|playback|skip|next|previous)\b/],
+  ["power", /\b(lock|restart|reboot|shut ?down|turn off|power off|switch off|sleep|suspend)\b/],
+  ["timers", /\b(timers?|remind(ers?)?|alarms?|countdown|wake me)\b/],
+  ["settingsPages", /\b(settings?|bluetooth|wi-?fi|vpn|notifications?|windows update|updates?|wallpaper|background|night light|printers?|storage|startup|default apps?|language)\b/],
 ];
 
 /** The tools to offer for this request (answer is added by the loop), or null for all of them. */
@@ -39,7 +55,7 @@ const lowered = (say: string): string => say.toLowerCase().replace(/[\u2019']/g,
 // and its confirm never ran. A file request needs a file verb and a file word. Opening a file or folder by name stays
 // with the grammar and the planner, and so does anything about windows, typing or a web search.
 /** Verbs that change files: these divert even after "open ..." ("open the folder and delete the old essay"). */
-const CHANGE_VERBS = /\b(delete|remove|erase|trash|get rid of|throw away|move|rename)\b/;
+const CHANGE_VERBS = /\b(delete|remove|erase|trash|get rid of|throw away|move|rename|copy|duplicate|zip|unzip|compress|extract|unpack)\b/;
 const MAKE_FOLDER = /\b(make|create|new)\b.*\bfolders?\b/;
 const READ_VERBS = /\b(find|look for|search for|where's|where is|where are|locate|read|summari[sz]e|what's in|what is in|list)\b/;
 const FILE_WORDS =

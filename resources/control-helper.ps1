@@ -25,6 +25,10 @@
 #   <id> recycle <base64-utf8 path>    one file or folder to the Recycle Bin through the Shell, only where it can be
 #                                      restored from there ("nobin"/"toobig" otherwise); never a link or junction
 #   <id> move <base64 from> <base64 to>   move or rename one file or folder; never replaces anything ("exists")
+#   <id> media play_pause|next|previous|mute   press one of the keyboard's media keys (Windows sends it to whatever
+#                                      plays, so no window is checked); nothing else goes by this command
+#   <id> power lock|sleep              lock the session (LockWorkStation), or sleep (SetSuspendState, never hibernate)
+#                                      half a second after answering; restart and shut down are not this helper's
 # Coordinates are physical pixels on the virtual desktop. Unlike gaze-cursor.ps1 this helper returns element names,
 # window titles and process names (each cut to 80 characters) so the launcher can find what the user named. They
 # stay in the launcher's memory. Every string in a reply is escaped to ASCII (\uXXXX outside 0x20-0x7E).
@@ -313,6 +317,8 @@ public static class ControlHelper {
       case "scan": Lookups.Add(a); return;
       case "type":
       case "keys":
+      case "media":
+      case "power":
       case "focus": Inputs.Add(a); return;
       case "recycle":
       case "move": Files.Add(a); return;
@@ -387,6 +393,8 @@ public static class ControlHelper {
         switch (a[1]) {
           case "type": return Type(ids, a);
           case "keys": return Keys(ids, a);
+          case "media": return Media(ids, a);
+          case "power": return Power(ids, a);
           default: return Focus(ids, a);
         }
       }));
@@ -1080,6 +1088,33 @@ public static class ControlHelper {
     inputs.Add(Key(vk, 0, keyFlags | KEYEVENTF_KEYUP));
     for (int k = mods.Count - 1; k >= 0; k--) inputs.Add(Key(mods[k], 0, KEYEVENTF_KEYUP));
     return Send(id, inputs.ToArray());
+  }
+
+  // "media <name>": one key from this table, down then up, as the keyboard's own media keys send them.
+  static readonly Dictionary<string, ushort> MediaKeys = new Dictionary<string, ushort> {
+    { "play_pause", 0xB3 }, { "next", 0xB0 }, { "previous", 0xB1 }, { "mute", 0xAD }
+  };
+
+  static string Media(string id, string[] a) {
+    if (a.Length != 3 || !MediaKeys.ContainsKey(a[2])) return Fail(id, "bad");
+    ushort vk = MediaKeys[a[2]];
+    return Send(id, new INPUT[] { Key(vk, 0, KEYEVENTF_EXTENDEDKEY), Key(vk, 0, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP) });
+  }
+
+  [DllImport("user32.dll")] static extern bool LockWorkStation();
+  [DllImport("powrprof.dll")] static extern bool SetSuspendState(bool hibernate, bool forceCritical, bool disableWakeEvent);
+  // The answer goes out before the PC sleeps: SetSuspendState only returns once the PC wakes again.
+  const int SLEEP_AFTER_MS = 500;
+
+  // "power lock|sleep": the session itself. Anything else answers "bad".
+  static string Power(string id, string[] a) {
+    if (a.Length != 3) return Fail(id, "bad");
+    if (a[2] == "lock") return LockWorkStation() ? Ok(id) : Fail(id, "blocked");
+    if (a[2] != "sleep") return Fail(id, "bad");
+    Thread later = new Thread(delegate () { Thread.Sleep(SLEEP_AFTER_MS); SetSuspendState(false, false, false); });
+    later.IsBackground = true;
+    later.Start();
+    return Ok(id);
   }
 
   // Refuses text and keys that would land somewhere other than where the command was meant to: another window

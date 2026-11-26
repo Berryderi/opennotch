@@ -161,6 +161,20 @@ describe("parseWindows and parseScanReply", () => {
 });
 
 describe("controlRequestLine", () => {
+  it("writes the media keys, and only the four there are (more-tools item 8)", () => {
+    expect(controlRequestLine(31, { cmd: "media", key: "play_pause" })).toBe("31 media play_pause");
+    expect(controlRequestLine(32, { cmd: "media", key: "next" })).toBe("32 media next");
+    expect(controlRequestLine(33, { cmd: "media", key: "previous" })).toBe("33 media previous");
+    expect(controlRequestLine(34, { cmd: "media", key: "mute" })).toBe("34 media mute");
+    expect(() => controlRequestLine(35, { cmd: "media", key: "volume_up" as never })).toThrow(RangeError);
+  });
+
+  it("writes lock and sleep, and nothing else, as power (more-tools item 11)", () => {
+    expect(controlRequestLine(36, { cmd: "power", op: "lock" })).toBe("36 power lock");
+    expect(controlRequestLine(37, { cmd: "power", op: "sleep" })).toBe("37 power sleep");
+    for (const op of ["hibernate", "restart", "shutdown", "logoff"]) expect(() => controlRequestLine(38, { cmd: "power", op: op as never }), op).toThrow(RangeError);
+  });
+
   it("writes the commands the helper reads", () => {
     expect(controlRequestLine(1, { cmd: "wins" })).toBe("1 wins");
     expect(controlRequestLine(2, { cmd: "scan", hwnd: 197_000 })).toBe("2 scan 197000");

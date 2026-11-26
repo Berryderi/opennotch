@@ -156,11 +156,19 @@ describe("sendNeedsConfirm: Enter in a browser after the agent typed (follow-up 
   });
 
   it("leaves Enter free in a browser when the agent typed nothing earlier, and other keys free after typing", () => {
-    const clicked: ToolCall[] = [{ name: "click", args: { target: "Search" } }, { name: "scroll", args: { direction: "down" } }];
+    const scrolled: ToolCall[] = [{ name: "scroll", args: { direction: "down" } }];
     for (const f of browsers) {
       expect(classify(keys("enter"), f, SAY, []), f.title).toBe(false);
-      expect(classify(keys("enter"), f, SAY, clicked), f.title).toBe(false);
+      expect(classify(keys("enter"), f, SAY, scrolled), f.title).toBe(false);
       expect(classify(keys("tab"), f, SAY, typed), f.title).toBe(false);
+    }
+  });
+
+  it("asks for Enter in a browser after any click: a click may have pasted (a menu item in another language, an icon, a right-click menu; security review of 6215316)", () => {
+    for (const target of ["Search", "Einfügen", "⋮", "Coller"]) {
+      for (const button of ["left", "right", "double"]) {
+        expect(classify(keys("enter"), browsers[0]!, SAY, [{ name: "click", args: { target, button } }]), `${target} ${button}`).toBe(true);
+      }
     }
   });
 

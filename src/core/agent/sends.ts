@@ -4,6 +4,8 @@
 // owner said. A second layer: the click runner also checks the element it actually found (isRiskyName).
 import { isRiskyName } from "../control/safety";
 import type { ToolCall } from "./loop";
+import { webNeedsConfirm } from "./web";
+import { typedPlaceholder, typedTextFromUtterance } from "../control/text";
 
 export interface FrontWindow {
   process: string;
@@ -54,8 +56,22 @@ export const isBrowser = (front: FrontWindow): boolean => BROWSER_PROCESSES.has(
 function enterNeedsConfirm(keys: string, front: FrontWindow | null, earlier: readonly ToolCall[]): boolean {
   if (!ENTER_KEYS.has(keys)) return false;
   if (front === null || !ENTER_FREE.has(processOf(front))) return true;
-  return isBrowser(front) && earlier.some((c) => c.name === "type_text");
+  return isBrowser(front) && earlier.some(putText);
 }
+
+/**
+ * A call that may have put text in the front window: typing, a paste by key (security review of 89e2091: the
+ * clipboard can hold anything), or any click. Which clicks paste can't be told from the model's words (a menu item in
+ * another language, an icon, a right-click menu), so every click counts, as the erase rule counts every click as
+ * select-all (security review of 6215316).
+ */
+export function putText(c: ToolCall): boolean {
+  if (c.name === "type_text" || c.name === "click") return true;
+  return c.name === "press_keys" && typeof c.args.keys === "string" && c.args.keys.toLowerCase().replace(/\s+/g, "") === "ctrl+v";
+}
+
+/** set_clipboard's text is the owner's own words, in order (the typing rule), and not one standing for others. */
+const ownWords = (text: string, say: string): boolean => typedTextFromUtterance(text, say) && !typedPlaceholder(text);
 
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 const DOTTED_HOST = /^[a-z0-9-]+(\.[a-z0-9-]+)+([/?#:@\s]|$)/i;
@@ -102,6 +118,9 @@ function openNeedsConfirm(what: string, say: string): boolean {
 export function sendNeedsConfirm(call: ToolCall, front: FrontWindow | null, say: string, earlier: readonly ToolCall[]): boolean {
   const arg = (key: string): string => (typeof call.args[key] === "string" ? (call.args[key] as string) : "");
   if (call.name === "open") return openNeedsConfirm(arg("what").trim(), say);
+  if (call.name === "search_web") return webNeedsConfirm(call.args, say);
+  // A paste would carry it into a window around type_text's rule: text not said is shown before it goes on the clipboard.
+  if (call.name === "set_clipboard") return !ownWords(arg("text"), say);
   if (call.name === "press_keys") {
     const keys = arg("keys").toLowerCase().replace(/\s+/g, "");
     return (SEND_KEYS.has(keys) && isChatWindow(front)) || enterNeedsConfirm(keys, front, earlier);

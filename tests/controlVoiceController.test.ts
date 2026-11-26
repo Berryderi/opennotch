@@ -989,6 +989,7 @@ describe("the PC agent (setting on)", () => {
     const realSlots = (helper: ControlHelper, executor: Executor): AgentSlots =>
       appSlots({
         read: async () => ({ ok: false, reason: "not in this test" }),
+        more: async () => ({ ok: false, reason: "not in this test" }),
         act: agentActTools({ executor, helper, screens: () => SCREENS, folders: () => ({ desktop: "C:\\Users\\a\\Desktop", documents: "C:\\Users\\a\\Documents", downloads: "C:\\Users\\a\\Downloads", pictures: "C:\\Users\\a\\Pictures", music: "C:\\Users\\a\\Music", videos: "C:\\Users\\a\\Videos" }), log: { info: () => {}, warn: () => {}, error: () => {} } }),
         perm: Object.assign(async () => ({ ok: false as const, reason: "not in this test" }), { windowToClose: () => {} }),
         commands: false,
@@ -1146,6 +1147,17 @@ describe("typing where he says (item 2, 2026-11-25)", () => {
     // executor tests cover click-then-type).
     expect(r.written().some((l) => / click 250 115 left 100$/.test(l))).toBe(true);
     expect(r.events).toContainEqual({ level: "info", event: "control_understood", data: { via: "grammar", steps: 2 } });
+  });
+});
+
+describe("announce: a note from outside a command (an agent timer that came due, more-tools item 10)", () => {
+  it("shows on the pill while voice control is on, and does nothing while it is off", async () => {
+    const r = rig();
+    r.controller.announce("Reminder: check the oven");
+    expect(r.overlays).toHaveLength(0);
+    await r.start();
+    r.controller.announce("Reminder: check the oven");
+    expect(r.overlays[0]!.pill()).toBe("Reminder: check the oven");
   });
 });
 

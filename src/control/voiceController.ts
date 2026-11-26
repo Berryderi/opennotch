@@ -26,6 +26,7 @@ import { modelBytes } from "../core/voiceModel";
 import type { OverlayPort } from "../gaze/controller";
 import { AgentDriver, type VoiceAgentDeps } from "./agentVoice";
 import { isFileRequest } from "../core/agent/router";
+import { readingMs } from "../core/agent/describe";
 
 /** How often the idle timeout and the pill's message expiry are checked while voice control is on. */
 const TICK_MS = 1000;
@@ -188,6 +189,15 @@ export class VoiceController {
   /** The session locked (Win+L): Windows won't let the helper see or drive anything there. */
   locked(): void {
     this.turnOff("locked");
+  }
+
+  /**
+   * A note from outside any command (an agent timer that came due): shown like any message, long enough to read. A
+   * call waiting for "confirm" still comes first (pill()). Off: nothing (the tray balloon tells it then).
+   */
+  announce(text: string): void {
+    const s = this.session;
+    if (s) this.say(s, text, "info", false, { long: true, ms: readingMs(text) });
   }
 
   /** A display was added, removed or changed: the screen numbers the user was told are no longer the real ones. */

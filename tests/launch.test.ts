@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { commandFor, launchAll, LaunchError, type Command } from "../src/core/launch";
+import { browserCommand, commandFor, launchAll, LaunchError, type Command } from "../src/core/launch";
 import { nullLogger } from "../src/core/log";
 import type { Entry } from "../src/core/types";
 import { E } from "./fixtures";
@@ -84,5 +84,22 @@ describe("commandFor on Linux", () => {
       file: CHROMIUM,
       args: ["--profile-directory=Default", "https://mail.google.com"],
     });
+  });
+});
+
+describe("browserCommand (the agent's search_web)", () => {
+  it("opens an https address in Chrome, in a profile folder when given", () => {
+    expect(browserCommand("https://youtube.com", "C:/chrome.exe", null)).toEqual({ file: "C:/chrome.exe", args: ["https://youtube.com"] });
+    expect(browserCommand("https://youtube.com", "C:/chrome.exe", "Profile 2")).toEqual({ file: "C:/chrome.exe", args: ["--profile-directory=Profile 2", "https://youtube.com"] });
+  });
+
+  it("refuses anything but an https address, so it can never be read as a Chrome switch", () => {
+    for (const url of ["--disable-web-security", "http://x.com", "file:///c:/x", "javascript:alert(1)", " https://x.com"]) {
+      expect(() => browserCommand(url, "C:/chrome.exe", null), url).toThrow(LaunchError);
+    }
+  });
+
+  it("refuses without Chrome", () => {
+    expect(() => browserCommand("https://x.com", null, null)).toThrow(LaunchError);
   });
 });
