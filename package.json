@@ -8,7 +8,9 @@
     "start": "next start",
     "lint": "eslint",
     "mcp:test": "node scripts/mcp-test.mjs",
-    "rooms:test": "node scripts/rooms-test.mjs"
+    "rooms:test": "node scripts/rooms-test.mjs",
+    "voiceos:manifest": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/voiceos-manifest.mjs",
+    "voiceos:check": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/voiceos-manifest.mjs --check"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
