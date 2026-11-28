@@ -42,3 +42,13 @@ export function parsePredelay(raw: string | null): number {
   if (!Number.isFinite(ms) || ms < 0) return PREDELAY_DEFAULT_MS;
   return Math.min(PREDELAY_MAX_MS, Math.round(ms));
 }
+
+/**
+ * The output to auto-select: the first device whose label mentions BlackHole (the virtual mic VoiceOS listens to),
+ * unless the person already picked one (or a device is already set). null = leave the choice alone.
+ */
+export function autoOutput(outputs: readonly { id: string; label: string }[], current: string, userPicked: boolean): string | null {
+  if (userPicked || current) return null;
+  const hit = outputs.find((o) => o.id && o.id !== "default" && /blackhole/i.test(o.label));
+  return hit ? hit.id : null;
+}

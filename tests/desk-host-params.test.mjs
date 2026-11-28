@@ -43,3 +43,19 @@ test("?predelay=: default 600 ms, 0 allowed, ms suffix, capped at 10 s, junk -> 
   assert.equal(parsePredelay("60000"), 10000);
   for (const junk of ["soon", "-5"]) assert.equal(parsePredelay(junk), 600, junk);
 });
+
+test("autoOutput: picks the BlackHole output once, never over the person's own choice", async () => {
+  const { autoOutput } = await import("../src/components/desk/hostParams.ts");
+  const outs = [
+    { id: "default", label: "Default - MacBook Pro Speakers" },
+    { id: "spk", label: "MacBook Pro Speakers" },
+    { id: "bh", label: "BlackHole 2ch (Virtual)" },
+  ];
+  assert.equal(autoOutput(outs, "", false), "bh");
+  assert.equal(autoOutput([{ id: "x", label: "blackhole 16ch" }], "", false), "x"); // any case, any channel count
+  assert.equal(autoOutput(outs, "", true), null); // the person picked something already
+  assert.equal(autoOutput(outs, "spk", false), null); // a device is already set
+  assert.equal(autoOutput(outs.slice(0, 2), "", false), null); // no BlackHole: keep the system default
+  assert.equal(autoOutput([{ id: "default", label: "Default - BlackHole 2ch" }], "", false), null); // the "default" alias is not a device
+  assert.equal(autoOutput([{ id: "a", label: "" }], "", false), null); // unnamed (no mic permission yet)
+});

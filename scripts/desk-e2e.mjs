@@ -32,8 +32,8 @@ const HOLD_TALK_MS = 1_500; // long enough for MediaRecorder to produce a real c
 
 // The only page details this script relies on. If a page labels things differently, change them here.
 const SEL = {
-  hostEnableAudio: { role: "button", name: /enable audio/i }, // Chrome plays nothing on the host until this is clicked
-  hostStart: { role: "button", name: /start sharing|share again/i },
+  hostEnableAudio: { role: "button", name: /enable audio/i }, // older host pages: sound needs its own click
+  hostStart: { role: "button", name: /^start\b|start sharing|share again/i }, // "Start" shares the screen and turns on sound
   hostCode: /\b\d(?: ?\d){5}\b/, // the host shows the code spaced out: "1 2 3 4 5 6"
   phoneCodeInput: "input",
   phoneEnableMic: { role: "button", name: /enable the microphone/i },
@@ -123,8 +123,9 @@ async function main() {
     const host = await hostCtx.newPage();
     host.on("pageerror", (e) => bad(`host page error: ${e.message}`));
     await host.goto(`${BASE}/desk/host`);
-    await host.getByRole(SEL.hostEnableAudio.role, { name: SEL.hostEnableAudio.name }).first().click();
     await host.getByRole(SEL.hostStart.role, { name: SEL.hostStart.name }).first().click();
+    const enableAudio = host.getByRole(SEL.hostEnableAudio.role, { name: SEL.hostEnableAudio.name });
+    if (await enableAudio.count()) await enableAudio.first().click(); // the revamped host hides it in closed Details
     const code = await waitFor(async () => (await host.locator("body").innerText()).match(SEL.hostCode)?.[0].replace(/ /g, ""), "6-digit code on the host page");
     ok(`pairing code shown: ${code}`);
     const framed = await waitFor(async () => {

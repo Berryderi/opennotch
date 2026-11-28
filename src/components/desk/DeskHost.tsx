@@ -7,10 +7,10 @@
 // "Enable audio / Test" click, and a clip whose play() is refused waits for Retry (it is never marked played).
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useSearchParams } from "next/navigation";
-import { Button, Card, Stage } from "@/components/ui";
+import { Button, Stage } from "@/components/ui";
 import { DESK_CODE_HEADER, DeskError, createSession, markPlayed, nextSay, postFrame, postReply, status as getStatus } from "@/lib/desk/client";
 import type { DeskClip, DeskStatus } from "@/lib/desk/client";
-import { parseHostParams, parsePredelay, playsAudio, showsScreen } from "./hostParams";
+import { autoOutput, parseHostParams, parsePredelay, playsAudio, showsScreen } from "./hostParams";
 import { dbToAmplitude, noiseWav, parseNoiseDb } from "./noise";
 import type { HostRole } from "./hostParams";
 import { REPLY_RULES, noiseFloor, replyDecision, rms, soundThreshold } from "./replyRules";
@@ -127,6 +127,8 @@ export default function DeskHost() {
   const noiseRef = useRef<SinkAudio | null>(null);
   const noiseUrlRef = useRef<string | null>(null);
   const [noiseState, setNoiseState] = useState<"idle" | "on" | "error">("idle");
+  const noiseOnRef = useRef(false); // read by output changes, which can run from stale render closures
+  const userPickedRef = useRef(false); // the person chose an output: never auto-select over it
   const [noiseError, setNoiseError] = useState<string | null>(null);
   const frameTimes = useRef<number[]>([]);
   const started = useRef(false);
@@ -172,7 +174,7 @@ export default function DeskHost() {
         setServerPhoneUrl(phoneUrl);
       });
     } else if (!host.joinError) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- same one-time async call as before this change (it was unconditional, which the rule accepted); its state updates land after the session request
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- same one-time async call as before ?role/?join existed (it was unconditional, which the rule accepted); its state updates land after the session request
       void newSession();
     }
     setTypedPhoneUrl(window.localStorage.getItem(PHONE_URL_KEY) ?? "");
@@ -201,21 +203,30 @@ export default function DeskHost() {
   const phoneLink = phoneUrl ? (/\/desk$/.test(phoneUrl) ? phoneUrl : `${phoneUrl}/desk`) : "";
 
   // ---- audio outputs
+  /** Store the outputs, and auto-select BlackHole (the virtual mic VoiceOS listens to) when it is there. */
+  const applyOutputs = useCallback((all: MediaDeviceInfo[]) => {
+    const outs = all.filter((d) => d.kind === "audiooutput");
+    setOutputs(outs.map((d, i) => ({ id: d.deviceId, label: d.label || `Output ${i + 1}` })));
+    // Real labels only (unnamed devices before the mic permission never match).
+    const pick = autoOutput(outs.map((d) => ({ id: d.deviceId, label: d.label })), sinkRef.current, userPickedRef.current);
+    if (pick) {
+      sinkRef.current = pick;
+      setSinkId(pick);
+      const el = noiseRef.current;
+      if (el && noiseOnRef.current) void routeTo(el, pick).catch((err: unknown) => setNoiseError(message(err)));
+    }
+  }, []);
   const loadOutputs = useCallback(async () => {
     if (!navigator.mediaDevices?.enumerateDevices) return;
-    const all = await navigator.mediaDevices.enumerateDevices().catch(() => []);
-    setOutputs(all.filter((d) => d.kind === "audiooutput").map((d, i) => ({ id: d.deviceId, label: d.label || `Output ${i + 1}` })));
-  }, []);
+    applyOutputs(await navigator.mediaDevices.enumerateDevices().catch(() => []));
+  }, [applyOutputs]);
   useEffect(() => {
     const md = navigator.mediaDevices;
     if (!md?.enumerateDevices) return;
-    md.enumerateDevices().then(
-      (all) => setOutputs(all.filter((d) => d.kind === "audiooutput").map((d, i) => ({ id: d.deviceId, label: d.label || `Output ${i + 1}` }))),
-      () => setOutputs([]),
-    );
+    md.enumerateDevices().then(applyOutputs, () => setOutputs([]));
     md.addEventListener?.("devicechange", loadOutputs);
     return () => md.removeEventListener?.("devicechange", loadOutputs);
-  }, [loadOutputs]);
+  }, [loadOutputs, applyOutputs]);
   // Browser-only fact: false on the server render, so hydration matches, then the real value.
   const canPickOutput = useSyncExternalStore(noSubscribe, () => "setSinkId" in HTMLMediaElement.prototype, () => false);
 
@@ -441,6 +452,7 @@ export default function DeskHost() {
       el.loop = true;
       await routeTo(el, sinkRef.current); // the SAME output as the clips
       await el.play();
+      noiseOnRef.current = true;
       setNoiseState("on");
       setNoiseError(null);
     } catch (err) {
@@ -449,11 +461,13 @@ export default function DeskHost() {
     }
   }
 
+  /** The person picked an output in Details: from now on it is theirs (no more auto-select). */
   function chooseOutput(id: string) {
+    userPickedRef.current = true;
     setSinkId(id);
     sinkRef.current = id;
     const el = noiseRef.current;
-    if (el && noiseState === "on") void routeTo(el, id).catch((err: unknown) => setNoiseError(message(err)));
+    if (el && noiseOnRef.current) void routeTo(el, id).catch((err: unknown) => setNoiseError(message(err)));
   }
 
   async function enableAudio() {
@@ -481,11 +495,22 @@ export default function DeskHost() {
         setMicError(`No microphone, so VoiceOS's answer is not sent to the phone (${message(err)}). Clips still play.`);
       }
     }
+    await loadOutputs(); // with the mic allowed, outputs have names: BlackHole is auto-selected before the noise starts
     void startNoise();
     if (!audioOn) {
       setAudioOn(true);
       void listen();
     }
+  }
+
+  /**
+   * The one Start click: asks to share the screen AND unlocks sound in the same gesture. getDisplayMedia is called
+   * first and synchronously (it needs the click); the audio unlock then uses the page's activation from that click.
+   * role=screen only shares; role=audio only turns sound on.
+   */
+  function startAll() {
+    if (showsScreen(host.role) && share !== "on" && share !== "starting") startSharing();
+    if (playsAudio(host.role) && !audioOn) void enableAudio();
   }
 
   function testSpeech() {
@@ -590,142 +615,192 @@ export default function DeskHost() {
   }
 
   const status = stat?.hostOnline ? "live" : code ? "connecting" : "error";
+  const screenRole = showsScreen(host.role);
+  const audioRole = playsAudio(host.role);
+  // "Started" from the moment the share is requested, so the preview <video> exists when the stream arrives.
+  const isStarted = (screenRole && share !== "off") || (audioRole && audioOn);
+  const startLabel = screenRole && audioRole ? "Start" : screenRole ? "Start sharing" : "Start sound";
+  const startHint =
+    screenRole && audioRole
+      ? "One click: Chrome asks which screen to share (pick Entire screen), and sound turns on for the phone's voice."
+      : screenRole
+        ? "Chrome asks which screen to share: pick Entire screen."
+        : "Turns on sound, so the phone's voice plays here for VoiceOS.";
+  const outputLabel = sinkId ? (outputs.find((o) => o.id === sinkId)?.label ?? "the chosen output") : "the system output";
+  const lastClip = clips[0];
 
   return (
     <Stage title="PocketNotch on your Mac" subtitle={ROLE_SUBTITLE[host.role]} status={status}>
-      <div className="desk-host">
-        <div className="desk-host__main">
-          <Card variant="raised">
-            <div className="desk-pair">
-              <div className="desk-pair__code-block">
-                <p className="desk-label">Pairing code</p>
+      <div className="desk-host desk-host--v2" data-started={isStarted}>
+        <section className="desk-hero" aria-label="Set up">
+          {!isStarted ? (
+            <div className="desk-hero__start">
+              <Button className="desk-start" data-start onClick={startAll} disabled={!code}>
+                {startLabel}
+              </Button>
+              <p className="desk-hero__hint">{startHint}</p>
+              <p className="desk-muted">{code ? "Your phone code appears right after." : "Getting a code…"}</p>
+            </div>
+          ) : (
+            <div className="desk-hero__paired" data-sharing={share}>
+              <div className="desk-hero__code">
+                <p className="desk-label">Code for the phone</p>
                 <p className="desk-code" aria-live="polite">{code ? code.split("").join(" ") : "· · · · · ·"}</p>
-                {codeError ? <p className="desk-error" role="alert">{codeError}. Open this page on the Mac at http://localhost:3000/desk/host.</p> : null}
-                {host.joinError ? <p className="desk-error" role="alert">Can&apos;t join: {host.joinError}. Use ?join= with the 6-digit code from the audio host.</p> : null}
-                {wrongCode ? (
-                  <p className="desk-error" role="alert">Wrong code: there is no session {code}. Check the code on the audio host and reload with the right ?join=.</p>
-                ) : null}
-                {host.join ? (
-                  <p className="desk-muted">Joined from the link (?join=), so this page does not make its own code.</p>
-                ) : host.joinError ? null : (
-                  <Button variant="secondary" onClick={() => void newSession()}>New code</Button>
-                )}
-              </div>
-              <div className="desk-pair__link">
                 <p className="desk-label">On the phone, open</p>
-                <p className="desk-link">{phoneLink || "Set the phone address below"}</p>
-                {serverPhoneUrl ? (
-                  <p className="desk-muted">From the server&apos;s PocketNotch config.</p>
-                ) : (
-                  <label className="desk-field">
-                    <span className="desk-label">Phone address: your Mac&apos;s Tailscale https address (remembered here)</span>
-                    <input value={typedPhoneUrl} onChange={(e) => savePhoneUrl(e.target.value.trim())} placeholder="https://your-mac.your-tailnet.ts.net" spellCheck={false} inputMode="url" />
-                  </label>
-                )}
+                {phoneLink ? <p className="desk-link">{phoneLink}</p> : <p className="desk-muted">Set the phone address in Details below.</p>}
               </div>
+              {screenRole ? (
+                <video ref={videoRef} className="desk-preview" muted playsInline aria-label="Preview of the shared screen: what the phone sees" data-on={share === "on"} />
+              ) : null}
             </div>
-          </Card>
+          )}
 
-          {showsScreen(host.role) ? (
-          <Card title="Screen">
-            <div className="desk-share">
-              <div className="desk-share__controls">
-                {share === "on" ? (
-                  <Button variant="secondary" onClick={stopSharing}>Stop sharing</Button>
-                ) : (
-                  <Button onClick={startSharing} disabled={share === "starting" || !code}>
-                    {share === "stopped" ? "Share again" : share === "starting" ? "Choose a screen…" : "Start sharing the screen"}
-                  </Button>
-                )}
-                <p className="desk-share__state" data-state={share}>
-                  {share === "on" ? `Sharing · ${Math.round(fps)} fps sent (max ${MAX_FPS})` : share === "stopped" ? "Sharing stopped" : share === "starting" ? "Pick the screen to share" : "Not sharing yet"}
+          {codeError ? <p className="desk-error" role="alert">{codeError}. Open this page on the Mac at http://localhost:3000/desk/host.</p> : null}
+          {host.joinError ? <p className="desk-error" role="alert">Can&apos;t join: {host.joinError}. Use ?join= with the 6-digit code from the audio host.</p> : null}
+          {wrongCode ? (
+            <p className="desk-error" role="alert">Wrong code: there is no session {code}. Check the code on the audio host and reload with the right ?join=.</p>
+          ) : null}
+          {shareError ? <p className="desk-error" role="alert">{shareError}</p> : null}
+          {audioError ? <p className="desk-error" role="alert">{audioError}</p> : null}
+          {micError ? <p className="desk-warn" role="alert">{micError}</p> : null}
+        </section>
+
+        {isStarted ? (
+          <ul className="desk-status" aria-label="Status">
+            {screenRole ? (
+              <li data-on={share === "on"}>
+                <span className="desk-dot" aria-hidden="true" />
+                <span className="desk-share__state" data-state={share}>
+                  {share === "on" ? `Screen: shared · ${Math.round(fps)} fps` : share === "starting" ? "Screen: pick the screen to share" : share === "stopped" ? "Screen: sharing stopped" : "Screen: not shared"}
+                </span>
+                {share === "stopped" || share === "off" ? (
+                  <Button variant="secondary" onClick={startSharing}>{share === "stopped" ? "Share again" : "Start sharing the screen"}</Button>
+                ) : null}
+              </li>
+            ) : null}
+            {audioRole ? (
+              <li data-on={audioOn}>
+                <span className="desk-dot" aria-hidden="true" />
+                <span>{audioOn ? `Sound: on · plays through ${outputLabel}` : "Sound: off"}</span>
+                {!audioOn ? <Button variant="secondary" onClick={() => void enableAudio()}>Enable audio / Test</Button> : null}
+              </li>
+            ) : null}
+            <li data-on={!!stat?.phoneOnline}>
+              <span className="desk-dot" aria-hidden="true" />
+              <span>{stat?.phoneOnline ? "Phone: connected" : "Phone: waiting for the code"}</span>
+            </li>
+            {audioRole && (waitingClip !== null || reply.state !== "idle" || lastClip) ? (
+              <li className="desk-status__activity" role="status">
+                {waitingClip !== null
+                  ? `Clip ${waitingClip}: waiting ${predelay} ms for the VoiceOS hotkey…`
+                  : reply.state !== "idle"
+                    ? `${REPLY_TEXT[reply.state]}${reply.state === "error" ? `: ${reply.text}` : ""}`
+                    : lastClip
+                      ? `Clip ${lastClip.id}: ${lastClip.playedAt ? "Played on Mac" : lastClip.error ? "not played" : "playing…"}`
+                      : ""}
+              </li>
+            ) : null}
+          </ul>
+        ) : null}
+
+        {blocked ? (
+          <div className="desk-row" role="alert">
+            <Button onClick={() => retryRef.current?.("retry")}>Retry clip {blocked.id}</Button>
+            <Button variant="ghost" onClick={() => retryRef.current?.("skip")}>Skip</Button>
+          </div>
+        ) : null}
+
+        <details className="desk-details">
+          <summary>Details</summary>
+          <div className="desk-details__body">
+            <div className="desk-details__group">
+              <p className="desk-label">Code</p>
+              {host.join ? (
+                <p className="desk-muted">Joined from the link (?join=), so this page does not make its own code.</p>
+              ) : host.joinError ? null : (
+                <Button variant="secondary" onClick={() => void newSession()}>New code</Button>
+              )}
+              {serverPhoneUrl ? (
+                <p className="desk-muted">Phone address from the server&apos;s PocketNotch config.</p>
+              ) : (
+                <label className="desk-field">
+                  <span className="desk-label">Phone address (remembered here)</span>
+                  <input value={typedPhoneUrl} onChange={(e) => savePhoneUrl(e.target.value.trim())} placeholder="https://your-tunnel-url" spellCheck={false} inputMode="url" />
+                </label>
+              )}
+              {screenRole && share === "on" ? <Button variant="ghost" onClick={stopSharing}>Stop sharing</Button> : null}
+            </div>
+
+            <div className="desk-details__group">
+              <p className="desk-label">Connection</p>
+              <ul className="desk-dots">
+                <li data-on={!!stat?.hostOnline}><span className="desk-dot" aria-hidden="true" />Mac (this page) {stat?.hostOnline ? "online" : "offline"}</li>
+                <li data-on={!!stat?.phoneOnline}><span className="desk-dot" aria-hidden="true" />Phone {stat?.phoneOnline ? "online" : "not connected"}</li>
+              </ul>
+              <p className="desk-muted">Server fps {stat ? stat.fps : "—"} · last frame {ago(stat?.lastFrameAt)} · last clip {ago(stat?.lastSayAt)}</p>
+            </div>
+
+            {/* role=screen: no clip playback and no reply recording (they only start from Start / Enable audio). */}
+            {audioRole ? (
+              <div className="desk-details__group">
+                <label className="desk-field">
+                  <span className="desk-label">Play through (BlackHole is picked automatically when it is there)</span>
+                  <select value={sinkId} onChange={(e) => chooseOutput(e.target.value)} disabled={!canPickOutput}>
+                    <option value="">System default output</option>
+                    {outputs.filter((o) => o.id && o.id !== "default").map((o) => (
+                      <option key={o.id} value={o.id}>{o.label}</option>
+                    ))}
+                  </select>
+                </label>
+                {!canPickOutput ? <p className="desk-muted">This browser plays through the system output only.</p> : null}
+                {outputs.length && outputs.every((o) => o.label.startsWith("Output ")) ? (
+                  <Button variant="ghost" onClick={() => void revealNames()}>Show device names</Button>
+                ) : null}
+                <div className="desk-row">
+                  <Button variant="secondary" onClick={() => void enableAudio()}>Enable audio / Test</Button>
+                  <Button variant="ghost" onClick={testSpeech}>Say “open the calculator”</Button>
+                </div>
+                <p className="desk-muted">The test beep uses the output above; the spoken test uses the system output.</p>
+                <p className="desk-muted" data-noise={noiseState} role="status">
+                  {noiseDb === null
+                    ? "Noise bed: off (?noise=off)"
+                    : noiseState === "on"
+                      ? `Noise bed: on, ${noiseDb} dB`
+                      : noiseState === "error"
+                        ? `Noise bed: failed (${noiseError ?? "unknown"}). Click Enable audio again.`
+                        : `Noise bed: starts with Start (${noiseDb} dB)`}
                 </p>
-                {shareError ? <p className="desk-error" role="alert">{shareError}</p> : null}
-              </div>
-              <video ref={videoRef} className="desk-preview" muted playsInline aria-label="Preview of the shared screen" data-on={share === "on"} />
-            </div>
-          </Card>
-          ) : null}
-        </div>
-
-        <aside className="desk-host__aside">
-          <Card title="Connection">
-            <ul className="desk-dots">
-              <li data-on={!!stat?.hostOnline}><span className="desk-dot" aria-hidden="true" />Mac (this page) {stat?.hostOnline ? "online" : "offline"}</li>
-              <li data-on={!!stat?.phoneOnline}><span className="desk-dot" aria-hidden="true" />Phone {stat?.phoneOnline ? "online" : "not connected"}</li>
-            </ul>
-            <p className="desk-muted">Server fps {stat ? stat.fps : "—"} · last frame {ago(stat?.lastFrameAt)} · last clip {ago(stat?.lastSayAt)}</p>
-          </Card>
-
-          {/* role=screen: no clip playback and no reply recording (the loop only starts from this card's button). */}
-          {playsAudio(host.role) ? (
-          <Card title="Voice from the phone">
-            {!audioOn ? <p className="desk-warn">Click “Enable audio / Test” once: Chrome plays nothing until you do, and it asks for the microphone (to send VoiceOS’s answer to the phone).</p> : <p className="desk-muted">Listening. Each clip plays out loud here for VoiceOS.</p>}
-            <label className="desk-field">
-              <span className="desk-label">Play through</span>
-              <select value={sinkId} onChange={(e) => chooseOutput(e.target.value)} disabled={!canPickOutput}>
-                <option value="">System default output</option>
-                {outputs.filter((o) => o.id && o.id !== "default").map((o) => (
-                  <option key={o.id} value={o.id}>{o.label}</option>
-                ))}
-              </select>
-            </label>
-            {!canPickOutput ? <p className="desk-muted">This browser plays through the system output only.</p> : null}
-            {outputs.length && outputs.every((o) => o.label.startsWith("Output ")) ? (
-              <Button variant="ghost" onClick={() => void revealNames()}>Show device names</Button>
-            ) : null}
-            <div className="desk-row">
-              <Button variant={audioOn ? "secondary" : "primary"} onClick={() => void enableAudio()}>Enable audio / Test</Button>
-              <Button variant="ghost" onClick={testSpeech}>Say “open the calculator”</Button>
-            </div>
-            <p className="desk-muted">The test beep uses the output above; the spoken test uses the system output.</p>
-            {audioError ? <p className="desk-error" role="alert">{audioError}</p> : null}
-            {micError ? <p className="desk-warn" role="alert">{micError}</p> : null}
-            <p className="desk-muted" data-noise={noiseState} role="status">
-              {noiseDb === null
-                ? "Noise bed: off (?noise=off)"
-                : noiseState === "on"
-                  ? `Noise bed: on, ${noiseDb} dB`
-                  : noiseState === "error"
-                    ? `Noise bed: failed (${noiseError ?? "unknown"}). Click Enable audio again.`
-                    : `Noise bed: starts with Enable audio (${noiseDb} dB)`}
-            </p>
-            <p className="desk-muted" data-predelay={waitingClip !== null ? "waiting" : "idle"} role="status">
-              {waitingClip !== null
-                ? `Clip ${waitingClip}: waiting ${predelay} ms for the VoiceOS hotkey…`
-                : predelay > 0
-                  ? `Pre-delay before each clip: ${predelay} ms (?predelay=)`
-                  : "Pre-delay: off (?predelay=0)"}
-            </p>
-            {reply.state !== "idle" ? (
-              <p className="desk-reply" data-state={reply.state} role="status">
-                {REPLY_TEXT[reply.state]}
-                {reply.state === "error" ? `: ${reply.text}` : ""}
-              </p>
-            ) : null}
-            {blocked ? (
-              <div className="desk-row">
-                <Button onClick={() => retryRef.current?.("retry")}>Retry clip {blocked.id}</Button>
-                <Button variant="ghost" onClick={() => retryRef.current?.("skip")}>Skip</Button>
+                <p className="desk-muted" data-predelay={waitingClip !== null ? "waiting" : "idle"} role="status">
+                  {waitingClip !== null
+                    ? `Clip ${waitingClip}: waiting ${predelay} ms for the VoiceOS hotkey…`
+                    : predelay > 0
+                      ? `Pre-delay before each clip: ${predelay} ms (?predelay=)`
+                      : "Pre-delay: off (?predelay=0)"}
+                </p>
+                {reply.state !== "idle" ? (
+                  <p className="desk-reply" data-state={reply.state} role="status">
+                    {REPLY_TEXT[reply.state]}
+                    {reply.state === "error" ? `: ${reply.text}` : ""}
+                  </p>
+                ) : null}
+                <ul className="desk-clips" aria-label="Last clips">
+                  {clips.length ? clips.map((c) => (
+                    <li key={`${c.id}-${c.at}`} data-state={c.playedAt ? "played" : c.error ? "error" : "playing"}>
+                      <span>Clip {c.id}</span>
+                      <span className="desk-muted">{(c.size / 1024).toFixed(0)} KB · {c.type.split(";")[0]}</span>
+                      <span className="desk-clips__state">
+                        {c.playedAt ? "Played on Mac" : c.error ? "Not played" : "Playing…"}
+                        {c.reply === "sent" ? " · reply sent" : c.reply === "silent" ? " · no reply" : c.reply === "failed" ? " · reply failed" : ""}
+                      </span>
+                    </li>
+                  )) : <li className="desk-muted">No clips yet.</li>}
+                </ul>
               </div>
             ) : null}
-            <ul className="desk-clips" aria-label="Last clips">
-              {clips.length ? clips.map((c) => (
-                <li key={`${c.id}-${c.at}`} data-state={c.playedAt ? "played" : c.error ? "error" : "playing"}>
-                  <span>Clip {c.id}</span>
-                  <span className="desk-muted">{(c.size / 1024).toFixed(0)} KB · {c.type.split(";")[0]}</span>
-                  <span className="desk-clips__state">
-                    {c.playedAt ? "Played on Mac" : c.error ? "Not played" : "Playing…"}
-                    {c.reply === "sent" ? " · reply sent" : c.reply === "silent" ? " · no reply" : c.reply === "failed" ? " · reply failed" : ""}
-                  </span>
-                </li>
-              )) : <li className="desk-muted">No clips yet.</li>}
-            </ul>
-            <audio ref={audioRef} hidden />
-            <audio ref={noiseRef} loop hidden />
-          </Card>
-          ) : null}
-        </aside>
+          </div>
+        </details>
+        <audio ref={audioRef} hidden />
+        <audio ref={noiseRef} loop hidden />
       </div>
     </Stage>
   );
