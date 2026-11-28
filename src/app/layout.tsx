@@ -5,6 +5,7 @@ import "@/components/ui/ui.css";
 import AnalyticsProvider from "@/components/AnalyticsProvider";
 import BrainBar from "@/components/hub/BrainBar";
 import Captions from "@/components/hub/Captions";
+import VoiceosToasts from "@/components/hub/VoiceosToasts";
 import { HubProvider } from "@/lib/hub/useHub";
 import { SpeakerProvider } from "@/lib/hub/useSpeaker";
 
@@ -33,6 +34,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             <BrainBar />
             {children}
             <Captions />
+            <VoiceosToasts />
           </SpeakerProvider>
         </HubProvider>
       </body>

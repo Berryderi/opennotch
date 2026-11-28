@@ -15,7 +15,8 @@
     "hub:mock": "node scripts/hub-mock.mjs",
     "hub:test": "node scripts/hub-test.mjs",
     "hub:origin-test": "node scripts/hub-origin-test.mjs",
-    "hub:tools-test": "node scripts/hub-tools-test.mjs"
+    "hub:tools-test": "node scripts/hub-tools-test.mjs",
+    "demo": "npm run build && HUB_BACKEND_URL=http://localhost:4100 next start -p 3000"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
