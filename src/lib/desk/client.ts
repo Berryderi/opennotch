@@ -9,7 +9,7 @@ export type DeskStatus = {
   lastFrameAt: number | null; lastSayAt: number | null; lastPlayedAt: number | null; lastReplyAt: number | null; // epoch ms
 };
 export type DeskFrame = { seq: number; blob: Blob };
-export type DeskClip = { id: number; blob: Blob; type: string };
+export type DeskClip = { id: number; blob: Blob; type: string; at?: number | null }; // at = when the phone sent it (server clock)
 /** VoiceOS's spoken answer recorded on the Mac; sayId = the phone clip it answers (null if unknown). */
 export type DeskReply = DeskClip & { sayId: number | null };
 
@@ -63,7 +63,8 @@ export async function nextSay(code: string, after: number, signal?: AbortSignal)
   const res = await call(`/api/desk/say?after=${after}`, code, { signal });
   if (res.status === 204) return null;
   const type = res.headers.get("content-type") ?? "audio/webm";
-  return { id: Number(res.headers.get("x-id")), blob: await res.blob(), type };
+  const at = Number(res.headers.get("x-at"));
+  return { id: Number(res.headers.get("x-id")), blob: await res.blob(), type, at: Number.isFinite(at) && at > 0 ? at : null };
 }
 
 /** Host: send VoiceOS's spoken answer (recorded from the Mac mic) for the clip `sayId` (audio/*, <= 3 MB). */

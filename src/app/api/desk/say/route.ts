@@ -23,5 +23,5 @@ export async function GET(request: Request) {
   const after = afterParam(request);
   const clip = await waitFor(desk.sayWaiters, () => clipAfter(after), SAY_WAIT_MS, "host", request.signal);
   if (!clip) return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
-  return new Response(clip.bytes as BodyInit, { headers: { "content-type": clip.type, "x-id": String(clip.id), "cache-control": "no-store" } });
+  return new Response(clip.bytes as BodyInit, { headers: { "content-type": clip.type, "x-id": String(clip.id), "x-at": String(clip.at), "cache-control": "no-store" } });
 }

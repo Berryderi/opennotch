@@ -25,6 +25,7 @@ const MAX_FRAME_BYTES = 600 * 1024;
 const MAX_FPS = 4;
 const MIN_FRAME_GAP_MS = 1000 / MAX_FPS;
 const STATUS_EVERY_MS = 1000;
+const STALE_GRACE_MS = 2_000; // a clip sent up to 2 s before the loop started still plays
 const RETRY_MS = 1000;
 const FPS_WINDOW_MS = 3000;
 const CLIPS_SHOWN = 6;
@@ -342,6 +343,9 @@ export default function DeskHost() {
     listenAbort.current = ctrl;
     let after = 0;
     let forCode = codeRef.current;
+    // A (re)started loop must not replay clips that arrived before it started (e.g. a second "Enable audio" click
+    // would otherwise play every stored clip again and VoiceOS would act on stale commands). Same machine, same clock.
+    const startedAt = Date.now() - STALE_GRACE_MS;
     while (!ctrl.signal.aborted) {
       const c = codeRef.current;
       if (!c) {
@@ -363,6 +367,7 @@ export default function DeskHost() {
       }
       if (!clip) continue; // 204: poll again
       after = clip.id;
+      if (clip.at != null && clip.at < startedAt) continue; // sent before this loop started: skip, don't replay
       const row: ClipRow = { id: clip.id, type: clip.type, size: clip.blob.size, at: Date.now() };
       setClips((cs) => [row, ...cs].slice(0, CLIPS_SHOWN));
       let played = false;
