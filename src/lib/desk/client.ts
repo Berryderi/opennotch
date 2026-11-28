@@ -6,10 +6,12 @@ export const DESK_CODE_HEADER = "x-desk-code";
 
 export type DeskStatus = {
   hostOnline: boolean; phoneOnline: boolean; fps: number;
-  lastFrameAt: number | null; lastSayAt: number | null; lastPlayedAt: number | null; // epoch ms
+  lastFrameAt: number | null; lastSayAt: number | null; lastPlayedAt: number | null; lastReplyAt: number | null; // epoch ms
 };
 export type DeskFrame = { seq: number; blob: Blob };
 export type DeskClip = { id: number; blob: Blob; type: string };
+/** VoiceOS's spoken answer recorded on the Mac; sayId = the phone clip it answers (null if unknown). */
+export type DeskReply = DeskClip & { sayId: number | null };
 
 /** status 401 = wrong/expired code (go back to pairing), 403 = not from the Mac, 413 = too big. */
 export class DeskError extends Error {
@@ -62,6 +64,24 @@ export async function nextSay(code: string, after: number, signal?: AbortSignal)
   if (res.status === 204) return null;
   const type = res.headers.get("content-type") ?? "audio/webm";
   return { id: Number(res.headers.get("x-id")), blob: await res.blob(), type };
+}
+
+/** Host: send VoiceOS's spoken answer (recorded from the Mac mic) for the clip `sayId` (audio/*, <= 3 MB). */
+export async function postReply(code: string, audio: Blob, sayId?: number): Promise<{ id: number }> {
+  const headers: Record<string, string> = { "content-type": audio.type || "audio/webm" };
+  if (sayId !== undefined) headers["x-say-id"] = String(sayId);
+  return (await call("/api/desk/reply", code, { method: "POST", headers, body: audio })).json();
+}
+
+/** Phone: the next reply newer than `after` (long-poll, up to 25 s). null = nothing yet: call again. */
+export async function nextReply(code: string, after: number, signal?: AbortSignal): Promise<DeskReply | null> {
+  const res = await call(`/api/desk/reply?after=${after}`, code, { signal });
+  if (res.status === 204) return null;
+  const sayId = res.headers.get("x-say-id");
+  return {
+    id: Number(res.headers.get("x-id")), sayId: sayId ? Number(sayId) : null,
+    blob: await res.blob(), type: res.headers.get("content-type") ?? "audio/webm",
+  };
 }
 
 /** Host: the clip finished playing on the Mac (the phone then shows "Mac heard you"). */

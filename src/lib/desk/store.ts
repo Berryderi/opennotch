@@ -1,0 +1,166 @@
+// Desk in-memory store: one singleton on globalThis, so it survives route-module reloads in dev and is shared by
+// every /api/desk/* handler in this server process. Nothing is written to disk: frames and clips live only in RAM.
+import { randomInt, timingSafeEqual } from "node:crypto";
+
+export const MAX_FRAME_BYTES = 600 * 1024;
+export const MAX_SAY_BYTES = 3 * 1024 * 1024;
+export const FRAME_WAIT_MS = 5_000;
+export const SAY_WAIT_MS = 25_000;
+export const ONLINE_MS = 5_000; // "online" = seen in the last 5 s (or holding a long-poll open)
+const KEEP_CLIPS = 10;
+const FPS_WINDOW_MS = 2_000;
+// Brute-force brake on the 6-digit code: 5 wrong codes within a minute -> every code check answers 429 for 60 s.
+export const MAX_BAD_CODES = 5;
+export const BAD_CODE_WINDOW_MS = 60_000;
+export const LOCKOUT_MS = 60_000;
+
+export type Frame = { bytes: Uint8Array; seq: number; at: number };
+export type Clip = { id: number; type: string; bytes: Uint8Array; at: number; playedAt: number | null };
+/** VoiceOS's spoken answer, recorded by the host from the Mac mic after a clip played; sayId = the clip it answers. */
+export type Reply = { id: number; sayId: number | null; type: string; bytes: Uint8Array; at: number };
+type Waiter = () => void;
+
+type DeskStore = {
+  code: string | null;
+  frame: Frame | null;
+  frameTimes: number[]; // upload times inside the fps window
+  clips: Clip[];
+  replies: Reply[];
+  nextReplyId: number;
+  nextSeq: number;
+  nextClipId: number;
+  frameWaiters: Set<Waiter>;
+  sayWaiters: Set<Waiter>;
+  replyWaiters: Set<Waiter>;
+  hostSeen: number; phoneSeen: number;
+  hostPolling: number; phonePolling: number; // open long-polls (they count as online)
+  lastSayAt: number | null; lastPlayedAt: number | null; lastReplyAt: number | null;
+  badCodes: number[];
+  lockedUntil: number;
+};
+
+const g = globalThis as typeof globalThis & { __desk?: DeskStore };
+function fresh(): DeskStore {
+  return {
+    code: null, frame: null, frameTimes: [], clips: [], replies: [], nextReplyId: 1, nextSeq: 1, nextClipId: 1,
+    frameWaiters: new Set(), sayWaiters: new Set(), replyWaiters: new Set(),
+    hostSeen: 0, phoneSeen: 0, hostPolling: 0, phonePolling: 0, lastSayAt: null, lastPlayedAt: null, lastReplyAt: null, badCodes: [], lockedUntil: 0,
+  };
+}
+export const desk: DeskStore = (g.__desk ??= fresh());
+
+/** A new session replaces the old one: old code, frames and clips are dropped, open long-polls end (204). */
+export function newSession(): string {
+  const waiters = [...desk.frameWaiters, ...desk.sayWaiters, ...desk.replyWaiters];
+  Object.assign(desk, fresh());
+  desk.code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+  for (const wake of waiters) wake();
+  return desk.code;
+}
+
+export type CodeCheck = "ok" | "bad" | "locked";
+export function checkCode(given: string | null, now = Date.now()): CodeCheck {
+  if (now < desk.lockedUntil) return "locked";
+  const want = desk.code;
+  const ok = !!want && !!given && given.length === want.length && timingSafeEqual(Buffer.from(given), Buffer.from(want));
+  if (ok) return "ok";
+  desk.badCodes = [...desk.badCodes.filter((t) => now - t < BAD_CODE_WINDOW_MS), now];
+  if (desk.badCodes.length >= MAX_BAD_CODES) {
+    desk.lockedUntil = now + LOCKOUT_MS;
+    desk.badCodes = [];
+    return "locked";
+  }
+  return "bad";
+}
+
+export const seen = (who: "host" | "phone", now = Date.now()) => {
+  if (who === "host") desk.hostSeen = now;
+  else desk.phoneSeen = now;
+};
+
+export function putFrame(bytes: Uint8Array, now = Date.now()): number {
+  desk.frame = { bytes, seq: desk.nextSeq++, at: now };
+  desk.frameTimes = [...desk.frameTimes.filter((t) => now - t < FPS_WINDOW_MS), now];
+  wakeAll(desk.frameWaiters);
+  return desk.frame.seq;
+}
+
+export function putClip(bytes: Uint8Array, type: string, now = Date.now()): number {
+  const clip: Clip = { id: desk.nextClipId++, type, bytes, at: now, playedAt: null };
+  desk.clips = [...desk.clips, clip].slice(-KEEP_CLIPS);
+  desk.lastSayAt = now;
+  wakeAll(desk.sayWaiters);
+  return clip.id;
+}
+
+/** sayId: the clip this answers; when the host does not say, the clip that played last (if any). */
+export function putReply(bytes: Uint8Array, type: string, sayId: number | null, now = Date.now()): number {
+  const answers = sayId ?? [...desk.clips].filter((c) => c.playedAt !== null).sort((a, b) => b.playedAt! - a.playedAt!)[0]?.id ?? null;
+  const reply: Reply = { id: desk.nextReplyId++, sayId: answers, type, bytes, at: now };
+  desk.replies = [...desk.replies, reply].slice(-KEEP_CLIPS);
+  desk.lastReplyAt = now;
+  wakeAll(desk.replyWaiters);
+  return reply.id;
+}
+
+export function markPlayed(id: number, now = Date.now()): boolean {
+  const clip = desk.clips.find((c) => c.id === id);
+  if (!clip) return false;
+  clip.playedAt = now;
+  desk.lastPlayedAt = now;
+  return true;
+}
+
+export const frameAfter = (after: number) => (desk.frame && desk.frame.seq > after ? desk.frame : null);
+export const clipAfter = (after: number) => desk.clips.find((c) => c.id > after) ?? null;
+export const replyAfter = (after: number) => desk.replies.find((r) => r.id > after) ?? null;
+
+function wakeAll(waiters: Set<Waiter>) {
+  for (const wake of [...waiters]) wake();
+}
+
+/**
+ * Long-poll helper: resolves with `pick()` as soon as it returns something, or null after `ms` (or when the
+ * client goes away, or a new session starts). `who` counts as online while it waits.
+ */
+export async function waitFor<T>(waiters: Set<Waiter>, pick: () => T | null, ms: number, who: "host" | "phone", signal?: AbortSignal): Promise<T | null> {
+  const now = pick();
+  if (now) return now;
+  const polling = who === "host" ? "hostPolling" : "phonePolling";
+  desk[polling]++;
+  try {
+    return await new Promise<T | null>((resolve) => {
+      const session = desk.code;
+      const done = () => {
+        clearTimeout(timer);
+        waiters.delete(wake);
+        signal?.removeEventListener("abort", done);
+        resolve(desk.code === session ? pick() : null);
+      };
+      const wake = () => {
+        if (desk.code !== session || pick()) done();
+      };
+      const timer = setTimeout(done, ms);
+      waiters.add(wake);
+      signal?.addEventListener("abort", done);
+      if (signal?.aborted) done();
+      else wake(); // re-check after registering, so nothing that arrived in between is missed
+    });
+  } finally {
+    desk[polling]--;
+    seen(who);
+  }
+}
+
+export function status(now = Date.now()) {
+  const fps = desk.frameTimes.filter((t) => now - t < FPS_WINDOW_MS).length / (FPS_WINDOW_MS / 1000);
+  return {
+    hostOnline: desk.hostPolling > 0 || now - desk.hostSeen < ONLINE_MS,
+    phoneOnline: desk.phonePolling > 0 || now - desk.phoneSeen < ONLINE_MS,
+    fps: Math.round(fps * 10) / 10,
+    lastFrameAt: desk.frame?.at ?? null,
+    lastSayAt: desk.lastSayAt,
+    lastPlayedAt: desk.lastPlayedAt,
+    lastReplyAt: desk.lastReplyAt,
+  };
+}
