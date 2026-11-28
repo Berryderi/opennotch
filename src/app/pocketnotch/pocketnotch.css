@@ -1,0 +1,63 @@
+/* PocketNotch landing: warm palette copied from desk.css, scoped to .pn-landing so globals.css is untouched. */
+body:has(.pn-landing) { background: #f3f0e8; color-scheme: light; }
+
+.pn-landing {
+  --pn-bg: #f3f0e8;
+  --pn-surface: #faf9f5;
+  --pn-border: #dedad1;
+  --pn-border-strong: #d9d5cc;
+  --pn-text: #302f2b;
+  --pn-muted: #6b6a63;
+  --pn-accent: #777b60;
+  --pn-accent-strong: #5c6049;
+  --pn-accent-deep: #4d513c;
+  --pn-on-accent: #faf9f5;
+  --pn-sage: #dde0d2;
+  min-height: 100dvh;
+  background: var(--pn-bg);
+  color: var(--pn-text);
+  font-family: var(--font-body);
+  font-size: 1.125rem;
+  line-height: 1.6;
+}
+.pn-landing * { box-sizing: border-box; }
+.pn-wrap { width: 100%; max-width: 64rem; margin: 0 auto; padding-left: 1.25rem; padding-right: 1.25rem; }
+
+.pn-skip { position: absolute; left: 1rem; top: -4rem; padding: 0.75rem 1rem; background: var(--pn-surface); color: var(--pn-text); border: 1px solid var(--pn-border-strong); border-radius: 8px; z-index: 2; }
+.pn-skip:focus { top: 1rem; }
+.pn-landing a:focus-visible { outline: 3px solid var(--pn-accent-strong); outline-offset: 3px; border-radius: 6px; }
+
+.pn-nav { padding-top: 1.5rem; }
+.pn-brand { font-family: var(--font-display); font-weight: 600; font-size: 1.25rem; letter-spacing: -0.02em; }
+
+.pn-hero { padding-top: clamp(4rem, 12vw, 9rem); padding-bottom: clamp(4rem, 10vw, 7rem); }
+.pn-landing h1 { font-family: var(--font-display); font-weight: 600; font-size: clamp(2.5rem, 1.5rem + 5vw, 5rem); line-height: 1.04; letter-spacing: -0.035em; margin: 0 0 1.5rem; max-width: 14ch; text-wrap: balance; }
+.pn-landing .pn-lede { font-size: clamp(1.25rem, 1.1rem + 0.6vw, 1.5rem); line-height: 1.5; color: var(--pn-muted); max-width: 38rem; margin: 0 0 2.5rem; }
+.pn-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+.pn-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 52px; padding: 0 1.5rem; border: 1.5px solid var(--pn-border-strong); border-radius: 12px; background: var(--pn-surface); color: var(--pn-text); font-weight: 600; font-size: 1.125rem; text-decoration: none; transition: border-color 150ms ease, background-color 150ms ease; }
+.pn-btn:hover { border-color: var(--pn-accent); }
+.pn-btn--primary { background: var(--pn-accent-strong); border-color: var(--pn-accent-strong); color: var(--pn-on-accent); }
+.pn-btn--primary:hover { background: var(--pn-accent-deep); border-color: var(--pn-accent-deep); }
+@media (max-width: 30rem) { .pn-btn { width: 100%; } }
+@media (prefers-reduced-motion: reduce) { .pn-btn { transition: none; } }
+
+.pn-section { padding-top: clamp(3rem, 7vw, 5rem); padding-bottom: clamp(3rem, 7vw, 5rem); border-top: 1px solid var(--pn-border); }
+.pn-landing h2 { font-family: var(--font-display); font-weight: 600; font-size: clamp(1.75rem, 1.4rem + 1.4vw, 2.5rem); letter-spacing: -0.025em; line-height: 1.15; margin: 0 0 2rem; }
+.pn-landing h3 { font-family: var(--font-display); font-weight: 600; font-size: 1.375rem; letter-spacing: -0.015em; margin: 0 0 0.375rem; }
+.pn-landing p { margin: 0; }
+
+.pn-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 2rem; }
+.pn-steps li { display: grid; grid-template-columns: 3rem 1fr; gap: 1rem; align-items: start; max-width: 40rem; }
+.pn-num { display: grid; place-items: center; width: 3rem; height: 3rem; border-radius: 50%; background: var(--pn-sage); color: var(--pn-accent-strong); font-family: var(--font-display); font-weight: 700; font-size: 1.25rem; }
+.pn-steps p { color: var(--pn-muted); }
+.pn-landing .pn-note { margin-top: 2.5rem; color: var(--pn-muted); max-width: 40rem; }
+
+.pn-split { display: grid; gap: 3rem; }
+.pn-split p { color: var(--pn-muted); max-width: 30rem; }
+.pn-split h2 { margin-bottom: 1rem; }
+.pn-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.75rem; }
+.pn-list li { padding-left: 1.5rem; position: relative; max-width: 30rem; }
+.pn-list li::before { content: ""; position: absolute; left: 0; top: 0.7em; width: 8px; height: 8px; border-radius: 50%; background: var(--pn-accent); }
+@media (min-width: 52rem) { .pn-split { grid-template-columns: 1fr 1fr; gap: 5rem; } }
+
+.pn-footer { padding-top: 2.5rem; padding-bottom: 3rem; border-top: 1px solid var(--pn-border); color: var(--pn-muted); }
