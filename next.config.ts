@@ -5,6 +5,9 @@ const nextConfig: NextConfig = {
   agentRules: false,
   // Self-contained server bundle for the Docker image (see Dockerfile).
   output: "standalone",
+  // The production server gzips proxied responses, and gzip buffers a Server-Sent Events stream: browsers then sit on
+  // "Connecting" while curl (no Accept-Encoding) sees events fine. The hub's /events backend does not send no-transform.
+  compress: false,
   // Founders Hub backend (runs separately; see docs/HUB.md). Its SSE stream and actions are proxied so the
   // browser talks to one origin. Access gate + rate limit: src/proxy.ts. Our own /api/mcp, /api/rooms, /api/events, /api/health are untouched.
   async rewrites() {
