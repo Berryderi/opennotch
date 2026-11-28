@@ -39,7 +39,7 @@ const SEL = {
   phoneEnableMic: { role: "button", name: /enable the microphone/i },
   phoneTalk: { role: "button", name: /hold to talk/i },
   phoneFrame: 'img[src^="blob:"]',
-  phoneHeard: /played on mac|mac heard you/i,
+  phoneHeard: /played on (your )?mac|mac heard you/i, // the phone now says "Played on your Mac"
 };
 
 let failed = 0;

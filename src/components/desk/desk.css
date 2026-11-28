@@ -71,29 +71,28 @@ body:has(.desk) { background: #f3f0e8; color-scheme: light; overscroll-behavior:
 .desk-banner[data-link="offline"] .desk-banner__dot { background: var(--color-danger); }
 
 /* The Mac's screen: fit to width, the browser's own pinch-zoom and panning work here. */
-.desk-screen { flex: 1; min-height: 0; overflow: auto; display: flex; align-items: center; justify-content: center; background: var(--color-bg); touch-action: pan-x pan-y pinch-zoom; padding: var(--space-3) var(--space-4); }
+.desk-screen { flex: 1; min-height: 0; overflow: auto; display: flex; align-items: center; justify-content: center; background: var(--color-bg); touch-action: pan-x pan-y pinch-zoom; padding: 0; }
 /* #79 stage 2: the Mac picture sits in a window sized to the image (no black bands). Nothing animated, blurred or
    filtered over it, so the frame rate is untouched. */
-.desk-frame { width: 100%; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--desk-radius); box-shadow: var(--desk-shadow); overflow: hidden; }
+/* Revamp: the Mac screen is the hero, edge to edge, with only a hairline above and below. */
+.desk-frame { width: 100%; background: var(--color-surface); border-block: 1px solid var(--color-border); overflow: hidden; }
 .desk-screen__img { display: block; width: 100%; height: auto; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-.desk-screen__empty { display: flex; flex-direction: column; gap: var(--space-2); max-width: 22rem; padding: var(--space-6) var(--space-5); text-align: center; background: var(--color-surface); border: 1px dashed var(--color-border-strong); border-radius: var(--desk-radius); }
+.desk-screen__empty { display: flex; flex-direction: column; gap: var(--space-2); max-width: 22rem; padding: var(--space-6) var(--space-5); text-align: center; }
 .desk-screen__wait { font-family: var(--font-display); font-size: 1.375rem; font-weight: 600; animation: desk-breathe 2.4s ease-in-out infinite; }
 
 /* ---- Talk ---- */
 /* #79 stage 3: the talk dock: one calm surface, one big button, a quiet Hold / Tap text control under it. */
-.desk-talk { display: flex; flex-direction: column; align-items: center; gap: var(--space-3); padding: var(--space-4) var(--space-4) calc(var(--space-3) + env(safe-area-inset-bottom)); background: var(--color-surface); border-top: 1px solid var(--color-border); border-radius: var(--desk-radius-lg) var(--desk-radius-lg) 0 0; box-shadow: 0 -8px 24px rgb(48 47 43 / 0.05); }
+.desk-talk { display: flex; flex-direction: column; align-items: center; gap: var(--space-3); padding: var(--space-4) var(--space-4) calc(var(--space-3) + env(safe-area-inset-bottom)); background: var(--color-bg); } /* revamp: one plane, no card around the dock */
 .desk-talk__line { min-height: 1.5em; font-weight: 500; text-align: center; color: var(--color-text-muted); transition: color var(--motion-base) var(--desk-ease); }
 .desk-talk__line[data-heard] { color: var(--color-live); font-weight: 600; }
 .desk-talk__error { color: var(--color-danger); font-weight: 600; }
-.desk-talk__button { --level: 0; position: relative; width: 112px; height: 112px; border-radius: 50%; border: 0; display: grid; place-items: center; background: var(--color-accent); color: var(--color-on-accent); cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; transition: background-color var(--motion-fast), transform var(--motion-fast) var(--ease-out); }
+.desk-talk__button { --level: 0; position: relative; width: 128px; height: 128px; border-radius: 50%; border: 0; display: grid; place-items: center; background: var(--color-accent); color: var(--color-on-accent); cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; transition: background-color var(--motion-fast), transform var(--motion-fast) var(--ease-out); }
 .desk-talk__button:focus-visible { outline: 3px solid var(--color-accent-strong); outline-offset: 4px; }
 .desk-talk__button:active { transform: scale(0.96); }
 .desk-talk__button[disabled] { opacity: 0.6; }
 .desk-talk__button > svg { position: relative; }
 .desk-talk__ring { position: absolute; inset: -9px; border-radius: 50%; border: 2px solid var(--color-accent); opacity: 0.3; transform: scale(calc(1 + var(--level) * 0.35)); transition: transform 80ms linear; }
-/* Enable mic reads as a one-time step: an outlined button, no ring; the line above says it happens once. */
-.desk-talk__button[data-phase="enable"] { background: var(--color-surface); color: var(--color-accent-strong); box-shadow: inset 0 0 0 1.5px var(--color-accent), var(--desk-shadow); }
-.desk-talk__button[data-phase="enable"] .desk-talk__ring { display: none; }
+/* Revamp: the first press (turn the mic on) is the same big button; only the words around it differ. */
 .desk-talk__button[data-phase="recording"] { background: var(--color-danger); color: var(--color-on-accent); }
 .desk-talk__button[data-phase="recording"] .desk-talk__ring { border-color: var(--color-danger); opacity: 0.7; }
 .desk-talk__button[data-phase="sending"] .desk-talk__ring { animation: desk-breathe 1s ease-in-out infinite; }

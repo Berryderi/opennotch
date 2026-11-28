@@ -400,8 +400,9 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
         }
       : { onClick: () => (recording ? talk.stop() : void talk.start()) };
 
+  // The first press of the big button turns the mic on (one time); after that the same button talks.
   const label =
-    !talk.micReady ? (talk.phase === "arming" ? "Asking for the mic…" : "Enable mic") : talk.phase === "arming" ? "Starting mic…" : recording ? fmtTimer(talk.elapsed) : talk.phase === "sending" ? "Sending…" : mode === "hold" ? "Hold to talk" : "Tap to talk";
+    !talk.micReady ? (talk.phase === "arming" ? "Turning on the mic…" : talk.error ? "Tap to try again" : "Tap to start") : talk.phase === "arming" ? "Starting mic…" : recording ? fmtTimer(talk.elapsed) : talk.phase === "sending" ? "Sending…" : mode === "hold" ? "Hold to talk" : "Tap to talk";
 
   return (
     <main className="desk-live" data-recording={recording || undefined} data-answering={(answering && !recording) || undefined}>
@@ -457,16 +458,20 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
               </span>
               VoiceOS is answering
             </span>
+          ) : recording ? (
+            mode === "hold" ? "Listening… let go to send" : "Listening… tap again to send"
+          ) : talk.phase === "sending" ? (
+            "Sending to your Mac…"
           ) : heard ? (
-            "✓ Played on Mac"
+            "✓ Played on your Mac"
           ) : talk.sent ? (
             "Sent · waiting for your Mac…"
           ) : !talk.micReady ? (
-            "Turn on the mic once, then hold to talk."
-          ) : recording ? (
-            "Listening… let go to send"
+            "Tap the button once to turn on the mic."
+          ) : mode === "hold" ? (
+            "Now hold the button and speak."
           ) : (
-            "Talk to your Mac. VoiceOS does the rest."
+            "Now tap the button and speak."
           )}
         </p>
         {talk.micReady ? (
@@ -485,7 +490,14 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
             <MicIcon />
           </button>
         ) : (
-          <button type="button" className="desk-talk__button" data-phase="enable" onClick={() => void talk.enableMic()} disabled={talk.phase === "arming"} aria-label="Enable the microphone">
+          <button
+            type="button"
+            className="desk-talk__button"
+            data-phase="enable"
+            onClick={() => void talk.enableMic()}
+            disabled={talk.phase === "arming"}
+            aria-label="Enable the microphone, then hold to talk"
+          >
             <span className="desk-talk__ring" aria-hidden="true" />
             <MicIcon />
           </button>
