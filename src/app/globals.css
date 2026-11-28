@@ -1,13 +1,97 @@
+/* Design tokens. Everything visual reads from these variables (see docs/DESIGN.md).
+   Dark is the default: it reads best on a dim projector. A light theme is opt-in via data-theme="light". */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  color-scheme: dark;
+
+  /* Surfaces */
+  --color-bg: #070a12;
+  --color-surface: #0f1523;
+  --color-surface-raised: #172036;
+  --color-border: #2a3550;
+  --color-border-strong: #44527a;
+
+  /* Text (AA on every surface above: text 15:1+, muted 7:1+) */
+  --color-text: #f4f6fb;
+  --color-text-muted: #aab4cc;
+
+  /* Accent + semantic. --color-on-accent is the text colour to put ON an accent background. */
+  --color-accent: #8fa4ff;
+  --color-accent-strong: #b3c0ff;
+  --color-on-accent: #070a12;
+  --color-live: #4ade80;
+  --color-warn: #fbbf24;
+  --color-danger: #ff8a8a;
+  --color-accent-glow: rgb(143 164 255 / 0.18);
+
+  /* Type: one pairing. Sora for display and numbers, Inter for everything else. */
+  --font-display: var(--font-sora), ui-sans-serif, system-ui, sans-serif;
+  --font-body: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", Menlo, monospace;
+  --text-xs: 0.8125rem;
+  --text-sm: 0.9375rem;
+  --text-md: 1.0625rem;
+  --text-lg: 1.375rem;
+  --text-xl: clamp(1.5rem, 1.1rem + 1.6vw, 2.25rem);
+  --text-hero: clamp(2rem, 1rem + 4vw, 4.5rem); /* projector-sized */
+
+  /* Spacing (4px base) */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+  --space-8: 4rem;
+
+  /* Shape */
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --radius-lg: 22px;
+  --radius-pill: 999px;
+  --shadow-card: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 12px 32px rgb(0 0 0 / 0.35);
+
+  /* Motion: collapsed to near-zero when the user asks for reduced motion */
+  --motion-fast: 150ms;
+  --motion-base: 280ms;
+  --motion-slow: 520ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Touch */
+  --touch-target: 44px;
 }
 
-@media (prefers-color-scheme: dark) {
+:root[data-theme="light"] {
+  color-scheme: light;
+  --color-bg: #f5f7fc;
+  --color-surface: #ffffff;
+  --color-surface-raised: #eef1fa;
+  --color-border: #ccd3e6;
+  --color-border-strong: #8b97b8;
+  --color-text: #0b1020;
+  --color-text-muted: #444f6c;
+  --color-accent: #3b4fd6;
+  --color-accent-strong: #2a3bb8;
+  --color-on-accent: #ffffff;
+  --color-live: #15803d;
+  --color-warn: #a16207;
+  --color-danger: #b42318;
+  --color-accent-glow: rgb(59 79 214 / 0.12);
+  --shadow-card: 0 1px 2px rgb(10 20 50 / 0.08), 0 8px 24px rgb(10 20 50 / 0.08);
+}
+
+@media (prefers-reduced-motion: reduce) {
   :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+    --motion-fast: 0.01ms;
+    --motion-base: 0.01ms;
+    --motion-slow: 0.01ms;
   }
+}
+
+* {
+  box-sizing: border-box;
+  padding: 0;
+  margin: 0;
 }
 
 html {
@@ -22,28 +106,32 @@ body {
 
 body {
   min-height: 100%;
-  display: flex;
-  flex-direction: column;
-  color: var(--foreground);
-  background: var(--background);
-  font-family: Arial, Helvetica, sans-serif;
+  color: var(--color-text);
+  background:
+    radial-gradient(1200px 600px at 80% -10%, var(--color-accent-glow), transparent 60%),
+    var(--color-bg);
+  font-family: var(--font-body);
+  font-size: var(--text-md);
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
-* {
-  box-sizing: border-box;
-  padding: 0;
-  margin: 0;
-}
-
 a {
-  color: inherit;
-  text-decoration: none;
+  color: var(--color-accent-strong);
 }
 
-@media (prefers-color-scheme: dark) {
-  html {
-    color-scheme: dark;
-  }
+:focus-visible {
+  outline: 3px solid var(--color-accent-strong);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
