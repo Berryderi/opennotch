@@ -18,6 +18,7 @@ const nextConfig: NextConfig = {
       "/api/interview/start", "/api/interview/ask", "/api/interview/end",
       "/api/runway/whatif", "/api/runway/reset",
       "/api/meeting/heard", "/api/meeting/build", "/api/meeting/clear",
+      "/api/remind", "/api/remind/action", "/api/remind/schedule",
     ]; // explicit list: nothing else on the backend is reachable through us
     return paths.map((source) => ({ source, destination: `${hub}${source}` }));
   },
