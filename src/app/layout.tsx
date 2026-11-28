@@ -3,6 +3,7 @@ import { Inter, Sora } from "next/font/google";
 import "./globals.css";
 import "@/components/ui/ui.css";
 import AnalyticsProvider from "@/components/AnalyticsProvider";
+import { HubProvider } from "@/lib/hub/useHub";
 
 const sora = Sora({
   variable: "--font-sora",
@@ -24,7 +25,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html lang="en" className={`${sora.variable} ${inter.variable}`}>
       <body>
         <AnalyticsProvider />
-        {children}
+        <HubProvider>{children}</HubProvider>
       </body>
     </html>
   );

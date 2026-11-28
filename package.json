@@ -12,6 +12,8 @@
     "test": "node --test tests/*.test.mjs",
     "voiceos:manifest": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/voiceos-manifest.mjs",
     "voiceos:check": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/voiceos-manifest.mjs --check",
+    "hub:mock": "node scripts/hub-mock.mjs",
+    "hub:test": "node scripts/hub-test.mjs",
     "hub:tools-test": "node scripts/hub-tools-test.mjs"
   },
   "dependencies": {
