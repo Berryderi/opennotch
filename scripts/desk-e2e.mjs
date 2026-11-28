@@ -32,11 +32,14 @@ const HOLD_TALK_MS = 1_500; // long enough for MediaRecorder to produce a real c
 
 // The only page details this script relies on. If a page labels things differently, change them here.
 const SEL = {
-  hostStart: { role: "button", name: /start|share/i },
+  hostEnableAudio: { role: "button", name: /enable audio/i }, // Chrome plays nothing on the host until this is clicked
+  hostStart: { role: "button", name: /start sharing|share again/i },
+  hostCode: /\b\d(?: ?\d){5}\b/, // the host shows the code spaced out: "1 2 3 4 5 6"
   phoneCodeInput: "input",
-  phoneTalk: { role: "button", name: /talk|hold/i },
+  phoneEnableMic: { role: "button", name: /enable the microphone/i },
+  phoneTalk: { role: "button", name: /hold to talk/i },
   phoneFrame: 'img[src^="blob:"]',
-  phoneHeard: /mac heard you/i,
+  phoneHeard: /played on mac|mac heard you/i,
 };
 
 let failed = 0;
@@ -115,11 +118,14 @@ async function main() {
   }
   try {
     console.log("host (Mac) page");
-    const host = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
+    const hostCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await hostCtx.grantPermissions(["microphone"], { origin: BASE });
+    const host = await hostCtx.newPage();
     host.on("pageerror", (e) => bad(`host page error: ${e.message}`));
     await host.goto(`${BASE}/desk/host`);
+    await host.getByRole(SEL.hostEnableAudio.role, { name: SEL.hostEnableAudio.name }).first().click();
     await host.getByRole(SEL.hostStart.role, { name: SEL.hostStart.name }).first().click();
-    const code = await waitFor(async () => (await host.locator("body").innerText()).match(/\b\d{6}\b/)?.[0], "6-digit code on the host page");
+    const code = await waitFor(async () => (await host.locator("body").innerText()).match(SEL.hostCode)?.[0].replace(/ /g, ""), "6-digit code on the host page");
     ok(`pairing code shown: ${code}`);
     const framed = await waitFor(async () => {
       const s = await status(code);
@@ -141,7 +147,10 @@ async function main() {
 
     console.log("talk: phone -> Mac");
     const before = (await status(code)).body;
+    const enableMic = phone.getByRole(SEL.phoneEnableMic.role, { name: SEL.phoneEnableMic.name });
+    if (await enableMic.count()) await enableMic.first().click();
     const talk = phone.getByRole(SEL.phoneTalk.role, { name: SEL.phoneTalk.name }).first();
+    await talk.waitFor({ state: "visible", timeout: STEP_TIMEOUT_MS });
     const box = await talk.boundingBox();
     if (!box) throw new Error("Talk button not visible");
     await phone.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -158,8 +167,8 @@ async function main() {
       return s?.lastPlayedAt && s.lastPlayedAt >= said.lastSayAt ? s : null;
     }, "Mac played the clip");
     ok(`Mac played it ${played.lastPlayedAt - said.lastSayAt} ms after upload`);
-    await waitFor(async () => SEL.phoneHeard.test(await phone.locator("body").innerText()), '"Mac heard you" on the phone');
-    ok('phone says "Mac heard you"');
+    await waitFor(async () => SEL.phoneHeard.test(await phone.locator("body").innerText()), '"Played on Mac" on the phone');
+    ok('phone says "Played on Mac"');
     check(played.phoneOnline === true && played.hostOnline === true, "status shows host and phone online");
     await phone.screenshot({ path: join(OUT, "phone-heard.png") });
 
