@@ -496,7 +496,7 @@ export default function DeskHost() {
   const status = stat?.hostOnline ? "live" : code ? "connecting" : "error";
 
   return (
-    <Stage title="Desk host" subtitle="Keep this tab open on the Mac. It shares the screen and plays the phone's voice for VoiceOS." status={status}>
+    <Stage title="PocketNotch on your Mac" subtitle="Keep this tab open on the Mac. It shares the screen and plays the phone's voice for VoiceOS." status={status}>
       <div className="desk-host">
         <div className="desk-host__main">
           <Card variant="raised">
@@ -511,7 +511,7 @@ export default function DeskHost() {
                 <p className="desk-label">On the phone, open</p>
                 <p className="desk-link">{phoneLink || "Set the phone address below"}</p>
                 {serverPhoneUrl ? (
-                  <p className="desk-muted">From the server&apos;s Desk config.</p>
+                  <p className="desk-muted">From the server&apos;s PocketNotch config.</p>
                 ) : (
                   <label className="desk-field">
                     <span className="desk-label">Phone address: your Mac&apos;s Tailscale https address (remembered here)</span>
