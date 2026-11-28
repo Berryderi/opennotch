@@ -1,0 +1,60 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { cleanCode, fmtTimer, fpsFrom, level, linkState, macHeard, pickMime } from "../src/components/desk/deskLogic.ts";
+
+test("pairing code keeps only 6 digits", () => {
+  assert.equal(cleanCode("123 456"), "123456");
+  assert.equal(cleanCode("12a3-4567"), "123456");
+  assert.equal(cleanCode(""), "");
+  assert.equal(cleanCode(undefined), "");
+});
+test("recording timer", () => {
+  assert.equal(fmtTimer(7400), "0:07");
+  assert.equal(fmtTimer(61_000), "1:01");
+  assert.equal(fmtTimer(-5), "0:00");
+  assert.equal(fmtTimer(Number.NaN), "0:00");
+});
+test("fps counts frames in the last 2 s", () => {
+  assert.equal(fpsFrom([0, 100, 1200, 1500, 1900, 2100], 2100), 2.5);
+  assert.equal(fpsFrom([], 5000), 0);
+});
+test("link state: live on a fresh frame, offline when the Mac page is gone, else reconnecting", () => {
+  assert.equal(linkState(null, 10_000, 12_000), "live");
+  assert.equal(linkState({ hostOnline: false }, 1000, 12_000), "offline");
+  assert.equal(linkState({ hostOnline: true }, 1000, 12_000), "reconnecting");
+  assert.equal(linkState(null, 0, 12_000), "reconnecting");
+});
+test("Played on Mac only once our clip arrived and was played", () => {
+  assert.equal(macHeard(100, { lastSayAt: 100, lastPlayedAt: 150 }), false, "lastSayAt has not moved: not our clip yet");
+  assert.equal(macHeard(100, { lastSayAt: 200, lastPlayedAt: 150 }), false, "ours arrived, not played yet");
+  assert.equal(macHeard(100, { lastSayAt: 200, lastPlayedAt: 260 }), true);
+  assert.equal(macHeard(null, { lastSayAt: 200, lastPlayedAt: 200 }), true, "first clip of the session");
+  assert.equal(macHeard(null, { lastSayAt: null, lastPlayedAt: null }), false);
+  assert.equal(macHeard(null, null), false);
+});
+test("recording type: mp4 first, then webm/opus, none if nothing works", () => {
+  assert.equal(pickMime(() => true), "audio/mp4");
+  assert.equal(pickMime((t) => t.startsWith("audio/webm")), "audio/webm;codecs=opus");
+  assert.equal(pickMime(() => false), undefined);
+  assert.equal(pickMime(() => { throw new Error("old browser"); }), undefined);
+});
+test("level meter: silence is 0, loud is capped at 1", () => {
+  assert.equal(level(new Uint8Array(64).fill(128)), 0);
+  assert.equal(level(Uint8Array.from({ length: 64 }, (_, i) => (i % 2 ? 255 : 0))), 1);
+  assert.equal(level([]), 0);
+});
+test("silent WAV is a valid PCM header with zeroed samples", async () => {
+  const { silentWav } = await import("../src/components/desk/deskLogic.ts");
+  const w = silentWav(10, 8000);
+  assert.equal(w.length, 44 + 20);
+  assert.equal(String.fromCharCode(...w.slice(0, 4)), "RIFF");
+  assert.equal(String.fromCharCode(...w.slice(8, 12)), "WAVE");
+  assert.equal(new DataView(w.buffer).getUint32(24, true), 8000);
+  assert.ok(w.slice(44).every((b) => b === 0));
+});
+test("only answers to our own clips are played", async () => {
+  const { isOurReply } = await import("../src/components/desk/deskLogic.ts");
+  assert.equal(isOurReply(3, new Set([3])), true);
+  assert.equal(isOurReply(2, new Set([3])), false);
+  assert.equal(isOurReply(null, new Set([3])), false);
+});
