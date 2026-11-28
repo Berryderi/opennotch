@@ -1,0 +1,48 @@
+/* /desk/host: design-system tokens only, dark, readable in a screen recording (nothing that matters under 18px). */
+.desk-host { display: grid; gap: var(--space-4); grid-template-columns: 1fr; font-size: 1.125rem; }
+@media (min-width: 1200px) { .desk-host { grid-template-columns: minmax(0, 1fr) 30rem; align-items: start; } }
+.desk-host__main, .desk-host__aside { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+.desk-label { color: var(--color-text-muted); font-size: 1.125rem; }
+.desk-muted { color: var(--color-text-muted); font-size: 1.125rem; }
+.desk-error { color: var(--color-danger); font-weight: 600; }
+.desk-warn { color: var(--color-warn); }
+.desk-warn code { font-family: var(--font-mono); }
+.desk-row { display: flex; flex-wrap: wrap; gap: var(--space-3); }
+
+.desk-pair { display: grid; gap: var(--space-6); grid-template-columns: 1fr; }
+@media (min-width: 900px) { .desk-pair { grid-template-columns: auto minmax(0, 1fr); align-items: start; } }
+.desk-pair__code-block, .desk-pair__link { display: flex; flex-direction: column; gap: var(--space-3); align-items: flex-start; min-width: 0; }
+.desk-code { font-family: var(--font-display); font-size: clamp(3.5rem, 2rem + 4vw, 6.5rem); font-weight: 700; line-height: 1; letter-spacing: 0.04em; font-variant-numeric: tabular-nums; color: var(--color-accent-strong); }
+.desk-link { font-family: var(--font-mono); font-size: var(--text-xl); font-weight: 600; overflow-wrap: anywhere; color: var(--color-text); }
+.desk-field { display: flex; flex-direction: column; gap: var(--space-1); width: 100%; }
+.desk-field input, .desk-field select { min-height: var(--touch-target); padding: 0 var(--space-3); font: inherit; color: var(--color-text); background: var(--color-surface); border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm); width: 100%; }
+
+.desk-share { display: grid; gap: var(--space-4); grid-template-columns: 1fr; }
+@media (min-width: 900px) { .desk-share { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); align-items: start; } }
+.desk-share__controls { display: flex; flex-direction: column; gap: var(--space-3); align-items: flex-start; }
+.desk-share__state { font-weight: 600; }
+.desk-share__state[data-state="on"] { color: var(--color-live); }
+.desk-share__state[data-state="stopped"] { color: var(--color-warn); }
+.desk-preview { width: 100%; aspect-ratio: 16 / 10; background: var(--color-bg); border: 1px dashed var(--color-border-strong); border-radius: var(--radius-md); object-fit: contain; }
+.desk-preview[data-on="true"] { border-style: solid; border-color: var(--color-live); }
+
+.desk-dots { list-style: none; display: flex; flex-direction: column; gap: var(--space-2); margin-bottom: var(--space-2); }
+.desk-dots li { display: flex; align-items: center; gap: var(--space-3); font-weight: 600; }
+.desk-dot { width: 14px; height: 14px; border-radius: 50%; background: var(--color-text-muted); }
+.desk-dots li[data-on="true"] .desk-dot { background: var(--color-live); }
+
+.desk-clips { list-style: none; display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-3); }
+.desk-clips li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space-3); align-items: baseline; padding: var(--space-2) var(--space-3); background: var(--color-surface-raised); border-left: 4px solid var(--color-border-strong); border-radius: var(--radius-sm); }
+.desk-clips li[data-state="played"] { border-left-color: var(--color-live); }
+.desk-clips li[data-state="error"] { border-left-color: var(--color-danger); }
+.desk-clips__state { font-weight: 600; white-space: nowrap; }
+.desk-clips li[data-state="played"] .desk-clips__state { color: var(--color-live); }
+.desk-clips li[data-state="error"] .desk-clips__state { color: var(--color-danger); }
+
+/* VoiceOS reply back to the phone */
+.desk-reply { padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); background: var(--color-surface-raised); border-left: 4px solid var(--color-accent); font-weight: 600; }
+.desk-reply[data-state="recording"] { border-left-color: var(--color-danger); }
+.desk-reply[data-state="sending"] { border-left-color: var(--color-warn); }
+.desk-reply[data-state="sent"] { border-left-color: var(--color-live); color: var(--color-live); }
+.desk-reply[data-state="silent"] { border-left-color: var(--color-border-strong); color: var(--color-text-muted); }
+.desk-reply[data-state="error"] { border-left-color: var(--color-danger); color: var(--color-danger); }

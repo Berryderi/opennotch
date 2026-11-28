@@ -1,0 +1,606 @@
+"use client";
+
+// /desk/host: the Mac side of Desk. Open it in Chrome ON THE MAC at http://localhost:3000/desk/host (sessions can only
+// be created from localhost). It (1) shares the screen as JPEG frames, at most 4 fps with one upload in flight, and
+// (2) plays every voice clip from the phone out loud, where VoiceOS (Hands-Free) hears it, then marks it played.
+// Chrome's autoplay rule: nothing plays before a click on this page, so the clip loop starts only after the
+// "Enable audio / Test" click, and a clip whose play() is refused waits for Retry (it is never marked played).
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Button, Card, Stage } from "@/components/ui";
+import { DESK_CODE_HEADER, createSession, markPlayed, nextSay, postFrame, postReply, status as getStatus } from "@/lib/desk/client";
+import type { DeskClip, DeskStatus } from "@/lib/desk/client";
+import { REPLY_RULES, noiseFloor, replyDecision, rms, soundThreshold } from "./replyRules";
+import "./desk-host.css";
+
+const FRAME_WIDTH = 1280;
+const FRAME_WIDTH_SMALL = 960;
+const JPEG_QUALITY = 0.6;
+const JPEG_QUALITY_SMALL = 0.45;
+const SHRINK_ABOVE_BYTES = 500 * 1024;
+const MAX_FRAME_BYTES = 600 * 1024;
+const MAX_FPS = 4;
+const MIN_FRAME_GAP_MS = 1000 / MAX_FPS;
+const STATUS_EVERY_MS = 1000;
+const RETRY_MS = 1000;
+const FPS_WINDOW_MS = 3000;
+const CLIPS_SHOWN = 6;
+const PHONE_URL_KEY = "desk.phoneUrl";
+const REPLY_CHUNK_MS = 100;
+const MAX_REPLY_BYTES = 3 * 1024 * 1024;
+
+type ReplyOutcome = "sent" | "silent" | "failed" | "none";
+type ReplyView =
+  | { state: "idle" | "waiting" | "recording" | "sending" | "silent" }
+  | { state: "sent"; at: number }
+  | { state: "error"; text: string };
+const REPLY_TEXT: Record<ReplyView["state"], string> = {
+  idle: "",
+  waiting: "Listening for VoiceOS to answer…",
+  recording: "Recording VoiceOS reply…",
+  sending: "Sending VoiceOS reply…",
+  sent: "VoiceOS reply sent to the phone",
+  silent: "VoiceOS said nothing within 6 s: no reply sent",
+  error: "The reply could not be sent",
+};
+
+type Share = "off" | "starting" | "on" | "stopped";
+type ClipRow = { id: number; type: string; size: number; at: number; playedAt?: number; error?: string; reply?: ReplyOutcome };
+type Output = { id: string; label: string };
+type SinkAudio = HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
+type RetryChoice = "retry" | "skip";
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const noSubscribe = () => () => {};
+const toJpeg = (canvas: HTMLCanvasElement, q: number) => new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", q));
+const ago = (at: number | null | undefined) => (at ? `${Math.max(0, Math.round((Date.now() - at) / 1000))} s ago` : "never");
+const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/** The phone address the server knows (GET /api/desk/config, no code needed), or null. Not in @/lib/desk/client. */
+async function getConfig(code: string | null): Promise<string | null> {
+  try {
+    const res = await fetch("/api/desk/config", { headers: code ? { [DESK_CODE_HEADER]: code } : {}, cache: "no-store" });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { phoneUrl?: unknown };
+    return typeof body.phoneUrl === "string" && body.phoneUrl.trim() ? body.phoneUrl.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A short two-tone beep as a WAV blob, to test the chosen output (and unlock playback) without the phone. */
+function beepWav(): Blob {
+  const rate = 22050;
+  const n = Math.floor(rate * 0.6);
+  const buf = new ArrayBuffer(44 + n * 2);
+  const v = new DataView(buf);
+  const str = (o: number, s: string) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  str(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); str(8, "WAVEfmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true);
+  v.setUint16(22, 1, true); v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, "data"); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) {
+    const f = i < n / 2 ? 660 : 880;
+    const env = Math.min(1, i / 400, (n - i) / 400);
+    v.setInt16(44 + i * 2, Math.sin((2 * Math.PI * f * i) / rate) * 0.4 * env * 32767, true);
+  }
+  return new Blob([buf], { type: "audio/wav" });
+}
+
+export default function DeskHost() {
+  const [code, setCode] = useState<string | null>(null);
+  const [codeError, setCodeError] = useState<string | null>(null);
+  const [share, setShare] = useState<Share>("off");
+  const [shareError, setShareError] = useState<string | null>(null);
+  const [fps, setFps] = useState(0);
+  const [stat, setStat] = useState<DeskStatus | null>(null);
+  const [audioOn, setAudioOn] = useState(false);
+  const [audioError, setAudioError] = useState<string | null>(null);
+  const [blocked, setBlocked] = useState<ClipRow | null>(null);
+  const [clips, setClips] = useState<ClipRow[]>([]);
+  const [outputs, setOutputs] = useState<Output[]>([]);
+  const [sinkId, setSinkId] = useState("");
+  const [serverPhoneUrl, setServerPhoneUrl] = useState<string | null>(null);
+  const [typedPhoneUrl, setTypedPhoneUrl] = useState("");
+  const [, tick] = useState(0);
+
+  const codeRef = useRef<string | null>(null);
+  const sinkRef = useRef("");
+  const streamRef = useRef<MediaStream | null>(null);
+  const sharingRef = useRef(false);
+  const listenAbort = useRef<AbortController | null>(null);
+  const retryRef = useRef<((choice: RetryChoice) => void) | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const audioRef = useRef<SinkAudio | null>(null);
+  const frameTimes = useRef<number[]>([]);
+  const started = useRef(false);
+  const micRef = useRef<MediaStream | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const [reply, setReply] = useState<ReplyView>({ state: "idle" });
+  const [micError, setMicError] = useState<string | null>(null);
+
+  const newSession = useCallback(async () => {
+    setCodeError(null);
+    try {
+      const { code: c } = await createSession();
+      codeRef.current = c;
+      setCode(c);
+      setServerPhoneUrl(await getConfig(c));
+    } catch (err) {
+      setCodeError(message(err));
+    }
+  }, []);
+
+  // One session per page load (the ref keeps React's dev double-mount from making two).
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    void newSession();
+    setTypedPhoneUrl(window.localStorage.getItem(PHONE_URL_KEY) ?? "");
+  }, [newSession]);
+
+  // Status dots + server fps, and a re-render for the "x s ago" labels.
+  useEffect(() => {
+    if (!code) return;
+    const timer = setInterval(() => {
+      getStatus(code).then(setStat, () => setStat(null));
+      tick((n) => n + 1);
+    }, STATUS_EVERY_MS);
+    return () => clearInterval(timer);
+  }, [code]);
+
+  const phoneUrl = (serverPhoneUrl ?? typedPhoneUrl).replace(/\/+$/, "");
+  const phoneLink = phoneUrl ? (/\/desk$/.test(phoneUrl) ? phoneUrl : `${phoneUrl}/desk`) : "";
+
+  // ---- audio outputs
+  const loadOutputs = useCallback(async () => {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    const all = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+    setOutputs(all.filter((d) => d.kind === "audiooutput").map((d, i) => ({ id: d.deviceId, label: d.label || `Output ${i + 1}` })));
+  }, []);
+  useEffect(() => {
+    const md = navigator.mediaDevices;
+    if (!md?.enumerateDevices) return;
+    md.enumerateDevices().then(
+      (all) => setOutputs(all.filter((d) => d.kind === "audiooutput").map((d, i) => ({ id: d.deviceId, label: d.label || `Output ${i + 1}` }))),
+      () => setOutputs([]),
+    );
+    md.addEventListener?.("devicechange", loadOutputs);
+    return () => md.removeEventListener?.("devicechange", loadOutputs);
+  }, [loadOutputs]);
+  // Browser-only fact: false on the server render, so hydration matches, then the real value.
+  const canPickOutput = useSyncExternalStore(noSubscribe, () => "setSinkId" in HTMLMediaElement.prototype, () => false);
+
+  /** Chrome only names outputs after a microphone permission: ask once, stop the mic at once. */
+  async function revealNames() {
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+      s.getTracks().forEach((t) => t.stop());
+    } catch {
+      // denied: the outputs stay unnamed, which still works
+    }
+    await loadOutputs();
+  }
+
+  // ---- playback: resolves on 'ended' only; rejects when play() is refused or the clip cannot be decoded.
+  const play = useCallback(async (blob: Blob) => {
+    const audio = audioRef.current;
+    if (!audio) throw new Error("No audio element");
+    const url = URL.createObjectURL(blob);
+    try {
+      // Only when the choice changed: the default ("") needs no call, and setSinkId can stall with no output device.
+      const current = (audio as SinkAudio & { sinkId?: string }).sinkId ?? "";
+      if (audio.setSinkId && current !== sinkRef.current) await audio.setSinkId(sinkRef.current);
+      audio.src = url;
+      const ended = new Promise<void>((resolve, reject) => {
+        audio.onended = () => resolve();
+        audio.onerror = () => reject(new Error("The clip could not be played (unsupported audio?)"));
+      });
+      ended.catch(() => undefined); // if play() itself fails, this promise is never awaited: no unhandled rejection
+      await audio.play(); // refused without a click on this page (NotAllowedError)
+      await ended;
+    } finally {
+      audio.onended = null;
+      audio.onerror = null;
+      URL.revokeObjectURL(url);
+    }
+  }, []);
+
+  /**
+   * Records the Mac mic from now until the reply rules say stop (replyRules.ts), then POSTs it as the reply to `sayId`.
+   * Levels are checked on each 100 ms recorder chunk, not on a timer, because timers are throttled in a background tab.
+   */
+  const recordReply = useCallback(async (code: string, sayId: number): Promise<ReplyOutcome> => {
+    const mic = micRef.current;
+    const analyser = analyserRef.current;
+    if (!mic || !analyser) return "none";
+    if (audioCtxRef.current?.state === "suspended") await audioCtxRef.current.resume().catch(() => undefined);
+    const mimeType = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"].find((t) => MediaRecorder.isTypeSupported(t));
+    const rec = new MediaRecorder(mic, mimeType ? { mimeType } : undefined);
+    const chunks: Blob[] = [];
+    const samples = new Float32Array(analyser.fftSize);
+    const startedAt = Date.now();
+    let firstSoundAt: number | null = null;
+    let lastSoundAt: number | null = null;
+    let decision: "send" | "discard" = "discard";
+    // Adaptive threshold (replyRules.ts): the noise floor is measured first, starting with one sample right now.
+    analyser.getFloatTimeDomainData(samples);
+    const floorLevels: number[] = [rms(samples)];
+    let threshold: number | null = null;
+    setReply({ state: "waiting" });
+
+    await new Promise<void>((resolve) => {
+      let stopping = false;
+      const stop = (d: "send" | "discard") => {
+        if (stopping) return;
+        stopping = true;
+        decision = d;
+        if (rec.state !== "inactive") rec.stop();
+        else resolve();
+      };
+      const safety = setTimeout(() => stop(firstSoundAt === null ? "discard" : "send"), REPLY_RULES.maxMs + RETRY_MS);
+      rec.ondataavailable = (e) => {
+        if (e.data.size) chunks.push(e.data);
+        if (stopping) return;
+        analyser.getFloatTimeDomainData(samples);
+        const now = Date.now();
+        const level = rms(samples);
+        // First 300 ms: measure the room (fan, hum) instead of listening for sound.
+        if (threshold === null && now - startedAt < REPLY_RULES.calibrationMs) {
+          floorLevels.push(level);
+          return;
+        }
+        if (threshold === null) threshold = soundThreshold(noiseFloor(floorLevels));
+        if (level > threshold) {
+          if (firstSoundAt === null) {
+            firstSoundAt = now;
+            setReply({ state: "recording" });
+          }
+          lastSoundAt = now;
+        }
+        const d = replyDecision({ startedAt, now, firstSoundAt, lastSoundAt });
+        if (d !== "continue") stop(d);
+      };
+      rec.onstop = () => {
+        clearTimeout(safety);
+        resolve();
+      };
+      rec.onerror = () => stop("discard");
+      rec.start(REPLY_CHUNK_MS);
+    });
+
+    if (decision === "discard") {
+      setReply({ state: "silent" });
+      return "silent";
+    }
+    const blob = new Blob(chunks, { type: (rec.mimeType || mimeType || "audio/webm").split(";")[0] });
+    if (blob.size > MAX_REPLY_BYTES) {
+      setReply({ state: "error", text: "The reply was too long to send." });
+      return "failed";
+    }
+    setReply({ state: "sending" });
+    try {
+      await postReply(code, blob, sayId);
+      setReply({ state: "sent", at: Date.now() });
+      return "sent";
+    } catch (err) {
+      setReply({ state: "error", text: message(err) });
+      return "failed";
+    }
+  }, []);
+
+  const listen = useCallback(async () => {
+    listenAbort.current?.abort();
+    const ctrl = new AbortController();
+    listenAbort.current = ctrl;
+    let after = 0;
+    let forCode = codeRef.current;
+    while (!ctrl.signal.aborted) {
+      const c = codeRef.current;
+      if (!c) {
+        await sleep(RETRY_MS);
+        continue;
+      }
+      if (c !== forCode) {
+        after = 0; // a new session numbers its clips again
+        forCode = c;
+      }
+      let clip: DeskClip | null = null;
+      try {
+        clip = await nextSay(c, after, ctrl.signal);
+      } catch (err) {
+        if (ctrl.signal.aborted) break;
+        setAudioError(message(err));
+        await sleep(RETRY_MS);
+        continue;
+      }
+      if (!clip) continue; // 204: poll again
+      after = clip.id;
+      const row: ClipRow = { id: clip.id, type: clip.type, size: clip.blob.size, at: Date.now() };
+      setClips((cs) => [row, ...cs].slice(0, CLIPS_SHOWN));
+      let played = false;
+      for (;;) {
+        try {
+          await play(clip.blob);
+          await markPlayed(c, clip.id); // only after 'ended'
+          setAudioError(null);
+          setClips((cs) => cs.map((r) => (r.id === row.id ? { ...r, playedAt: Date.now(), error: undefined } : r)));
+          played = true;
+          break;
+        } catch (err) {
+          const msg = message(err);
+          setAudioError(msg);
+          setClips((cs) => cs.map((r) => (r.id === row.id ? { ...r, error: msg } : r)));
+          setBlocked(row);
+          const choice = await new Promise<RetryChoice>((resolve) => (retryRef.current = resolve));
+          retryRef.current = null;
+          setBlocked(null);
+          if (choice === "skip" || ctrl.signal.aborted) break;
+        }
+      }
+      // Turn-based: record VoiceOS answering, send it to the phone, then take the next clip.
+      if (played && !ctrl.signal.aborted && micRef.current) {
+        const outcome = await recordReply(c, clip.id);
+        setClips((cs) => cs.map((r) => (r.id === row.id ? { ...r, reply: outcome } : r)));
+      }
+    }
+  }, [play, recordReply]);
+
+  useEffect(
+    () => () => {
+      listenAbort.current?.abort();
+      retryRef.current?.("skip");
+      micRef.current?.getTracks().forEach((t) => t.stop());
+      void audioCtxRef.current?.close().catch(() => undefined);
+      sharingRef.current = false;
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+    },
+    [],
+  );
+
+  /**
+   * The required click: plays the test beep (unlocking playback for this page), asks for the Mac microphone (to send
+   * VoiceOS's spoken answer back to the phone), then starts the clip loop. Without the mic, clips still play.
+   */
+  async function enableAudio() {
+    // Created inside the click so it starts running (an AudioContext made later may start suspended).
+    if (!audioCtxRef.current) audioCtxRef.current = new AudioContext();
+    try {
+      await play(beepWav());
+      setAudioError(null);
+    } catch (err) {
+      setAudioError(`Sound is blocked: ${message(err)}. Click again.`);
+      return;
+    }
+    if (!micRef.current) {
+      try {
+        // No echo cancellation or noise suppression: the point is to hear the Mac's own speakers (VoiceOS talking).
+        const mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+        const ctx = audioCtxRef.current;
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 2048;
+        ctx.createMediaStreamSource(mic).connect(analyser);
+        micRef.current = mic;
+        analyserRef.current = analyser;
+        setMicError(null);
+      } catch (err) {
+        setMicError(`No microphone, so VoiceOS's answer is not sent to the phone (${message(err)}). Clips still play.`);
+      }
+    }
+    if (!audioOn) {
+      setAudioOn(true);
+      void listen();
+    }
+  }
+
+  function testSpeech() {
+    if (!("speechSynthesis" in window)) return setAudioError("This browser cannot speak.");
+    window.speechSynthesis.speak(new SpeechSynthesisUtterance("Open the calculator"));
+  }
+
+  // ---- screen frames: at most MAX_FPS, one upload in flight, drawn only once the video has a size.
+  const frameLoop = useCallback(async (video: HTMLVideoElement, track: MediaStreamTrack) => {
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      setShareError("Canvas is not available in this browser.");
+      return;
+    }
+    const encode = async (width: number, quality: number) => {
+      const scale = Math.min(1, width / video.videoWidth);
+      canvas.width = Math.round(video.videoWidth * scale);
+      canvas.height = Math.round(video.videoHeight * scale);
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      return toJpeg(canvas, quality);
+    };
+    while (sharingRef.current && track.readyState === "live") {
+      const t0 = Date.now();
+      const c = codeRef.current;
+      try {
+        if (!c || video.videoWidth === 0) {
+          await sleep(100);
+          continue;
+        }
+        let jpeg = await encode(FRAME_WIDTH, JPEG_QUALITY);
+        if (jpeg && jpeg.size > SHRINK_ABOVE_BYTES) jpeg = await encode(FRAME_WIDTH_SMALL, JPEG_QUALITY_SMALL); // busy screen: downscale
+        if (!jpeg || jpeg.size > MAX_FRAME_BYTES) throw new Error("A frame is too large to send");
+        await postFrame(c, jpeg); // the next frame waits for this upload
+        const now = Date.now();
+        frameTimes.current = [...frameTimes.current.filter((t) => now - t < FPS_WINDOW_MS), now];
+        const ft = frameTimes.current; // frames per second between the first and last upload in the window
+        setFps(ft.length > 1 ? Math.round(((ft.length - 1) / ((ft[ft.length - 1] - ft[0]) / 1000)) * 10) / 10 : 0);
+        setShareError(null);
+      } catch (err) {
+        if (!sharingRef.current || track.readyState !== "live") break;
+        setShareError(message(err));
+        await sleep(RETRY_MS);
+        continue;
+      }
+      const wait = MIN_FRAME_GAP_MS - (Date.now() - t0);
+      if (wait > 0) await sleep(wait);
+    }
+    // The track can end without an 'ended' event (stopped from code): show it as stopped either way.
+    if (track.readyState !== "live" && sharingRef.current) {
+      sharingRef.current = false;
+      setShare("stopped");
+      setFps(0);
+    }
+  }, []);
+
+  function startSharing() {
+    setShareError(null);
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      setShareError("This browser cannot share the screen. Use Chrome on the Mac.");
+      return;
+    }
+    setShare("starting");
+    // Called straight from the click (no await before it), so Chrome keeps the user gesture.
+    navigator.mediaDevices.getDisplayMedia({ video: { frameRate: MAX_FPS }, audio: false }).then(
+      async (stream) => {
+        streamRef.current = stream;
+        const [track] = stream.getVideoTracks();
+        track.addEventListener("ended", () => {
+          sharingRef.current = false;
+          streamRef.current = null;
+          setShare("stopped");
+          setFps(0);
+        });
+        const video = videoRef.current;
+        if (!video) return;
+        video.srcObject = stream;
+        await video.play().catch(() => undefined);
+        sharingRef.current = true;
+        setShare("on");
+        void frameLoop(video, track);
+      },
+      (err: unknown) => {
+        setShare("off");
+        setShareError(err instanceof Error && err.name === "NotAllowedError" ? "Screen sharing was not allowed." : message(err));
+      },
+    );
+  }
+
+  function stopSharing() {
+    sharingRef.current = false;
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+    setShare("stopped");
+    setFps(0);
+  }
+
+  function savePhoneUrl(value: string) {
+    setTypedPhoneUrl(value);
+    window.localStorage.setItem(PHONE_URL_KEY, value);
+  }
+
+  const status = stat?.hostOnline ? "live" : code ? "connecting" : "error";
+
+  return (
+    <Stage title="Desk host" subtitle="Keep this tab open on the Mac. It shares the screen and plays the phone's voice for VoiceOS." status={status}>
+      <div className="desk-host">
+        <div className="desk-host__main">
+          <Card variant="raised">
+            <div className="desk-pair">
+              <div className="desk-pair__code-block">
+                <p className="desk-label">Pairing code</p>
+                <p className="desk-code" aria-live="polite">{code ? code.split("").join(" ") : "· · · · · ·"}</p>
+                {codeError ? <p className="desk-error" role="alert">{codeError}. Open this page on the Mac at http://localhost:3000/desk/host.</p> : null}
+                <Button variant="secondary" onClick={() => void newSession()}>New code</Button>
+              </div>
+              <div className="desk-pair__link">
+                <p className="desk-label">On the phone, open</p>
+                <p className="desk-link">{phoneLink || "Set the phone address below"}</p>
+                {serverPhoneUrl ? (
+                  <p className="desk-muted">From the server&apos;s Desk config.</p>
+                ) : (
+                  <label className="desk-field">
+                    <span className="desk-label">Phone address: your Mac&apos;s Tailscale https address (remembered here)</span>
+                    <input value={typedPhoneUrl} onChange={(e) => savePhoneUrl(e.target.value.trim())} placeholder="https://your-mac.your-tailnet.ts.net" spellCheck={false} inputMode="url" />
+                  </label>
+                )}
+              </div>
+            </div>
+          </Card>
+
+          <Card title="Screen">
+            <div className="desk-share">
+              <div className="desk-share__controls">
+                {share === "on" ? (
+                  <Button variant="secondary" onClick={stopSharing}>Stop sharing</Button>
+                ) : (
+                  <Button onClick={startSharing} disabled={share === "starting" || !code}>
+                    {share === "stopped" ? "Share again" : share === "starting" ? "Choose a screen…" : "Start sharing the screen"}
+                  </Button>
+                )}
+                <p className="desk-share__state" data-state={share}>
+                  {share === "on" ? `Sharing · ${Math.round(fps)} fps sent (max ${MAX_FPS})` : share === "stopped" ? "Sharing stopped" : share === "starting" ? "Pick the screen to share" : "Not sharing yet"}
+                </p>
+                {shareError ? <p className="desk-error" role="alert">{shareError}</p> : null}
+              </div>
+              <video ref={videoRef} className="desk-preview" muted playsInline aria-label="Preview of the shared screen" data-on={share === "on"} />
+            </div>
+          </Card>
+        </div>
+
+        <aside className="desk-host__aside">
+          <Card title="Connection">
+            <ul className="desk-dots">
+              <li data-on={!!stat?.hostOnline}><span className="desk-dot" aria-hidden="true" />Mac (this page) {stat?.hostOnline ? "online" : "offline"}</li>
+              <li data-on={!!stat?.phoneOnline}><span className="desk-dot" aria-hidden="true" />Phone {stat?.phoneOnline ? "online" : "not connected"}</li>
+            </ul>
+            <p className="desk-muted">Server fps {stat ? stat.fps : "—"} · last frame {ago(stat?.lastFrameAt)} · last clip {ago(stat?.lastSayAt)}</p>
+          </Card>
+
+          <Card title="Voice from the phone">
+            {!audioOn ? <p className="desk-warn">Click “Enable audio / Test” once: Chrome plays nothing until you do, and it asks for the microphone (to send VoiceOS’s answer to the phone).</p> : <p className="desk-muted">Listening. Each clip plays out loud here for VoiceOS.</p>}
+            <label className="desk-field">
+              <span className="desk-label">Play through</span>
+              <select value={sinkId} onChange={(e) => { setSinkId(e.target.value); sinkRef.current = e.target.value; }} disabled={!canPickOutput}>
+                <option value="">System default output</option>
+                {outputs.filter((o) => o.id && o.id !== "default").map((o) => (
+                  <option key={o.id} value={o.id}>{o.label}</option>
+                ))}
+              </select>
+            </label>
+            {!canPickOutput ? <p className="desk-muted">This browser plays through the system output only.</p> : null}
+            {outputs.length && outputs.every((o) => o.label.startsWith("Output ")) ? (
+              <Button variant="ghost" onClick={() => void revealNames()}>Show device names</Button>
+            ) : null}
+            <div className="desk-row">
+              <Button variant={audioOn ? "secondary" : "primary"} onClick={() => void enableAudio()}>Enable audio / Test</Button>
+              <Button variant="ghost" onClick={testSpeech}>Say “open the calculator”</Button>
+            </div>
+            <p className="desk-muted">The test beep uses the output above; the spoken test uses the system output.</p>
+            {audioError ? <p className="desk-error" role="alert">{audioError}</p> : null}
+            {micError ? <p className="desk-warn" role="alert">{micError}</p> : null}
+            {reply.state !== "idle" ? (
+              <p className="desk-reply" data-state={reply.state} role="status">
+                {REPLY_TEXT[reply.state]}
+                {reply.state === "error" ? `: ${reply.text}` : ""}
+              </p>
+            ) : null}
+            {blocked ? (
+              <div className="desk-row">
+                <Button onClick={() => retryRef.current?.("retry")}>Retry clip {blocked.id}</Button>
+                <Button variant="ghost" onClick={() => retryRef.current?.("skip")}>Skip</Button>
+              </div>
+            ) : null}
+            <ul className="desk-clips" aria-label="Last clips">
+              {clips.length ? clips.map((c) => (
+                <li key={`${c.id}-${c.at}`} data-state={c.playedAt ? "played" : c.error ? "error" : "playing"}>
+                  <span>Clip {c.id}</span>
+                  <span className="desk-muted">{(c.size / 1024).toFixed(0)} KB · {c.type.split(";")[0]}</span>
+                  <span className="desk-clips__state">
+                    {c.playedAt ? "Played on Mac" : c.error ? "Not played" : "Playing…"}
+                    {c.reply === "sent" ? " · reply sent" : c.reply === "silent" ? " · no reply" : c.reply === "failed" ? " · reply failed" : ""}
+                  </span>
+                </li>
+              )) : <li className="desk-muted">No clips yet.</li>}
+            </ul>
+            <audio ref={audioRef} hidden />
+          </Card>
+        </aside>
+      </div>
+    </Stage>
+  );
+}
