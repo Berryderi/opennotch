@@ -1,3 +1,8 @@
+:root {
+  --font-sora: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-inter: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+}
+
 /* Design tokens. Everything visual reads from these variables (see docs/DESIGN.md).
    Dark is the default: it reads best on a dim projector. A light theme is opt-in via data-theme="light". */
 :root {
