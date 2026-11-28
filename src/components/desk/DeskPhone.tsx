@@ -423,10 +423,18 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
         </button>
       </header>
 
+      {link === "offline" || (link === "reconnecting" && frame) ? (
+        <p className="desk-banner" data-link={link} role="status">
+          <span className="desk-banner__dot" aria-hidden="true" />
+          {link === "offline" ? "Your Mac stopped sharing. Open PocketNotch on the Mac and press Start." : "Reconnecting to your Mac…"}
+        </p>
+      ) : null}
       <section className="desk-screen" aria-label="Your Mac's screen, live">
         {frame ? (
-          // eslint-disable-next-line @next/next/no-img-element -- a live object URL, not a static asset
-          <img className="desk-screen__img" src={frame} alt="Your Mac's screen" draggable={false} />
+          <div className="desk-frame">
+            {/* eslint-disable-next-line @next/next/no-img-element -- a live object URL, not a static asset */}
+            <img className="desk-screen__img" src={frame} alt="Your Mac's screen" draggable={false} />
+          </div>
         ) : (
           <div className="desk-screen__empty">
             <p className="desk-screen__wait">Waiting for your Mac&apos;s screen…</p>
