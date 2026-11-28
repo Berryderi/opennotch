@@ -1,0 +1,91 @@
+# Desk: VoiceOS from your phone (setup runbook)
+
+The phone shows the Mac's screen live and sends voice clips; the Mac plays each clip out loud, and VoiceOS hears it and acts.
+Contract: `notes/briefs/desk-lock.md` (hackathon kit). Pages: `/desk/host` (Mac), `/desk` (phone). No installs on the phone.
+
+Do the steps in order. Each one ends with a check; don't go on until it passes.
+
+## 1. The gate: can VoiceOS hear the Mac's own speaker? (2 min, do this first)
+1. In VoiceOS, turn on hands-free listening (Hands-Free mode).
+2. In Terminal: `say "open the calculator"`
+3. **Check:** Calculator opens. → Use plan A (step 6 is skipped).
+   VoiceOS ignores it (echo cancellation removes the Mac's own sound) → use plan B (step 6).
+
+## 2. The web app on the Mac
+```bash
+npm run demo        # builds, then serves http://127.0.0.1:3000 (local only)
+```
+**Check:** http://localhost:3000/desk/host opens in Chrome on the Mac.
+
+## 3. Tailscale on the Mac and the phone (same tailnet)
+1. Install Tailscale on the Mac (tailscale.com/download, or the Mac App Store) and on the phone (App Store / Play Store).
+   Sign in to the **same** account on both.
+2. Tailnet admin console (login.tailscale.com/admin/dns): **MagicDNS** on, **HTTPS Certificates** on.
+   Both are on by default for new tailnets. The phone's mic only works over HTTPS, so this is required.
+3. On the Mac:
+   ```bash
+   tailscale serve --bg 3000     # https://<mac-name>.<tailnet>.ts.net -> 127.0.0.1:3000, tailnet only
+   tailscale serve status        # shows the https URL
+   ```
+   Never use `tailscale funnel`: it would put your screen on the public internet.
+   To turn it off after the demo: `tailscale serve reset`.
+4. **Check:** on the phone (Wi-Fi or cellular, Tailscale connected), open `https://<mac-name>.<tailnet>.ts.net/desk`: the pair screen loads with a padlock.
+
+## 4. Security check: only the Mac itself can start a session (1 min, required)
+From the phone's browser or any other tailnet device, this must be refused:
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' -X POST https://<mac-name>.<tailnet>.ts.net/api/desk/session   # expect 403
+curl -s -o /dev/null -w '%{http_code}\n' -X POST http://localhost:3000/api/desk/session                   # on the Mac: expect 200
+```
+If the first one returns 200, `tailscale serve` is presenting the request as local: stop and tell the team before the demo
+(anyone on the tailnet could take over the pairing).
+
+## 5. Share the screen from Chrome on the Mac
+1. System Settings → Privacy & Security → **Screen & System Audio Recording** (older macOS: Screen Recording) → turn on
+   **Google Chrome**. macOS asks to quit and reopen Chrome: do it.
+2. Open **http://localhost:3000/desk/host** (localhost, not the ts.net address: only the Mac may create the session).
+3. Click Start, choose **Entire Screen**.
+4. **Check:** the page shows a 6-digit code and an fps above 0.
+5. On the phone open `https://<mac-name>.<tailnet>.ts.net/desk` (type it; the link the host page shows may say localhost,
+   which the phone cannot open), enter the code.
+6. **Check:** the phone shows the Mac's screen moving.
+
+## 6. Plan B only: a virtual mic (BlackHole) when step 1 failed
+BlackHole 2ch (Existential Audio, open source, free). **It needs a Mac restart after installing**: budget 5 minutes.
+1. `brew install --cask blackhole-2ch` (or the installer from github.com/ExistentialAudio/BlackHole), then restart the Mac.
+2. VoiceOS settings → microphone/input = **BlackHole 2ch**.
+3. **Check:** `say -a "BlackHole 2ch" "open the calculator"` opens Calculator (you hear nothing: the sound goes straight to VoiceOS).
+4. On `/desk/host`, set the output device to **BlackHole 2ch**. If the dropdown shows no names, allow the microphone prompt
+   once (Chrome only lists device names after that) and reload.
+5. Undo after the demo: VoiceOS input back to the real mic.
+
+## 7. End-to-end check (the demo itself)
+1. Phone: hold **Talk**, say "open the calculator", release.
+2. **Check:** the Mac plays the clip (plan A: out loud; plan B: silently), VoiceOS opens Calculator, the phone's live view
+   shows it, and the phone says "Mac heard you".
+
+## 8. The reply: the phone hears VoiceOS answer
+After a clip plays, the host page records the Mac's microphone (it hears VoiceOS speaking through the speakers) until
+1.5 s of silence (at most 15 s; nothing is sent if it hears nothing within 6 s), and the phone plays that recording.
+Turn-based, about 2 s behind. No system-audio capture.
+1. On `/desk/host`, allow Chrome's **microphone** prompt (the first time a clip plays, or when you press Start).
+2. Mac sound: speakers on, volume up, so the built-in mic hears VoiceOS. Quiet room: background noise keeps the
+   recording going until the 15 s cap.
+3. **Plan B note:** only VoiceOS's input is BlackHole. The Mac's **system** input (System Settings → Sound → Input) must stay
+   the built-in microphone, or the host page records BlackHole instead of VoiceOS's voice.
+4. **Check:** from the phone, ask something VoiceOS answers out loud. Within about 2 s of it finishing, the phone plays the answer.
+   Then stay silent after a command that VoiceOS answers without speaking: the phone gets nothing (the 6 s rule).
+
+## If something fails
+| Symptom | Fix |
+|---|---|
+| Phone: mic button does nothing / permission error | You are on `http://`. Use the `https://…ts.net` address. |
+| Phone: 401 / back to the pair screen | The host page was restarted (new code). Enter the new code. |
+| `tailscale serve` prints a login.tailscale.com link and waits | HTTPS certificates are off: open the link and enable them. |
+| Host: black or frozen frames | Chrome lacks Screen Recording permission, or sharing stopped: grant it, reopen Chrome, Start again. |
+| VoiceOS hears the clip but does nothing | Speak a command VoiceOS already handles from the Mac's own mic; check Hands-Free is on. |
+| Plan B: no sound reaches VoiceOS | Output on `/desk/host` and VoiceOS input must both be BlackHole 2ch. |
+| Phone never plays an answer | Host page lacks mic permission, the volume is too low, or (plan B) the system input is BlackHole. |
+| The answer runs on for 15 s | Background noise: the host never hears 1.5 s of silence. Quieter room, or move the Mac away from the noise. |
+
+Automated check (this laptop, no Mac needed): `node scripts/desk-e2e.mjs` (see the top of that file).
