@@ -5,10 +5,14 @@
 // (2) plays every voice clip from the phone out loud, where VoiceOS (Hands-Free) hears it, then marks it played.
 // Chrome's autoplay rule: nothing plays before a click on this page, so the clip loop starts only after the
 // "Enable audio / Test" click, and a clip whose play() is refused waits for Retry (it is never marked played).
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useSearchParams } from "next/navigation";
 import { Button, Card, Stage } from "@/components/ui";
-import { DESK_CODE_HEADER, createSession, markPlayed, nextSay, postFrame, postReply, status as getStatus } from "@/lib/desk/client";
+import { DESK_CODE_HEADER, DeskError, createSession, markPlayed, nextSay, postFrame, postReply, status as getStatus } from "@/lib/desk/client";
 import type { DeskClip, DeskStatus } from "@/lib/desk/client";
+import { parseHostParams, parsePredelay, playsAudio, showsScreen } from "./hostParams";
+import { dbToAmplitude, noiseWav, parseNoiseDb } from "./noise";
+import type { HostRole } from "./hostParams";
 import { REPLY_RULES, noiseFloor, replyDecision, rms, soundThreshold } from "./replyRules";
 import "./desk-host.css";
 
@@ -25,6 +29,12 @@ const RETRY_MS = 1000;
 const FPS_WINDOW_MS = 3000;
 const CLIPS_SHOWN = 6;
 const PHONE_URL_KEY = "desk.phoneUrl";
+// "both" keeps the original subtitle word for word.
+const ROLE_SUBTITLE: Record<HostRole, string> = {
+  both: "Keep this tab open on the Mac. It shares the screen and plays the phone's voice for VoiceOS.",
+  screen: "Screen only: keep this tab open. It shares this screen; the audio host plays the phone's voice.",
+  audio: "Audio only: keep this tab open. It plays the phone's voice out loud and sends VoiceOS's answer back.",
+};
 const REPLY_CHUNK_MS = 100;
 const MAX_REPLY_BYTES = 3 * 1024 * 1024;
 
@@ -104,12 +114,19 @@ export default function DeskHost() {
 
   const codeRef = useRef<string | null>(null);
   const sinkRef = useRef("");
+  const predelayRef = useRef(0); // ?predelay=, read by the clip loop
   const streamRef = useRef<MediaStream | null>(null);
   const sharingRef = useRef(false);
   const listenAbort = useRef<AbortController | null>(null);
   const retryRef = useRef<((choice: RetryChoice) => void) | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<SinkAudio | null>(null);
+  // Noise bed: a looping, very quiet noise on the clip output, so VoiceOS on BlackHole never hears ~1.1 s of digital
+  // silence (its no-signal watchdog stops listening). Started by "Enable audio", follows the output dropdown.
+  const noiseRef = useRef<SinkAudio | null>(null);
+  const noiseUrlRef = useRef<string | null>(null);
+  const [noiseState, setNoiseState] = useState<"idle" | "on" | "error">("idle");
+  const [noiseError, setNoiseError] = useState<string | null>(null);
   const frameTimes = useRef<number[]>([]);
   const started = useRef(false);
   const micRef = useRef<MediaStream | null>(null);
@@ -117,6 +134,17 @@ export default function DeskHost() {
   const audioCtxRef = useRef<AudioContext | null>(null);
   const [reply, setReply] = useState<ReplyView>({ state: "idle" });
   const [micError, setMicError] = useState<string | null>(null);
+
+  // ?role=screen|audio|both and ?join=<code> (hostParams.ts). Without them the page works exactly as before.
+  const searchParams = useSearchParams();
+  const host = useMemo(() => parseHostParams(searchParams.toString()), [searchParams]);
+  const noiseDb = useMemo(() => parseNoiseDb(searchParams.get("noise")), [searchParams]); // null = ?noise=off
+  const predelay = useMemo(() => parsePredelay(searchParams.get("predelay")), [searchParams]);
+  useEffect(() => {
+    predelayRef.current = predelay;
+  }, [predelay]);
+  const [waitingClip, setWaitingClip] = useState<number | null>(null);
+  const [wrongCode, setWrongCode] = useState(false);
 
   const newSession = useCallback(async () => {
     setCodeError(null);
@@ -130,19 +158,39 @@ export default function DeskHost() {
     }
   }, []);
 
-  // One session per page load (the ref keeps React's dev double-mount from making two).
+  // One session per page load (the ref keeps React's dev double-mount from making two). A bad ?join= creates nothing.
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    void newSession();
+    if (host.join) {
+      // ?join=<code>: use the session the audio host made instead of creating one (state set in the callback).
+      const joined = host.join;
+      codeRef.current = joined;
+      void getConfig(joined).then((phoneUrl) => {
+        setCode(joined);
+        setServerPhoneUrl(phoneUrl);
+      });
+    } else if (!host.joinError) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- same one-time async call as before this change (it was unconditional, which the rule accepted); its state updates land after the session request
+      void newSession();
+    }
     setTypedPhoneUrl(window.localStorage.getItem(PHONE_URL_KEY) ?? "");
-  }, [newSession]);
+  }, [newSession, host.join, host.joinError]);
 
-  // Status dots + server fps, and a re-render for the "x s ago" labels.
+  // Status dots + server fps, and a re-render for the "x s ago" labels. A 401 means the code has no session.
   useEffect(() => {
     if (!code) return;
     const timer = setInterval(() => {
-      getStatus(code).then(setStat, () => setStat(null));
+      getStatus(code).then(
+        (s) => {
+          setStat(s);
+          setWrongCode(false);
+        },
+        (err: unknown) => {
+          setStat(null);
+          setWrongCode(err instanceof DeskError && err.status === 401);
+        },
+      );
       tick((n) => n + 1);
     }, STATUS_EVERY_MS);
     return () => clearInterval(timer);
@@ -320,6 +368,13 @@ export default function DeskHost() {
       let played = false;
       for (;;) {
         try {
+          // Pre-delay: time for a helper on the Mac to press the VoiceOS agent hotkey before the clip is heard.
+          // (The noise bed keeps this tab audible, so Chrome does not throttle this timer in the background.)
+          if (predelayRef.current > 0) {
+            setWaitingClip(clip.id);
+            await sleep(predelayRef.current);
+            setWaitingClip(null);
+          }
           await play(clip.blob);
           await markPlayed(c, clip.id); // only after 'ended'
           setAudioError(null);
@@ -350,6 +405,8 @@ export default function DeskHost() {
       listenAbort.current?.abort();
       retryRef.current?.("skip");
       micRef.current?.getTracks().forEach((t) => t.stop());
+      noiseRef.current?.pause();
+      if (noiseUrlRef.current) URL.revokeObjectURL(noiseUrlRef.current);
       void audioCtxRef.current?.close().catch(() => undefined);
       sharingRef.current = false;
       streamRef.current?.getTracks().forEach((t) => t.stop());
@@ -361,6 +418,39 @@ export default function DeskHost() {
    * The required click: plays the test beep (unlocking playback for this page), asks for the Mac microphone (to send
    * VoiceOS's spoken answer back to the phone), then starts the clip loop. Without the mic, clips still play.
    */
+  /** Route an audio element to the chosen output; only when it changed (setSinkId can stall with no device). */
+  async function routeTo(el: SinkAudio, id: string) {
+    const current = (el as SinkAudio & { sinkId?: string }).sinkId ?? "";
+    if (el.setSinkId && current !== id) await el.setSinkId(id);
+  }
+
+  async function startNoise() {
+    const el = noiseRef.current;
+    if (noiseDb === null || !el || !playsAudio(host.role)) return;
+    try {
+      if (!noiseUrlRef.current) {
+        const wav = noiseWav(dbToAmplitude(noiseDb));
+        noiseUrlRef.current = URL.createObjectURL(new Blob([wav.buffer as ArrayBuffer], { type: "audio/wav" }));
+      }
+      if (el.src !== noiseUrlRef.current) el.src = noiseUrlRef.current;
+      el.loop = true;
+      await routeTo(el, sinkRef.current); // the SAME output as the clips
+      await el.play();
+      setNoiseState("on");
+      setNoiseError(null);
+    } catch (err) {
+      setNoiseState("error");
+      setNoiseError(message(err));
+    }
+  }
+
+  function chooseOutput(id: string) {
+    setSinkId(id);
+    sinkRef.current = id;
+    const el = noiseRef.current;
+    if (el && noiseState === "on") void routeTo(el, id).catch((err: unknown) => setNoiseError(message(err)));
+  }
+
   async function enableAudio() {
     // Created inside the click so it starts running (an AudioContext made later may start suspended).
     if (!audioCtxRef.current) audioCtxRef.current = new AudioContext();
@@ -386,6 +476,7 @@ export default function DeskHost() {
         setMicError(`No microphone, so VoiceOS's answer is not sent to the phone (${message(err)}). Clips still play.`);
       }
     }
+    void startNoise();
     if (!audioOn) {
       setAudioOn(true);
       void listen();
@@ -496,7 +587,7 @@ export default function DeskHost() {
   const status = stat?.hostOnline ? "live" : code ? "connecting" : "error";
 
   return (
-    <Stage title="PocketNotch on your Mac" subtitle="Keep this tab open on the Mac. It shares the screen and plays the phone's voice for VoiceOS." status={status}>
+    <Stage title="PocketNotch on your Mac" subtitle={ROLE_SUBTITLE[host.role]} status={status}>
       <div className="desk-host">
         <div className="desk-host__main">
           <Card variant="raised">
@@ -505,7 +596,15 @@ export default function DeskHost() {
                 <p className="desk-label">Pairing code</p>
                 <p className="desk-code" aria-live="polite">{code ? code.split("").join(" ") : "· · · · · ·"}</p>
                 {codeError ? <p className="desk-error" role="alert">{codeError}. Open this page on the Mac at http://localhost:3000/desk/host.</p> : null}
-                <Button variant="secondary" onClick={() => void newSession()}>New code</Button>
+                {host.joinError ? <p className="desk-error" role="alert">Can&apos;t join: {host.joinError}. Use ?join= with the 6-digit code from the audio host.</p> : null}
+                {wrongCode ? (
+                  <p className="desk-error" role="alert">Wrong code: there is no session {code}. Check the code on the audio host and reload with the right ?join=.</p>
+                ) : null}
+                {host.join ? (
+                  <p className="desk-muted">Joined from the link (?join=), so this page does not make its own code.</p>
+                ) : host.joinError ? null : (
+                  <Button variant="secondary" onClick={() => void newSession()}>New code</Button>
+                )}
               </div>
               <div className="desk-pair__link">
                 <p className="desk-label">On the phone, open</p>
@@ -522,6 +621,7 @@ export default function DeskHost() {
             </div>
           </Card>
 
+          {showsScreen(host.role) ? (
           <Card title="Screen">
             <div className="desk-share">
               <div className="desk-share__controls">
@@ -540,6 +640,7 @@ export default function DeskHost() {
               <video ref={videoRef} className="desk-preview" muted playsInline aria-label="Preview of the shared screen" data-on={share === "on"} />
             </div>
           </Card>
+          ) : null}
         </div>
 
         <aside className="desk-host__aside">
@@ -551,11 +652,13 @@ export default function DeskHost() {
             <p className="desk-muted">Server fps {stat ? stat.fps : "—"} · last frame {ago(stat?.lastFrameAt)} · last clip {ago(stat?.lastSayAt)}</p>
           </Card>
 
+          {/* role=screen: no clip playback and no reply recording (the loop only starts from this card's button). */}
+          {playsAudio(host.role) ? (
           <Card title="Voice from the phone">
             {!audioOn ? <p className="desk-warn">Click “Enable audio / Test” once: Chrome plays nothing until you do, and it asks for the microphone (to send VoiceOS’s answer to the phone).</p> : <p className="desk-muted">Listening. Each clip plays out loud here for VoiceOS.</p>}
             <label className="desk-field">
               <span className="desk-label">Play through</span>
-              <select value={sinkId} onChange={(e) => { setSinkId(e.target.value); sinkRef.current = e.target.value; }} disabled={!canPickOutput}>
+              <select value={sinkId} onChange={(e) => chooseOutput(e.target.value)} disabled={!canPickOutput}>
                 <option value="">System default output</option>
                 {outputs.filter((o) => o.id && o.id !== "default").map((o) => (
                   <option key={o.id} value={o.id}>{o.label}</option>
@@ -573,6 +676,22 @@ export default function DeskHost() {
             <p className="desk-muted">The test beep uses the output above; the spoken test uses the system output.</p>
             {audioError ? <p className="desk-error" role="alert">{audioError}</p> : null}
             {micError ? <p className="desk-warn" role="alert">{micError}</p> : null}
+            <p className="desk-muted" data-noise={noiseState} role="status">
+              {noiseDb === null
+                ? "Noise bed: off (?noise=off)"
+                : noiseState === "on"
+                  ? `Noise bed: on, ${noiseDb} dB`
+                  : noiseState === "error"
+                    ? `Noise bed: failed (${noiseError ?? "unknown"}). Click Enable audio again.`
+                    : `Noise bed: starts with Enable audio (${noiseDb} dB)`}
+            </p>
+            <p className="desk-muted" data-predelay={waitingClip !== null ? "waiting" : "idle"} role="status">
+              {waitingClip !== null
+                ? `Clip ${waitingClip}: waiting ${predelay} ms for the VoiceOS hotkey…`
+                : predelay > 0
+                  ? `Pre-delay before each clip: ${predelay} ms (?predelay=)`
+                  : "Pre-delay: off (?predelay=0)"}
+            </p>
             {reply.state !== "idle" ? (
               <p className="desk-reply" data-state={reply.state} role="status">
                 {REPLY_TEXT[reply.state]}
@@ -598,7 +717,9 @@ export default function DeskHost() {
               )) : <li className="desk-muted">No clips yet.</li>}
             </ul>
             <audio ref={audioRef} hidden />
+            <audio ref={noiseRef} loop hidden />
           </Card>
+          ) : null}
         </aside>
       </div>
     </Stage>
