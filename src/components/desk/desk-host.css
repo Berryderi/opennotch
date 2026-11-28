@@ -46,3 +46,30 @@
 .desk-reply[data-state="sent"] { border-left-color: var(--color-live); color: var(--color-live); }
 .desk-reply[data-state="silent"] { border-left-color: var(--color-border-strong); color: var(--color-text-muted); }
 .desk-reply[data-state="error"] { border-left-color: var(--color-danger); color: var(--color-danger); }
+
+/* ==== PocketNotch host polish (#79 stage 5): same warm, light palette as the phone page.
+   Scoped to this route only (body:has(.desk-host)); shared tokens in globals.css are untouched. ==== */
+body:has(.desk-host) {
+  --color-bg: #F3F0E8;
+  --color-surface: #FAF9F5;
+  --color-surface-raised: #FFFFFF;
+  --color-border: #DEDAD1;
+  --color-border-strong: #B9B4A8;
+  --color-text: #302F2B;
+  --color-text-muted: #6A6962;
+  --color-accent: #777B60;
+  --color-accent-strong: #5C604A;
+  --color-accent-glow: rgba(119, 123, 96, 0.18);
+  --color-on-accent: #FAF9F5;
+  --color-live: #5C7A4E;
+  --color-warn: #8E6A45;
+  --color-danger: #A4493A;
+  background: #F3F0E8;
+  color: #302F2B;
+}
+.desk-host .desk-code { color: var(--color-text); font-weight: 600; letter-spacing: 0.08em; }
+.desk-host .desk-link { font-size: 1.25rem; color: var(--color-accent-strong); }
+.desk-host .desk-preview { background: #EAE7DF; border-radius: 12px; box-shadow: 0 1px 2px rgba(48,47,43,.06), 0 8px 24px rgba(48,47,43,.08); }
+.desk-host .desk-preview[data-on="true"] { border: 1px solid var(--color-border); }
+.desk-host .desk-dot { width: 12px; height: 12px; }
+.desk-host .desk-clips li, .desk-host .desk-reply { border-radius: 10px; border: 1px solid var(--color-border); border-left-width: 3px; background: var(--color-surface); }
