@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { DeskError, nextFrame, nextReply, postSay, status as getStatus } from "@/lib/desk/client";
+import { DeskError, fetchSpeech, nextFrame, nextReply, postSay, status as getStatus } from "@/lib/desk/client";
 import type { DeskStatus } from "@/lib/desk/client";
 import { replacesSpeech } from "@/lib/desk/jev";
 import { CODE_LEN, cleanCode, fmtTimer, fpsFrom, isOurReply, level as levelOf, linkState, macHeard, MAX_CLIP_MS, MIN_CLIP_MS, pickMime, silentWav } from "./deskLogic";
@@ -40,10 +40,10 @@ function PairScreen({ onPaired, notice }: { onPaired: (code: string) => void; no
     } catch (e) {
       setError(
         isAuth(e)
-          ? "That code didn't work. Check the number on your Mac."
+          ? "That code didn't work. Check the number on your computer."
           : e instanceof DeskError && e.status === 429
             ? "Too many wrong codes. Wait a minute, then try again."
-            : "Can't reach your Mac. Is it online?",
+            : "Can't reach your computer. Is it online?",
       );
       setValue("");
     } finally {
@@ -65,7 +65,7 @@ function PairScreen({ onPaired, notice }: { onPaired: (code: string) => void; no
           <MicIcon />
         </span>
         <h1 className="desk-pair__title">PocketNotch</h1>
-        <p className="desk-pair__tag">Your Mac, in your pocket.</p>
+        <p className="desk-pair__tag">Your computer, in your pocket.</p>
       </div>
       <form
         className="desk-pair__form"
@@ -75,7 +75,7 @@ function PairScreen({ onPaired, notice }: { onPaired: (code: string) => void; no
         }}
       >
         <label htmlFor="desk-code" className="desk-pair__label">
-          Enter the code on your Mac
+          Enter the code on your computer
         </label>
         <div className="desk-code" data-busy={busy || undefined}>
           <input
@@ -98,7 +98,7 @@ function PairScreen({ onPaired, notice }: { onPaired: (code: string) => void; no
           ))}
         </div>
         <p id="desk-pair-help" className={error ? "desk-pair__error" : "desk-pair__help"} role={error ? "alert" : undefined}>
-          {error || (busy ? "Connecting…" : "On the Mac, open /desk/host and press Start.")}
+          {error || (busy ? "Connecting…" : "On the computer, open /desk/host and press Start.")}
         </p>
       </form>
     </main>
@@ -222,7 +222,7 @@ function useTalk(code: string, statusRef: React.RefObject<DeskStatus | null>, on
   const enableMic = useCallback(async () => {
     setError("");
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-      setError("The mic needs the https:// link from your Mac.");
+      setError("The mic needs the https:// link from your computer.");
       return;
     }
     setPhase("arming");
@@ -232,7 +232,7 @@ function useTalk(code: string, statusRef: React.RefObject<DeskStatus | null>, on
       unlockAudio(ctxRef.current, audioRef);
       setMicReady(true);
     } catch {
-      setError("Allow the microphone to talk to your Mac.");
+      setError("Allow the microphone to talk to your computer.");
     } finally {
       setPhase("idle");
     }
@@ -304,7 +304,7 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
   const statusRef = useRef<DeskStatus | null>(null);
   const expired = useCallback(() => {
     sessionStorage.removeItem(KEY);
-    onUnpair("Your Mac started a new session. Enter the new code.");
+    onUnpair("Your computer started a new session. Enter the new code.");
   }, [onUnpair]);
 
   // Frame loop: long-poll the next frame, swap the object URL, free the old one.
@@ -373,6 +373,7 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
     let after = 0;
     let queue = Promise.resolve();
     let spokenSayId: number | null | undefined = null; // the clip whose text reply was spoken last
+    let voiceTurn = 0; // goes up when a newer clip's answer arrives: older queued voices are then skipped
     void (async () => {
       while (!ac.signal.aborted) {
         try {
@@ -382,9 +383,24 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
           const audio = audioRef.current;
           if (!audio || !isOurReply(r.sayId, sentIds.current)) continue;
           if (r.text !== undefined) {
-            setCaption(r.text);
-            speak(r.text, replacesSpeech(spokenSayId, r.sayId));
+            const text = r.text;
+            setCaption(text);
+            if (replacesSpeech(spokenSayId, r.sayId)) {
+              // A newer clip's answer: drop what is still playing or waiting from the older one.
+              voiceTurn++;
+              audio.pause();
+              if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+            }
             spokenSayId = r.sayId;
+            const turn = voiceTurn;
+            // The friendly voice is made on the computer while earlier replies play; without it, the phone's own voice.
+            const voice = fetchSpeech(code, r.id, ac.signal);
+            queue = queue.then(async () => {
+              const blob = await voice;
+              if (ac.signal.aborted || turn !== voiceTurn || document.visibilityState !== "visible") return;
+              if (blob) await playReply(audio, blob);
+              else speak(text, false);
+            });
             continue;
           }
           queue = queue.then(async () => {
@@ -473,14 +489,15 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
           </div>
         ) : (
           <div className="desk-screen__empty">
-            <p className="desk-screen__wait">Waiting for your Mac&apos;s screen…</p>
-            <p className="desk-muted">On the Mac, press Start on the PocketNotch page and share the screen.</p>
+            <p className="desk-screen__wait">Waiting for your {device}&apos;s screen…</p>
+            <p className="desk-muted">On the {device}, press Start on the PocketNotch page and share the screen.</p>
           </div>
         )}
       </section>
 
       <footer className="desk-talk">
-        {caption ? <p className="desk-talk__caption" aria-live="polite">{caption}</p> : null}
+        {/* Always in the layout (2 lines reserved): a caption appearing would otherwise shrink the screen area and move the picture. */}
+        <p className="desk-talk__caption" aria-live="polite">{caption}</p>
         <p className="desk-talk__line" data-heard={heard || undefined} data-answering={(answering && !recording) || undefined} aria-live="polite">
           {talk.error ? (
             <span className="desk-talk__error">{talk.error}</span>
@@ -516,7 +533,7 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
             className="desk-talk__button"
             data-phase={talk.phase}
             style={{ "--level": talk.level } as React.CSSProperties}
-            aria-label={recording ? "Recording. Release to send." : mode === "hold" ? "Hold to talk to your Mac" : "Tap to talk to your Mac"}
+            aria-label={recording ? "Recording. Release to send." : mode === "hold" ? `Hold to talk to your ${device}` : `Tap to talk to your ${device}`}
             aria-pressed={mode === "tap" ? recording : undefined}
             disabled={talk.phase === "sending"}
             onContextMenu={(e) => e.preventDefault()}

@@ -97,6 +97,15 @@ export async function nextReply(code: string, after: number, signal?: AbortSigna
   return reply;
 }
 
+/** Phone: the text reply `id` in the computer's friendly voice (a WAV), or null when it has none (use the phone's own). */
+export async function fetchSpeech(code: string, id: number, signal?: AbortSignal): Promise<Blob | null> {
+  try {
+    return await (await call(`/api/desk/speech?id=${id}`, code, { signal })).blob();
+  } catch {
+    return null; // no voice, a dropped request or an ended code (the reply loop handles that one)
+  }
+}
+
 /** Host: the clip finished playing on the Mac (the phone then shows "Mac heard you"). */
 export async function markPlayed(code: string, id: number): Promise<{ ok: true }> {
   return (await call("/api/desk/played", code, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }) })).json();

@@ -96,12 +96,13 @@ back to the phone as a caption that the phone speaks. No BlackHole, no mic recor
 
 1. In jev's config set `bridgeEnabled: true` and restart jev. It writes `%APPDATA%\jev-launcher\bridge.json`
    (port + token, local only). Another place: set `JEV_BRIDGE_FILE=<path>` before starting the app.
+   Once, for the friendly voice: `npm run voice:get` (Kokoro v1.0, a free open-source voice model from k2-fsa/sherpa-onnx; 350 MB, checksum-checked; runs on the PC, nothing is sent anywhere). Without it the phone uses its own voice. `POCKETNOTCH_VOICE=off` turns it off.
 2. `npm run demo` (serves http://127.0.0.1:3000).
 3. `tailscale serve --bg --https=8443 3000` (port 8443, so an existing `tailscale serve` on 443 keeps working; the phone opens `https://<pc>.<tailnet>.ts.net:8443/desk`). Never `tailscale funnel`.
 4. On the PC open **http://localhost:3000/desk/host?engine=jev**, press Start, share the screen.
    **Check:** the page says "jev connected". If it says "jev not reachable", step 1 is not done.
 5. On the phone open `https://<pc-name>.<tailnet>.ts.net:8443/desk`, enter the code, hold the button and speak.
-   **Check:** the phone shows jev's answer as text, says it aloud (after the first tap, tab in front), and shows "Done on your PC".
+   **Check:** the phone shows jev's answer as text, says it aloud in the friendly voice (after the first tap, tab in front), and shows "Done on your PC".
 
 The token never leaves the server: the browser only talks to `/api/desk/jev`, which only the PC itself may call.
 

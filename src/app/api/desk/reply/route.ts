@@ -4,6 +4,7 @@
 // the GET serves it with content-type application/json and the same x-id / x-say-id headers.
 // GET  /api/desk/reply?after=<id> (phone) -> long-poll <= 25 s: 200 audio (original type) or JSON + x-id + x-say-id, or 204.
 import { afterParam, fail, json, readBytes, requireCode } from "@/lib/desk/http";
+import { speechFor } from "@/lib/desk/kokoro";
 import { desk, MAX_REPLY_TEXT_BYTES, MAX_SAY_BYTES, putReply, replyAfter, SAY_WAIT_MS, seen, waitFor } from "@/lib/desk/store";
 
 export const dynamic = "force-dynamic";
@@ -31,7 +32,10 @@ export async function POST(request: Request) {
     if (body instanceof Response) return body;
     const text = textOf(body);
     if (text === null) return fail(400, 'Send {"text":"..."} with a non-empty text.');
-    return json({ id: putReply(new TextEncoder().encode(JSON.stringify({ text })), "application/json", sayId) });
+    const id = putReply(new TextEncoder().encode(JSON.stringify({ text })), "application/json", sayId);
+    // Start the friendly voice now, while the phone is still being told: GET /api/desk/speech then only waits for the rest.
+    speechFor(text).catch(() => {});
+    return json({ id });
   }
   const bytes = await readBytes(request, MAX_SAY_BYTES, "audio/");
   if (bytes instanceof Response) return bytes;

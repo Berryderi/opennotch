@@ -11,7 +11,8 @@
     "desk:test": "node scripts/desk-test.mjs",
     "desk:jev-test": "node scripts/desk-jev-test.mjs",
     "desk:e2e": "node scripts/desk-e2e.mjs",
-    "demo": "npm run build && next start -p 3000 -H 127.0.0.1"
+    "demo": "npm run build && next start -p 3000 -H 127.0.0.1",
+    "voice:get": "node scripts/get-voice.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
@@ -21,6 +22,7 @@
     "qrcode": "^1.5.4",
     "react": "19.3.0",
     "react-dom": "19.3.0",
+    "sherpa-onnx-node": "1.13.8",
     "zod": "^4.6.7"
   },
   "devDependencies": {

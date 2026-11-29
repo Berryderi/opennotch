@@ -82,7 +82,9 @@ body:has(.desk-host) {
 .desk-host .desk-start { min-height: 5rem; min-width: 16rem; padding: 0 var(--space-8); border-radius: var(--radius-pill); font-size: 1.75rem; letter-spacing: -0.01em; box-shadow: 0 6px 18px rgba(92, 96, 74, 0.22); }
 .desk-hero__hint { font-size: 1.25rem; max-width: 38rem; color: var(--color-text); }
 .desk-hero__paired { display: grid; gap: var(--space-6); grid-template-columns: 1fr; align-items: center; }
-@media (min-width: 1100px) { .desk-hero__paired { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); } }
+/* The code column never gets narrower than the code itself (it doesn't wrap): the preview gives way instead, so the
+   last digit can't slide under it (it did at 1280 px). */
+@media (min-width: 1100px) { .desk-hero__paired { grid-template-columns: minmax(min-content, 1fr) minmax(0, 1.15fr); } }
 .desk-hero__code { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
 .desk-host--v2 .desk-code { font-size: clamp(3.5rem, 1rem + 3.5vw, 5rem); white-space: nowrap; margin-bottom: var(--space-3); }
 .desk-host--v2 .desk-preview { aspect-ratio: 16 / 10; }
