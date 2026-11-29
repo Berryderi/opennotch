@@ -5,13 +5,14 @@
 export const DESK_CODE_HEADER = "x-desk-code";
 
 export type DeskStatus = {
+  engine?: "mac" | "jev"; // who answers the clips: VoiceOS on the Mac (default) or jev on the PC
   hostOnline: boolean; phoneOnline: boolean; fps: number;
   lastFrameAt: number | null; lastSayAt: number | null; lastPlayedAt: number | null; lastReplyAt: number | null; // epoch ms
 };
 export type DeskFrame = { seq: number; blob: Blob };
 export type DeskClip = { id: number; blob: Blob; type: string; at?: number | null }; // at = when the phone sent it (server clock)
 /** VoiceOS's spoken answer recorded on the Mac; sayId = the phone clip it answers (null if unknown). */
-export type DeskReply = DeskClip & { sayId: number | null };
+export type DeskReply = DeskClip & { sayId: number | null; text?: string }; // text: a text reply (jev), spoken by the phone
 
 /** status 401 = wrong/expired code (go back to pairing), 403 = not from the Mac, 413 = too big. */
 export class DeskError extends Error {
@@ -37,8 +38,8 @@ async function call(path: string, code: string | null, init: RequestInit = {}): 
 }
 
 /** Mac only (the server refuses other hosts): starts a new session and returns its pairing code. */
-export async function createSession(): Promise<{ code: string }> {
-  return (await call("/api/desk/session", null, { method: "POST" })).json();
+export async function createSession(engine?: "jev"): Promise<{ code: string }> {
+  return (await call(engine ? `/api/desk/session?engine=${engine}` : "/api/desk/session", null, { method: "POST" })).json();
 }
 
 /** Host: upload one JPEG frame (<= 600 KB). */
@@ -74,15 +75,26 @@ export async function postReply(code: string, audio: Blob, sayId?: number): Prom
   return (await call("/api/desk/reply", code, { method: "POST", headers, body: audio })).json();
 }
 
+/** Host (jev engine): send the reply as text (<= 4 KB) for the clip `sayId`. */
+export async function postReplyText(code: string, text: string, sayId?: number): Promise<{ id: number }> {
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (sayId !== undefined) headers["x-say-id"] = String(sayId);
+  return (await call("/api/desk/reply", code, { method: "POST", headers, body: JSON.stringify({ text }) })).json();
+}
+
 /** Phone: the next reply newer than `after` (long-poll, up to 25 s). null = nothing yet: call again. */
 export async function nextReply(code: string, after: number, signal?: AbortSignal): Promise<DeskReply | null> {
   const res = await call(`/api/desk/reply?after=${after}`, code, { signal });
   if (res.status === 204) return null;
   const sayId = res.headers.get("x-say-id");
-  return {
-    id: Number(res.headers.get("x-id")), sayId: sayId ? Number(sayId) : null,
-    blob: await res.blob(), type: res.headers.get("content-type") ?? "audio/webm",
-  };
+  const type = res.headers.get("content-type") ?? "audio/webm";
+  const blob = await res.blob();
+  const reply: DeskReply = { id: Number(res.headers.get("x-id")), sayId: sayId ? Number(sayId) : null, blob, type };
+  if (type.startsWith("application/json")) {
+    const text = (JSON.parse(await blob.text()) as { text?: unknown }).text;
+    if (typeof text === "string") reply.text = text;
+  }
+  return reply;
 }
 
 /** Host: the clip finished playing on the Mac (the phone then shows "Mac heard you"). */
@@ -93,4 +105,17 @@ export async function markPlayed(code: string, id: number): Promise<{ ok: true }
 /** Both: who is online (seen in the last 5 s), frames per second, and the latest frame/say/played times. */
 export async function status(code: string): Promise<DeskStatus> {
   return (await call("/api/desk/status", code)).json();
+}
+
+/** Host (jev engine): the bridge's /v1/health ({ok, voiceOn, speechReady}); throws DeskError(503) when jev's bridge is off. */
+export async function jevHealth(): Promise<{ ok: boolean; voiceOn?: boolean; speechReady?: boolean }> {
+  return (await call("/api/desk/jev", null)).json();
+}
+
+/** What jev made of one utterance. */
+export type JevResult = { heard?: string; replies?: string[]; ok?: boolean };
+
+/** Host (jev engine): send one 16 kHz mono PCM16 WAV to jev and get what it heard and said back. */
+export async function postJev(wav: Blob): Promise<JevResult> {
+  return (await call("/api/desk/jev", null, { method: "POST", headers: { "content-type": "audio/wav" }, body: wav })).json();
 }

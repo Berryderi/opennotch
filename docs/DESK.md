@@ -89,3 +89,22 @@ Turn-based, about 2 s behind. No system-audio capture.
 | The answer runs on for 15 s | Background noise: the host never hears 1.5 s of silence. Quieter room, or move the Mac away from the noise. |
 
 Automated check (this laptop, no Mac needed): `node scripts/desk-e2e.mjs` (see the top of that file).
+
+## PC + jev-launcher (instead of Mac + VoiceOS)
+The same phone and screen, but the PC runs jev-launcher: each clip goes to jev's local bridge, and jev's text answer comes
+back to the phone as a caption that the phone speaks. No BlackHole, no mic recording, no clip playback.
+
+1. In jev's config set `bridgeEnabled: true` and restart jev. It writes `%APPDATA%\jev-launcher\bridge.json`
+   (port + token, local only). Another place: set `JEV_BRIDGE_FILE=<path>` before starting the app.
+2. `npm run demo` (serves http://127.0.0.1:3000).
+3. `tailscale serve --bg --https=8443 3000` (port 8443, so an existing `tailscale serve` on 443 keeps working; the phone opens `https://<pc>.<tailnet>.ts.net:8443/desk`). Never `tailscale funnel`.
+4. On the PC open **http://localhost:3000/desk/host?engine=jev**, press Start, share the screen.
+   **Check:** the page says "jev connected". If it says "jev not reachable", step 1 is not done.
+5. On the phone open `https://<pc-name>.<tailnet>.ts.net:8443/desk`, enter the code, hold the button and speak.
+   **Check:** the phone shows jev's answer as text, says it aloud (after the first tap, tab in front), and shows "Done on your PC".
+
+The token never leaves the server: the browser only talks to `/api/desk/jev`, which only the PC itself may call.
+
+Clean up after the demo: `tailscale serve --https=8443 off` (only this one; `tailscale serve reset` would also remove other services on the PC), then set `bridgeEnabled` back to false in jev if you want the bridge off.
+
+Automated check with a fake jev (no real jev, no desktop): `npm run build && npm run desk:jev-test`.

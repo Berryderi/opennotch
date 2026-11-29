@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { DeskError, nextFrame, nextReply, postSay, status as getStatus } from "@/lib/desk/client";
 import type { DeskStatus } from "@/lib/desk/client";
+import { replacesSpeech } from "@/lib/desk/jev";
 import { CODE_LEN, cleanCode, fmtTimer, fpsFrom, isOurReply, level as levelOf, linkState, macHeard, MAX_CLIP_MS, MIN_CLIP_MS, pickMime, silentWav } from "./deskLogic";
 import "./desk.css";
 
@@ -117,11 +118,35 @@ function unlockAudio(ctx: AudioContext, audioRef: React.RefObject<HTMLAudioEleme
   } catch {
     /* the element unlock below is the one replies need */
   }
+  // iOS Safari ignores speechSynthesis.speak() until one utterance has started inside a tap: start a silent one here,
+  // so jev's spoken text replies (sent later from the reply loop) are heard.
+  try {
+    if ("speechSynthesis" in window) {
+      const u = new SpeechSynthesisUtterance(" ");
+      u.volume = 0;
+      window.speechSynthesis.speak(u);
+    }
+  } catch {
+    /* text replies still show as captions */
+  }
   const audio = (audioRef.current ??= new Audio());
   audio.setAttribute("playsinline", "");
   const url = URL.createObjectURL(new Blob([silentWav() as BlobPart], { type: "audio/wav" }));
   audio.src = url;
   audio.play().catch(() => {}).finally(() => URL.revokeObjectURL(url));
+}
+
+/** Speaks a text reply (jev). Only on a visible tab: a hidden tab would speak over whatever the person is doing. */
+function speak(text: string, replace: boolean) {
+  if (typeof window === "undefined" || !("speechSynthesis" in window) || document.visibilityState !== "visible") return;
+  try {
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.onerror = (e) => console.warn(JSON.stringify({ event: "desk.speech_failed", error: e.error }));
+    if (replace) window.speechSynthesis.cancel(); // a newer clip's answer replaces one still being spoken; the same clip's queues
+    window.speechSynthesis.speak(utterance);
+  } catch (error) {
+    console.warn(JSON.stringify({ event: "desk.speech_failed", error: error instanceof Error ? error.message : String(error) }));
+  }
 }
 
 /** Plays one answer and resolves when it ends, fails or is paused (the user started talking). */
@@ -337,6 +362,7 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
 
   const talk = useTalk(code, statusRef, expired);
   const [answering, setAnswering] = useState(false);
+  const [caption, setCaption] = useState<string | null>(null); // the latest text reply (jev)
   const { micReady, audioRef, sentIds } = talk;
 
   // VoiceOS answers: long-poll replies, play each one (in order) that answers a clip this phone sent.
@@ -346,6 +372,7 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
     const ac = new AbortController();
     let after = 0;
     let queue = Promise.resolve();
+    let spokenSayId: number | null | undefined = null; // the clip whose text reply was spoken last
     void (async () => {
       while (!ac.signal.aborted) {
         try {
@@ -354,6 +381,12 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
           after = Number.isFinite(r.id) ? r.id : after + 1;
           const audio = audioRef.current;
           if (!audio || !isOurReply(r.sayId, sentIds.current)) continue;
+          if (r.text !== undefined) {
+            setCaption(r.text);
+            speak(r.text, replacesSpeech(spokenSayId, r.sayId));
+            spokenSayId = r.sayId;
+            continue;
+          }
           queue = queue.then(async () => {
             if (ac.signal.aborted) return;
             setAnswering(true);
@@ -370,12 +403,14 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
     return () => {
       ac.abort();
       el?.pause();
+      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
     };
   }, [code, micReady, audioRef, sentIds, expired]);
   const lastFrameAt = frameTimes.at(-1) ?? 0;
   const link = linkState(status, lastFrameAt, now);
   const fps = fpsFrom(frameTimes, now);
   const heard = talk.sent !== null && macHeard(talk.sent.prevSayAt, status);
+  const device = status?.engine === "jev" ? "PC" : "Mac"; // jev engine: the PC answers, not VoiceOS on the Mac
   const recording = talk.phase === "recording";
 
   const holdProps =
@@ -410,7 +445,7 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
         <span className="desk-bar__brand">PocketNotch</span>
         <span className="desk-chip" data-link={link} role="status">
           <span className="desk-chip__dot" aria-hidden="true" />
-          {link === "live" ? `Live · ${fps} fps` : link === "offline" ? "Mac offline" : "Reconnecting"}
+          {link === "live" ? `Live · ${fps} fps` : link === "offline" ? `${device} offline` : "Reconnecting"}
         </span>
         <button
           type="button"
@@ -427,14 +462,14 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
       {link === "offline" || (link === "reconnecting" && frame) ? (
         <p className="desk-banner" data-link={link} role="status">
           <span className="desk-banner__dot" aria-hidden="true" />
-          {link === "offline" ? "Your Mac stopped sharing. Open PocketNotch on the Mac and press Start." : "Reconnecting to your Mac…"}
+          {link === "offline" ? `Your ${device} stopped sharing. Open PocketNotch on the ${device} and press Start.` : `Reconnecting to your ${device}…`}
         </p>
       ) : null}
-      <section className="desk-screen" aria-label="Your Mac's screen, live">
+      <section className="desk-screen" aria-label={`Your ${device}'s screen, live`}>
         {frame ? (
           <div className="desk-frame">
             {/* eslint-disable-next-line @next/next/no-img-element -- a live object URL, not a static asset */}
-            <img className="desk-screen__img" src={frame} alt="Your Mac's screen" draggable={false} />
+            <img className="desk-screen__img" src={frame} alt={`Your ${device}'s screen`} draggable={false} />
           </div>
         ) : (
           <div className="desk-screen__empty">
@@ -445,6 +480,7 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
       </section>
 
       <footer className="desk-talk">
+        {caption ? <p className="desk-talk__caption" aria-live="polite">{caption}</p> : null}
         <p className="desk-talk__line" data-heard={heard || undefined} data-answering={(answering && !recording) || undefined} aria-live="polite">
           {talk.error ? (
             <span className="desk-talk__error">{talk.error}</span>
@@ -461,11 +497,11 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
           ) : recording ? (
             mode === "hold" ? "Listening… let go to send" : "Listening… tap again to send"
           ) : talk.phase === "sending" ? (
-            "Sending to your Mac…"
+            `Sending to your ${device}…`
           ) : heard ? (
-            "✓ Played on your Mac"
+            device === "PC" ? "✓ Done on your PC" : "✓ Played on your Mac"
           ) : talk.sent ? (
-            "Sent · waiting for your Mac…"
+            `Sent · waiting for your ${device}…`
           ) : !talk.micReady ? (
             "Tap the button once to turn on the mic."
           ) : mode === "hold" ? (

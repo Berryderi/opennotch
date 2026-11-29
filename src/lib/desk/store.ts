@@ -4,6 +4,7 @@ import { randomInt, timingSafeEqual } from "node:crypto";
 
 export const MAX_FRAME_BYTES = 600 * 1024;
 export const MAX_SAY_BYTES = 3 * 1024 * 1024;
+export const MAX_REPLY_TEXT_BYTES = 4 * 1024;
 export const FRAME_WAIT_MS = 5_000;
 export const SAY_WAIT_MS = 25_000;
 export const ONLINE_MS = 5_000; // "online" = seen in the last 5 s (or holding a long-poll open)
@@ -19,9 +20,11 @@ export type Clip = { id: number; type: string; bytes: Uint8Array; at: number; pl
 /** VoiceOS's spoken answer, recorded by the host from the Mac mic after a clip played; sayId = the clip it answers. */
 export type Reply = { id: number; sayId: number | null; type: string; bytes: Uint8Array; at: number };
 type Waiter = () => void;
+export type Engine = "mac" | "jev";
 
 type DeskStore = {
   code: string | null;
+  engine: Engine; // who answers the phone's clips; set by the host when it creates the session
   frame: Frame | null;
   frameTimes: number[]; // upload times inside the fps window
   clips: Clip[];
@@ -42,7 +45,7 @@ type DeskStore = {
 const g = globalThis as typeof globalThis & { __desk?: DeskStore };
 function fresh(): DeskStore {
   return {
-    code: null, frame: null, frameTimes: [], clips: [], replies: [], nextReplyId: 1, nextSeq: 1, nextClipId: 1,
+    code: null, engine: "mac", frame: null, frameTimes: [], clips: [], replies: [], nextReplyId: 1, nextSeq: 1, nextClipId: 1,
     frameWaiters: new Set(), sayWaiters: new Set(), replyWaiters: new Set(),
     hostSeen: 0, phoneSeen: 0, hostPolling: 0, phonePolling: 0, lastSayAt: null, lastPlayedAt: null, lastReplyAt: null, badCodes: [], lockedUntil: 0,
   };
@@ -50,10 +53,11 @@ function fresh(): DeskStore {
 export const desk: DeskStore = (g.__desk ??= fresh());
 
 /** A new session replaces the old one: old code, frames and clips are dropped, open long-polls end (204). */
-export function newSession(): string {
+export function newSession(engine: Engine = "mac"): string {
   const waiters = [...desk.frameWaiters, ...desk.sayWaiters, ...desk.replyWaiters];
   Object.assign(desk, fresh());
   desk.code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+  desk.engine = engine;
   for (const wake of waiters) wake();
   return desk.code;
 }
@@ -155,6 +159,7 @@ export async function waitFor<T>(waiters: Set<Waiter>, pick: () => T | null, ms:
 export function status(now = Date.now()) {
   const fps = desk.frameTimes.filter((t) => now - t < FPS_WINDOW_MS).length / (FPS_WINDOW_MS / 1000);
   return {
+    engine: desk.engine,
     hostOnline: desk.hostPolling > 0 || now - desk.hostSeen < ONLINE_MS,
     phoneOnline: desk.phonePolling > 0 || now - desk.phoneSeen < ONLINE_MS,
     fps: Math.round(fps * 10) / 10,

@@ -8,8 +8,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useSearchParams } from "next/navigation";
 import { Button, Stage } from "@/components/ui";
-import { DESK_CODE_HEADER, DeskError, createSession, markPlayed, nextSay, postFrame, postReply, status as getStatus } from "@/lib/desk/client";
+import { DESK_CODE_HEADER, DeskError, createSession, jevHealth, markPlayed, nextSay, postFrame, postJev, postReply, postReplyText, status as getStatus } from "@/lib/desk/client";
 import type { DeskClip, DeskStatus } from "@/lib/desk/client";
+import { JEV_WORKING_TEXT, fitReplyText, jevReplyText } from "@/lib/desk/jev";
+import { clipToWav16k } from "@/lib/desk/jevAudio";
 import { autoOutput, parseHostParams, parsePredelay, playsAudio, showsScreen } from "./hostParams";
 import { dbToAmplitude, noiseWav, parseNoiseDb } from "./noise";
 import type { HostRole } from "./hostParams";
@@ -30,11 +32,18 @@ const RETRY_MS = 1000;
 const FPS_WINDOW_MS = 3000;
 const CLIPS_SHOWN = 6;
 const PHONE_URL_KEY = "desk.phoneUrl";
+const JEV_HEALTH_EVERY_MS = 3000;
 // "both" keeps the original subtitle word for word.
 const ROLE_SUBTITLE: Record<HostRole, string> = {
   both: "Keep this tab open on the Mac. It shares the screen and plays the phone's voice for VoiceOS.",
   screen: "Screen only: keep this tab open. It shares this screen; the audio host plays the phone's voice.",
   audio: "Audio only: keep this tab open. It plays the phone's voice out loud and sends VoiceOS's answer back.",
+};
+// jev engine: the PC sends the phone's voice to jev instead of playing it for VoiceOS.
+const JEV_SUBTITLE: Record<HostRole, string> = {
+  both: "Keep this tab open on the PC. It shares the screen and sends the phone's voice to jev.",
+  screen: "Screen only: keep this tab open. It shares this screen; the audio host sends the phone's voice to jev.",
+  audio: "Audio only: keep this tab open. It sends the phone's voice to jev and jev's answer back.",
 };
 const REPLY_CHUNK_MS = 100;
 const MAX_REPLY_BYTES = 3 * 1024 * 1024;
@@ -112,6 +121,8 @@ export default function DeskHost() {
   const [serverPhoneUrl, setServerPhoneUrl] = useState<string | null>(null);
   const [typedPhoneUrl, setTypedPhoneUrl] = useState("");
   const [, tick] = useState(0);
+  const [jevOn, setJevOn] = useState(false); // jev engine: the clip loop is running
+  const [jevUp, setJevUp] = useState<boolean | null>(null); // jev bridge answered /v1/health (null = not asked yet)
 
   const codeRef = useRef<string | null>(null);
   const sinkRef = useRef("");
@@ -149,17 +160,19 @@ export default function DeskHost() {
   const [waitingClip, setWaitingClip] = useState<number | null>(null);
   const [wrongCode, setWrongCode] = useState(false);
 
+  // ?engine=jev: the PC runs jev-launcher instead of Mac + VoiceOS. Clips go to jev's bridge, not to a speaker.
+  const jev = searchParams.get("engine") === "jev";
   const newSession = useCallback(async () => {
     setCodeError(null);
     try {
-      const { code: c } = await createSession();
+      const { code: c } = await createSession(jev ? "jev" : undefined);
       codeRef.current = c;
       setCode(c);
       setServerPhoneUrl(await getConfig(c));
     } catch (err) {
       setCodeError(message(err));
     }
-  }, []);
+  }, [jev]);
 
   // One session per page load (the ref keeps React's dev double-mount from making two). A bad ?join= creates nothing.
   useEffect(() => {
@@ -198,6 +211,23 @@ export default function DeskHost() {
     }, STATUS_EVERY_MS);
     return () => clearInterval(timer);
   }, [code]);
+
+  // jev engine: "jev connected" comes from the bridge's /v1/health, through the server (the token never gets here).
+  useEffect(() => {
+    if (!jev) return;
+    let stop = false;
+    const poll = () =>
+      jevHealth().then(
+        (h) => !stop && setJevUp(h.ok === true),
+        () => !stop && setJevUp(false),
+      );
+    void poll();
+    const timer = setInterval(poll, JEV_HEALTH_EVERY_MS);
+    return () => {
+      stop = true;
+      clearInterval(timer);
+    };
+  }, [jev]);
 
   const phoneUrl = (serverPhoneUrl ?? typedPhoneUrl).replace(/\/+$/, "");
   const phoneLink = phoneUrl ? (/\/desk$/.test(phoneUrl) ? phoneUrl : `${phoneUrl}/desk`) : "";
@@ -416,6 +446,71 @@ export default function DeskHost() {
     }
   }, [play, recordReply]);
 
+  /** jev engine: each phone clip -> 16 kHz mono WAV -> jev -> its answer as a text reply -> mark the clip played. */
+  const listenJev = useCallback(async () => {
+    listenAbort.current?.abort();
+    const ctrl = new AbortController();
+    listenAbort.current = ctrl;
+    let after = 0;
+    let forCode = codeRef.current;
+    const startedAt = Date.now() - STALE_GRACE_MS; // same rule as listen(): never replay clips from before the loop
+    while (!ctrl.signal.aborted) {
+      const c = codeRef.current;
+      if (!c) {
+        await sleep(RETRY_MS);
+        continue;
+      }
+      if (c !== forCode) {
+        after = 0;
+        forCode = c;
+      }
+      let clip: DeskClip | null = null;
+      try {
+        clip = await nextSay(c, after, ctrl.signal);
+      } catch (err) {
+        if (ctrl.signal.aborted) break;
+        setAudioError(message(err));
+        await sleep(RETRY_MS);
+        continue;
+      }
+      if (!clip) continue;
+      after = clip.id;
+      if (clip.at != null && clip.at < startedAt) continue;
+      const row: ClipRow = { id: clip.id, type: clip.type, size: clip.blob.size, at: Date.now() };
+      setClips((cs) => [row, ...cs].slice(0, CLIPS_SHOWN));
+      // First answer right away, so the phone says something while jev works (the result follows with the same x-say-id).
+      try {
+        await postReplyText(c, JEV_WORKING_TEXT, clip.id);
+      } catch (err) {
+        console.warn(JSON.stringify({ event: "desk.jev_ack_failed", error: message(err) }));
+      }
+      let text: string;
+      let error: string | undefined;
+      try {
+        text = jevReplyText(await postJev(await clipToWav16k(clip.blob)));
+        setAudioError(null);
+      } catch (err) {
+        error = message(err);
+        setAudioError(error);
+        text = `jev could not run that: ${error}`;
+      }
+      try {
+        await postReplyText(c, fitReplyText(text), clip.id);
+        await markPlayed(c, clip.id);
+      } catch (err) {
+        error ??= message(err);
+        setAudioError(error);
+      }
+      setClips((cs) => cs.map((r) => (r.id === row.id ? { ...r, playedAt: error ? undefined : Date.now(), error } : r)));
+    }
+  }, []);
+
+  function startJev() {
+    if (jevOn) return;
+    setJevOn(true);
+    void listenJev();
+  }
+
   useEffect(
     () => () => {
       listenAbort.current?.abort();
@@ -510,7 +605,8 @@ export default function DeskHost() {
    */
   function startAll() {
     if (showsScreen(host.role) && share !== "on" && share !== "starting") startSharing();
-    if (playsAudio(host.role) && !audioOn) void enableAudio();
+    if (audioRole && !audioOn) void enableAudio();
+    if (jevRole) startJev();
   }
 
   function testSpeech() {
@@ -616,12 +712,17 @@ export default function DeskHost() {
 
   const status = stat?.hostOnline ? "live" : code ? "connecting" : "error";
   const screenRole = showsScreen(host.role);
-  const audioRole = playsAudio(host.role);
+  const audioRole = playsAudio(host.role) && !jev; // jev engine: no clip playback and no mic recording
+  const jevRole = playsAudio(host.role) && jev;
   // "Started" from the moment the share is requested, so the preview <video> exists when the stream arrives.
-  const isStarted = (screenRole && share !== "off") || (audioRole && audioOn);
-  const startLabel = screenRole && audioRole ? "Start" : screenRole ? "Start sharing" : "Start sound";
+  const isStarted = (screenRole && share !== "off") || (audioRole && audioOn) || (jevRole && jevOn);
+  const startLabel = screenRole && (audioRole || jevRole) ? "Start" : screenRole ? "Start sharing" : jevRole ? "Start jev" : "Start sound";
   const startHint =
-    screenRole && audioRole
+    jevRole
+      ? screenRole
+        ? "One click: Chrome asks which screen to share (pick Entire screen), and the phone's voice goes to jev on this PC."
+        : "The phone's voice goes to jev on this PC."
+      : screenRole && audioRole
       ? "One click: Chrome asks which screen to share (pick Entire screen), and sound turns on for the phone's voice."
       : screenRole
         ? "Chrome asks which screen to share: pick Entire screen."
@@ -630,7 +731,7 @@ export default function DeskHost() {
   const lastClip = clips[0];
 
   return (
-    <Stage title="PocketNotch on your Mac" subtitle={ROLE_SUBTITLE[host.role]} status={status}>
+    <Stage title={jev ? "PocketNotch on your PC" : "PocketNotch on your Mac"} subtitle={jev ? JEV_SUBTITLE[host.role] : ROLE_SUBTITLE[host.role]} status={status}>
       <div className="desk-host desk-host--v2" data-started={isStarted}>
         <section className="desk-hero" aria-label="Set up">
           {!isStarted ? (
@@ -685,10 +786,23 @@ export default function DeskHost() {
                 {!audioOn ? <Button variant="secondary" onClick={() => void enableAudio()}>Enable audio / Test</Button> : null}
               </li>
             ) : null}
+            {jev ? (
+              <li data-on={jevUp === true}>
+                <span className="desk-dot" aria-hidden="true" />
+                <span data-jev={jevUp === null ? "unknown" : jevUp ? "connected" : "off"}>
+                  {jevUp === null ? "jev: checking…" : jevUp ? "jev connected (a phone command turns on jev's voice control, so this PC's mic listens too)" : "jev not reachable: turn on bridgeEnabled and restart jev"}
+                </span>
+              </li>
+            ) : null}
             <li data-on={!!stat?.phoneOnline}>
               <span className="desk-dot" aria-hidden="true" />
               <span>{stat?.phoneOnline ? "Phone: connected" : "Phone: waiting for the code"}</span>
             </li>
+            {jevRole && lastClip ? (
+              <li className="desk-status__activity" role="status">
+                {`Clip ${lastClip.id}: ${lastClip.playedAt ? "Done on your PC" : lastClip.error ? "jev failed" : "jev is working…"}`}
+              </li>
+            ) : null}
             {audioRole && (waitingClip !== null || reply.state !== "idle" || lastClip) ? (
               <li className="desk-status__activity" role="status">
                 {waitingClip !== null

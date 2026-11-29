@@ -1,0 +1,105 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { JEV_RATE, encodeWavPcm16, mixToMono } from "../src/lib/desk/wav.ts";
+import { JEV_WORKING_TEXT, fitReplyText, jevReplyText, MAX_REPLY_TEXT_BYTES, replacesSpeech } from "../src/lib/desk/jev.ts";
+import { defaultBridgeFile, readBridge } from "../src/lib/desk/jevBridge.ts";
+
+const ascii = (b, from, len) => String.fromCharCode(...b.slice(from, from + len));
+
+test("WAV: RIFF header fields for 16 kHz mono PCM16", () => {
+  const wav = encodeWavPcm16(new Float32Array([0, 0.5, -0.5, 1]));
+  const v = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
+  assert.equal(JEV_RATE, 16000);
+  assert.equal(wav.length, 44 + 4 * 2);
+  assert.equal(ascii(wav, 0, 4), "RIFF");
+  assert.equal(v.getUint32(4, true), 36 + 8);
+  assert.equal(ascii(wav, 8, 8), "WAVEfmt ");
+  assert.equal(v.getUint32(16, true), 16);
+  assert.equal(v.getUint16(20, true), 1, "PCM");
+  assert.equal(v.getUint16(22, true), 1, "mono");
+  assert.equal(v.getUint32(24, true), 16000, "sample rate");
+  assert.equal(v.getUint32(28, true), 32000, "byte rate");
+  assert.equal(v.getUint16(32, true), 2, "block align");
+  assert.equal(v.getUint16(34, true), 16, "bits");
+  assert.equal(ascii(wav, 36, 4), "data");
+  assert.equal(v.getUint32(40, true), 8);
+});
+
+test("WAV: samples are scaled and clipped to 16-bit", () => {
+  const wav = encodeWavPcm16(new Float32Array([0, 0.5, -0.5, 1, -1, 3, -3, Number.NaN]));
+  const v = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
+  const s = (i) => v.getInt16(44 + i * 2, true);
+  assert.equal(s(0), 0);
+  assert.equal(s(1), 16384);
+  assert.equal(s(2), -16384);
+  assert.equal(s(3), 32767);
+  assert.equal(s(4), -32768);
+  assert.equal(s(5), 32767, "above +1 clips");
+  assert.equal(s(6), -32768, "below -1 clips");
+  assert.equal(s(7), 0, "NaN becomes silence");
+});
+
+test("WAV: the sample rate goes into the header, and the clip is capped at maxSeconds", () => {
+  const wav = encodeWavPcm16(new Float32Array(48000), 8000, 2);
+  const v = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
+  assert.equal(v.getUint32(24, true), 8000);
+  assert.equal(v.getUint32(40, true), 8000 * 2 * 2, "2 s at 8 kHz = 16000 samples = 32000 bytes");
+});
+
+test("mixToMono averages channels", () => {
+  const mono = mixToMono([new Float32Array([1, 0, -1]), new Float32Array([0, 1, -1])]);
+  assert.deepEqual([...mono], [0.5, 0.5, -1]);
+  assert.equal(mixToMono([]).length, 0);
+});
+
+test("reply text: replies joined, else what jev heard, else a plain notice", () => {
+  assert.equal(jevReplyText({ heard: "open notepad", replies: ["Opening Notepad", "Done"], ok: true }), "Opening Notepad Done");
+  assert.equal(jevReplyText({ heard: "open notepad", replies: [], ok: true }), 'I heard "open notepad"');
+  assert.equal(jevReplyText({ heard: "", replies: [] }), "jev did not hear anything.");
+  assert.equal(jevReplyText(null), "jev did not answer.");
+  assert.equal(jevReplyText({ heard: 5, replies: [3, "x"] }), "x");
+});
+
+test("reply text is cut to fit the 4 KB JSON body", () => {
+  const long = "\u00e9".repeat(5000);
+  const fit = fitReplyText(long);
+  assert.ok(new TextEncoder().encode(JSON.stringify({ text: fit })).length <= MAX_REPLY_TEXT_BYTES);
+  assert.ok(fit.length > 100);
+  assert.equal(fitReplyText("short"), "short");
+});
+
+test("bridge file: valid, missing, and junk", () => {
+  const dir = mkdtempSync(join(tmpdir(), "jevbridge-"));
+  try {
+    const good = join(dir, "bridge.json");
+    writeFileSync(good, JSON.stringify({ port: 47615, token: "abc" }));
+    assert.deepEqual(readBridge(good), { port: 47615, token: "abc" });
+    assert.equal(readBridge(join(dir, "nope.json")), null);
+    const bad = join(dir, "bad.json");
+    for (const body of ["not json", "{}", '{"port":0,"token":"x"}', '{"port":70000,"token":"x"}', '{"port":1,"token":""}', '{"port":"1","token":"x"}']) {
+      writeFileSync(bad, body);
+      assert.equal(readBridge(bad), null, body);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("bridge file: JEV_BRIDGE_FILE wins, defaults per platform", () => {
+  assert.equal(defaultBridgeFile({ JEV_BRIDGE_FILE: "/x/b.json" }, "win32", "C:\\Users\\a"), "/x/b.json");
+  assert.match(defaultBridgeFile({ APPDATA: "C:\\Users\\a\\AppData\\Roaming" }, "win32", "C:\\Users\\a"), /jev-launcher[\\/]bridge\.json$/);
+  assert.match(defaultBridgeFile({}, "win32", "C:\\Users\\a"), /AppData[\\/]Roaming[\\/]jev-launcher[\\/]bridge\.json$/);
+  assert.match(defaultBridgeFile({}, "linux", "/home/a"), /home[\\/]a[\\/]\.config[\\/]jev-launcher[\\/]bridge\.json$/);
+  assert.match(defaultBridgeFile({ JEV_BRIDGE_FILE: "  " }, "linux", "/home/a"), /jev-launcher/);
+});
+
+test("the phone queues the result after Working on it for the same clip, and replaces speech for a newer clip", () => {
+  assert.equal(JEV_WORKING_TEXT, "Working on it…");
+  assert.equal(replacesSpeech(null, 4), true); // nothing spoken yet
+  assert.equal(replacesSpeech(4, 4), false); // the result after Working on it: queue
+  assert.equal(replacesSpeech(4, 5), true); // a newer clip: replace
+  assert.equal(replacesSpeech(4, null), true); // unknown clip: replace
+});
