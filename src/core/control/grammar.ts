@@ -608,6 +608,17 @@ export function needsCurrentScreen(text: string, ctx: GrammarContext): boolean {
  * shortcuts and keys, scroll, window, type, show/hide numbers, focus, open, click, bare screen.
  */
 export function parseCommand(text: string, ctx: GrammarContext): Parsed | null {
+  const parsed = parseWords(text, ctx);
+  if (!text.includes(",")) return parsed;
+  // The recogniser writes a pause as a comma ("Open Notepad, Calculator, and Paint"), and words lose their commas, so
+  // the list would merge into one app ("notepad calculator"). Read each comma as "and", but only take that reading
+  // when it is a longer list of opens and nothing else: typed text and other commands keep their commas.
+  const listed = parseWords(text.replace(/\s*,\s*(?:and\s+)?/gi, " and "), ctx);
+  const opens = (p: Parsed | null): number => (p?.kind === "steps" && p.steps.every((s) => s.op === "open") ? p.steps.length : 0);
+  return opens(listed) > opens(parsed) && (parsed === null || opens(parsed) > 0) ? listed : parsed;
+}
+
+function parseWords(text: string, ctx: GrammarContext): Parsed | null {
   const prepared = prepare(text);
   if (prepared === null) return null;
   if (prepared.kind === "typed") return finish(typeSteps(prepared.toks));

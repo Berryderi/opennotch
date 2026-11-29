@@ -102,6 +102,19 @@ export class ControlMode {
     this.emit();
   }
 
+  /**
+   * The voice part a command from outside (the PocketNotch bridge) goes to: the one already on, else the plain voice
+   * part, made if need be. Turning it on is that part's own business.
+   */
+  voiceForBridge(): ModePart {
+    const running = [this.voice, this.headVoice].find((p) => p?.on);
+    return running ?? this.plainVoice();
+  }
+
+  private plainVoice(): ModePart {
+    return (this.voice ??= this.deps.makeVoice({ head: false, onChange: (on) => this.partChanged("voice", on) }));
+  }
+
   recalibrate(): void {
     if (this.active === "head") this.cursor?.recalibrate();
     else if (this.active === "icons") this.icons?.recalibrate();
@@ -128,8 +141,7 @@ export class ControlMode {
   private start(kind: Kind): void {
     switch (kind) {
       case "voice": {
-        this.voice ??= this.deps.makeVoice({ head: false, onChange: (on) => this.partChanged("voice", on) });
-        this.voice.toggle();
+        this.plainVoice().toggle();
         return;
       }
       case "icons": {

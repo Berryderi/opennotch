@@ -261,3 +261,26 @@ describe("ControlMode: changing the mode", () => {
     expect(control.on).toBe(true);
   });
 });
+
+describe("ControlMode: voiceForBridge (the PocketNotch bridge's voice part)", () => {
+  it("makes the plain voice part once, with no head pointer, and the next toggle uses that same one", () => {
+    const { control, voices, cursors } = setup("voice");
+    const part = control.voiceForBridge();
+    expect(control.voiceForBridge()).toBe(part);
+    expect(voices).toHaveLength(1);
+    expect(voices[0]!.wiring.head).toBe(false);
+    expect(cursors).toHaveLength(0);
+    control.toggle();
+    expect(voices).toHaveLength(1);
+    expect(voices[0]!.part.on).toBe(true);
+  });
+
+  it("hands back the voice part that is on, including the one beside the head pointer", () => {
+    const { control, voices } = setup("head");
+    control.toggle();
+    const running = voices.find((v) => v.part.on)!;
+    expect(running.wiring.head).toBe(true);
+    expect(control.voiceForBridge()).toBe(running.part);
+    expect(voices).toHaveLength(1);
+  });
+});

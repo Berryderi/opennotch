@@ -306,8 +306,22 @@ with nothing personal in it; add what you want.
 | `voiceAgentBrain` | Which AI picks the PC agent's steps: `"local"` (default) or `"claude"` (only while a key is saved in the home window; the switch there sets this) |
 | `voiceAgentCloudModel` | The Claude model for `"claude"`: `claude-haiku-5-5` (default), `claude-sonnet-5-5`, `claude-opus-5-5` or `claude-fable-5-2` |
 | `voiceAgentCloudDailyUsd` | Dollars of Claude use a day before the agent goes back to the local model for the rest of the day; default `1.00`, `0` never uses it |
+| `bridgeEnabled` | The PocketNotch bridge (see below), default `false`; restart jev after changing |
+| `bridgePort` | The bridge's port on `127.0.0.1`, default `47615` |
 
 Tray → **Refresh app list and settings** re-reads this file and rescans installed apps.
+
+## PocketNotch bridge (off by default)
+
+Lets PocketNotch (the hackathon phone-to-PC app) send one spoken command as a WAV and get back what jev heard and
+said. It is a small HTTP server inside jev, and nothing starts unless you ask for it.
+
+- **Turn it on:** set `"bridgeEnabled": true` in `config.json` (optionally `"bridgePort"`), then restart jev. Turn it off the same way.
+- **Local only:** it listens on `127.0.0.1`, and a request from any other address is refused (403). It sends no CORS headers, so a web page can't call it.
+- **Token-gated:** each start makes a new random token and writes `{"port":47615,"token":"..."}` to `bridge.json` in the settings folder (`%APPDATA%\jev-launcher`). Every request needs `Authorization: Bearer <token>`. The file is deleted when jev quits, and the token is never logged.
+- **What it does:** `GET /v1/health`, and `POST /v1/utterance` (`audio/wav`, 16-bit mono 16 kHz, up to 2 MB and 30 s). Voice control is turned on if needed, the clip is transcribed by jev's own speech model, and the text runs exactly like a phrase from the PC's microphone (grammar, the local AI, the PC agent). The reply lists what jev showed or said, waiting up to 20 s.
+- **Same rules as the microphone:** with a wake word set (`voiceWakeWord`), say it on the phone too. A command from the phone turns voice control on, which also turns on the PC's own microphone until voice control goes idle or you turn it off.
+- **Contract:** `pocketnotch-jev-contract.md` in the hackathon coordination space (`internal notes`), section "jev-launcher side". Code: `src/control/bridge.ts`.
 
 ## What leaves your PC
 

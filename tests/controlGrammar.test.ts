@@ -56,6 +56,19 @@ describe("eval/voice-commands.json", () => {
 describe("parseCommand", () => {
   const ctx = DEFAULT_CTX;
 
+  it("opens every app in a comma list (the recogniser writes pauses as commas)", () => {
+    const three = { kind: "steps", steps: [{ op: "open", what: "notepad" }, { op: "open", what: "calculator" }, { op: "open", what: "paint" }] };
+    expect(parseCommand("Open Notepad, Calculator, and Paint", ctx)).toEqual(three);
+    expect(parseCommand("open Notepad, Calculator and Paint", ctx)).toEqual(three);
+    expect(parseCommand("Open Notepad, Open Calculator, Open Paint", ctx)).toEqual(three);
+    expect(parseCommand("open notepad and calculator and paint", ctx)).toEqual(three);
+  });
+
+  it("leaves commas alone when the phrase is not a list of apps", () => {
+    expect(parseCommand("Type Hello, World", ctx)).toEqual({ kind: "steps", steps: [{ op: "type", text: "Hello, World" }] });
+    expect(parseCommand("open notepad, and type hi", ctx)).toEqual(parseCommand("open notepad and type hi", ctx));
+  });
+
   it("keeps the transcript's own casing in typed text", () => {
     expect(parseCommand("Type Hello, World", ctx)).toEqual({ kind: "steps", steps: [{ op: "type", text: "Hello, World" }] });
   });

@@ -1213,3 +1213,121 @@ describe("a waiting question stays (follow-up 2, item 1)", () => {
     expect(r.written().some((l) => / click \d+ \d+ left 100$/.test(l))).toBe(true);
   });
 });
+
+describe("inject: a command that arrives as audio from outside (the PocketNotch bridge)", () => {
+  const AUDIO = new Float32Array(SAMPLE_RATE);
+  /** Starts inject() and moves the fake clock until it answers (or `maxMs` pass). */
+  async function inject(r: ReturnType<typeof rig>, text: string | Error, maxMs = 30_000) {
+    r.transcripts.push(text);
+    let result: Awaited<ReturnType<VoiceController["inject"]>> | undefined;
+    const done = r.controller.inject(AUDIO).then((x) => (result = x));
+    await settle();
+    for (let waited = 0; result === undefined && waited < maxMs; waited += BATCH_MS) {
+      r.timers.advance(BATCH_MS);
+      await settle();
+    }
+    await done;
+    return result!;
+  }
+
+  it("turns voice control on, runs 'open chrome' through the grammar and returns what was heard and the pill texts", async () => {
+    const r = rig();
+    expect(r.controller.on).toBe(false);
+    const res = await inject(r, "open chrome");
+    expect(r.controller.on).toBe(true);
+    expect(r.opened).toEqual(["chrome"]);
+    expect(res.heard).toBe("open chrome");
+    expect(res.ok).toBe(true);
+    expect(res.replies.length).toBeGreaterThan(0);
+    expect(res.replies).not.toContain("“open chrome”"); // the echo of what was heard is `heard`, not a reply
+    expect(res.replies).toEqual([expect.any(String)]);
+  });
+
+  it("returns the text shown for a command that ends on a pill ('Press enter' → 'Done')", async () => {
+    const r = rig();
+    const res = await inject(r, "Press enter.");
+    expect(r.written().some((l) => /^\d+ keys enter 100$/.test(l))).toBe(true);
+    expect(res).toEqual({ heard: "Press enter.", replies: ["Done"], ok: true });
+  });
+
+  it("is ok:false with the reason when the command is refused or not understood", async () => {
+    const r = rig();
+    const res = await inject(r, "type my name");
+    expect(res.ok).toBe(false);
+    expect(res.replies).toEqual(["I only type the words you say: say them, like “type hello”"]);
+    const other = await inject(r, "frobnicate the quux");
+    expect(other.ok).toBe(false);
+    expect(other.replies.length).toBeGreaterThan(0);
+  });
+
+  it("works on a session that is already on, and leaves it on", async () => {
+    const r = rig();
+    await r.start();
+    const res = await inject(r, "open chrome");
+    expect(res.ok).toBe(true);
+    expect(r.opened).toEqual(["chrome"]);
+    expect(r.controller.on).toBe(true);
+    expect(r.changes).toEqual([true]);
+  });
+
+  it("waits for the agent's answer and returns it, then ends", async () => {
+    const r = rig({
+      brain: { status: { ok: true } as BrainStatus, answer: { steps: [] } },
+      agent: { turns: [{ call: { name: "system_info", args: { topic: "disk" } } }, { call: { name: "answer", args: { text: "C: has 120 GB free of 476 GB." } } }] },
+    });
+    const res = await inject(r, "how much space is left on my C drive");
+    expect(res.replies.join(" ")).toContain("120 GB");
+    expect(res.ok).toBe(true);
+  });
+
+  it("stops waiting after 20 s and says it is still working", async () => {
+    const r = rig({
+      brain: { status: { ok: true } as BrainStatus, answer: { steps: [] } },
+      agent: { turns: [new Promise<BrainTurn>(() => {})] },
+    });
+    const res = await inject(r, "how much space is left on my C drive", 40_000);
+    expect(res.replies.at(-1)).toBe("Still working on that.");
+    expect(r.timers.now - 1_000_000).toBeLessThanOrEqual(20_500);
+  });
+
+  it("answers ok:false when the words can't be read, and when there are none", async () => {
+    const r = rig();
+    expect(await inject(r, new Error("worker died"))).toMatchObject({ ok: false, heard: "" });
+    expect(await inject(r, "  ")).toMatchObject({ ok: false, heard: "" });
+  });
+
+  it("refuses a second one while the first runs", async () => {
+    const r = rig();
+    r.transcripts.push("open chrome");
+    const first = r.controller.inject(AUDIO);
+    const second = await r.controller.inject(AUDIO);
+    expect(second).toMatchObject({ ok: false, replies: ["Another spoken command is still running."] });
+    let result: Awaited<typeof first> | undefined;
+    void first.then((x) => (result = x));
+    for (let waited = 0; result === undefined && waited < 30_000; waited += BATCH_MS) {
+      r.timers.advance(BATCH_MS);
+      await settle();
+    }
+    expect(result?.ok).toBe(true);
+  });
+
+  it("is not taken when the launcher bar is showing, or the wake word is missing (the microphone's own rules)", async () => {
+    const barred = rig({ barVisible: () => true });
+    expect(await inject(barred, "open chrome")).toMatchObject({ ok: false, replies: ["That wasn't taken as a command."] });
+    expect(barred.opened).toEqual([]);
+    const woken = rig({ wakeWord: "jev" });
+    expect((await inject(woken, "open chrome")).ok).toBe(false);
+    expect(woken.opened).toEqual([]);
+    expect((await inject(woken, "jev open chrome")).ok).toBe(true);
+    expect(woken.opened).toEqual(["chrome"]);
+  });
+
+  it("leaves the microphone path as it was: a spoken phrase after an injected one is handled the same", async () => {
+    const r = rig();
+    await r.start();
+    await inject(r, "open chrome");
+    await r.say("open spotify");
+    expect(r.opened).toEqual(["chrome", "spotify"]);
+    expect(r.overlays[0]!.draws().some((d) => d.pill?.text === "“open spotify”")).toBe(true); // the mic path still shows its echo
+  });
+});

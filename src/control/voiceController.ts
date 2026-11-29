@@ -51,6 +51,16 @@ const OVERLAY_FAILED = "The voice control overlay stopped.";
 const HELPER_FAILED = "The control helper stopped.";
 const MIC_FAILED = "Couldn't start the microphone.";
 const AGENT_BUSY = "Still working on that · say stop to cancel";
+/** inject(): the PocketNotch bridge's hard limit for one command, and how often a running one is checked. */
+const INJECT_LIMIT_MS = 20_000;
+const INJECT_POLL_MS = 100;
+const INJECT_NOT_ON = "Voice control couldn't start.";
+const INJECT_BUSY = "Another spoken command is still running.";
+const INJECT_NO_WORDS = "I didn't catch any words in that.";
+const INJECT_UNREADABLE = "Couldn't turn that audio into words.";
+const INJECT_NOT_TAKEN = "That wasn't taken as a command.";
+const INJECT_STILL_WORKING = "Still working on that.";
+const INJECT_TURNED_OFF = "Voice control turned off.";
 /** "type my name": only words the user says are typed, so the pill asks for the words themselves. */
 const PLACEHOLDER_PILL = "I only type the words you say: say them, like “type hello”";
 /**
@@ -63,6 +73,22 @@ export type VoiceOverlayRole = "audio" | "draw";
 
 /** One overlay window. `scale`: physical px per DIP on its display (the page draws in DIP); 1 when absent. */
 export type VoiceOverlayPort = OverlayPort<ControlMainToPage, ControlPageToMain> & { readonly scale?: number };
+
+/** What inject() hands back: what was heard, every text shown to the user for it, and whether it went through. */
+export interface InjectResult {
+  heard: string;
+  replies: string[];
+  ok: boolean;
+}
+
+/** The texts say() shows while an injected command runs. */
+interface Capture {
+  /** The pill that echoes what was heard: the caller already has it as `heard`. */
+  echo: string;
+  replies: string[];
+  /** A warning pill was shown: the command was refused or failed. */
+  warned: boolean;
+}
 
 export type VoiceBrain = Brain & { status(): Promise<BrainStatus>; warm(): Promise<void>; unload(): Promise<void> };
 
@@ -130,6 +156,8 @@ interface Session {
   /** The speech model is in and the microphone may open. */
   listening: boolean;
   brainReady: boolean;
+  /** The brain's status check has come back, either way: until then "not ready" only means "not known yet". */
+  brainChecked: boolean;
   /** The brain was asked to load, so it is asked to unload. */
   brainTouched: boolean;
   stopTick: () => void;
@@ -169,6 +197,8 @@ const clip = (text: string, max: number): string => (text.length <= max ? text :
 export class VoiceController {
   private session: Session | null = null;
   private cueIds = 0;
+  /** Set while inject() runs: one injected command at a time. */
+  private capture: Capture | null = null;
 
   constructor(private readonly deps: VoiceControllerDeps) {}
 
@@ -198,6 +228,78 @@ export class VoiceController {
   announce(text: string): void {
     const s = this.session;
     if (s) this.say(s, text, "info", false, { long: true, ms: readingMs(text) });
+  }
+
+  /**
+   * A command that arrives as audio from outside (the PocketNotch bridge) instead of the PC's microphone: turns voice
+   * control on if it is off, transcribes, and runs the text through onUtterance, the path a microphone phrase takes
+   * (grammar, then the AI, then the agent). Collects every text shown to the user until the command is finished (no
+   * planning, run or agent pending, or one waiting for "confirm" or a number) or INJECT_LIMIT_MS passes. One at a time.
+   */
+  async inject(samples: Float32Array): Promise<InjectResult> {
+    if (this.capture) return { heard: "", replies: [INJECT_BUSY], ok: false };
+    const capture: Capture = { echo: "", replies: [], warned: false };
+    this.capture = capture;
+    try {
+      return await this.runInjected(samples, capture);
+    } finally {
+      this.capture = null;
+    }
+  }
+
+  private async runInjected(samples: Float32Array, capture: Capture): Promise<InjectResult> {
+    const limitAt = this.deps.now() + INJECT_LIMIT_MS;
+    const left = (): number => Math.max(0, limitAt - this.deps.now());
+    const refused = (heard: string, reply: string): InjectResult => ({ heard, replies: [reply], ok: false });
+    if (!this.session) this.turnOn();
+    const s = this.session;
+    if (!s) return refused("", INJECT_NOT_ON);
+    let heard: string;
+    try {
+      heard = (await this.deps.transcribe(samples)).trim();
+    } catch (err) {
+      this.deps.log.error("control_inject_failed", { stage: "transcribe", error: this.scrub(err) });
+      return refused("", INJECT_UNREADABLE);
+    }
+    if (heard === "") return refused("", INJECT_NO_WORDS);
+    // Everything but the head pointer's commands needs the helper, and a phrase the grammar can't read needs the AI's
+    // status: both start in the background at turn-on, and a microphone user takes seconds to speak, so they're ready.
+    await this.waitUntil(() => this.session !== s || (s.helperReady && (this.deps.brain === null || s.brainChecked)), left());
+    if (this.session !== s) return refused(heard, INJECT_TURNED_OFF);
+    capture.echo = `“${clip(heard, HEARD_CHARS)}”`;
+    const before = s.seq;
+    this.onUtterance(s, { text: heard, startedAt: this.deps.now(), endedAt: this.deps.now() });
+    // Only a phrase that was acted on counts (a wake word it lacks, the bar, a question still waiting say no).
+    const acted = s.seq !== before;
+    const finished = acted ? await this.waitUntil(() => this.commandDone(s), left()) : true;
+    const replies = capture.replies;
+    if (!acted && replies.length === 0) replies.push(INJECT_NOT_TAKEN);
+    if (!finished) replies.push(INJECT_STILL_WORKING);
+    this.deps.log.info("control_inject", { acted, finished, replies: replies.length, ok: acted && !capture.warned });
+    return { heard, replies, ok: acted && !capture.warned };
+  }
+
+  /** Nothing more will happen for this command without the user: it is over, or it waits for "confirm" or a number. */
+  private commandDone(s: Session): boolean {
+    if (this.session !== s) return true;
+    if (s.executor.awaitingConfirm || s.executor.awaitingNumber || s.agent?.awaitingConfirm) return true;
+    return !s.executor.busy && !s.planning && !(s.agent?.busy ?? false);
+  }
+
+  /** Resolves true once `done()` holds (checked now, then every INJECT_POLL_MS), false after `ms`. */
+  private waitUntil(done: () => boolean, ms: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      if (done()) return resolve(true);
+      let stopPoll: () => void = () => {};
+      let stopLimit: () => void = () => {};
+      const end = (result: boolean): void => {
+        stopPoll();
+        stopLimit();
+        resolve(result);
+      };
+      stopPoll = this.deps.every(INJECT_POLL_MS, () => done() && end(true));
+      stopLimit = this.deps.after(ms, () => end(false));
+    });
   }
 
   /** A display was added, removed or changed: the screen numbers the user was told are no longer the real ones. */
@@ -240,6 +342,7 @@ export class VoiceController {
       listener: null,
       listening: false,
       brainReady: false,
+      brainChecked: false,
       brainTouched: false,
       stopTick: () => {},
       stopTimers: new Set(),
@@ -427,6 +530,7 @@ export class VoiceController {
     brain.status().then(
       (status) => {
         this.whenCurrent(s, () => {
+          s.brainChecked = true;
           s.brainReady = status.ok;
           this.deps.log.info("control_brain", status.ok ? { ok: true } : { ok: false, reason: status.reason });
           if (!status.ok) return;
@@ -434,7 +538,10 @@ export class VoiceController {
           brain.warm().catch(() => this.deps.log.warn("control_brain_warm_failed", {}));
         });
       },
-      () => this.deps.log.warn("control_brain", { ok: false, reason: "unreachable" }),
+      () => this.whenCurrent(s, () => {
+        s.brainChecked = true;
+        this.deps.log.warn("control_brain", { ok: false, reason: "unreachable" });
+      }),
     );
   }
 
@@ -803,13 +910,24 @@ export class VoiceController {
   private say(s: Session, text: string, tone: PillTone, sticky = false, shown?: { long: boolean; ms: number }): void {
     if (this.session !== s) return;
     const long = shown?.long === true;
+    const shownText = clip(text, long ? MAX_LONG_PILL_CHARS : MAX_PILL_CHARS);
+    this.collect(shownText, tone);
     s.message = {
-      text: clip(text, long ? MAX_LONG_PILL_CHARS : MAX_PILL_CHARS),
+      text: shownText,
       tone,
       until: sticky ? Number.POSITIVE_INFINITY : this.deps.now() + (shown?.ms ?? MESSAGE_MS),
       ...(long ? { long: true } : {}),
     };
     this.redraw(s);
+  }
+
+  /** While inject() runs, what the user is shown for the command is kept (not the echo of what was heard, nor "working"). */
+  private collect(text: string, tone: PillTone): void {
+    const c = this.capture;
+    if (!c || text === c.echo || text === WORKING_PILL) return;
+    const scrubbed = this.scrub(text);
+    if (c.replies.at(-1) !== scrubbed) c.replies.push(scrubbed);
+    if (tone === "warn") c.warned = true;
   }
 
   private onTick(s: Session): void {

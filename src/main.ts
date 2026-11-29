@@ -58,7 +58,9 @@ import { agentMoreTools } from "./control/agentMoreTools";
 import { AgentTimers, timerDueText } from "./core/agent/timers";
 import { appSlots } from "./control/agentRunner";
 import type { VoiceAgentDeps } from "./control/agentVoice";
+import { Bridge } from "./control/bridge";
 import { ControlMode, type VoiceWiring } from "./control/mode";
+import { scrubError } from "./core/gaze/scrub";
 import { AGENT_CONTEXT_TOKENS, OllamaToolBrain } from "./core/agent/ollamaToolBrain";
 import { controlOverlayPort } from "./control/overlay";
 import { VoiceController, type VoiceControllerDeps } from "./control/voiceController";
@@ -851,6 +853,23 @@ async function start(): Promise<void> {
   // Destroying the overlay is what releases the camera and microphone. Before Electron closes the
   // windows itself: the overlay reports any close it did not ask for as a failure (a notice at quit).
   app.on("before-quit", () => gaze.stop());
+
+  // ----- the PocketNotch bridge (off unless bridgeEnabled; contract: pocketnotch-jev-contract.md) -----
+  if (config.bridgeEnabled && !aimTest) {
+    const bridgeVoice = (): VoiceController => control.voiceForBridge() as VoiceController; // makeVoice above builds only VoiceControllers
+    const bridge = new Bridge({
+      log,
+      dir: dataDir,
+      port: config.bridgePort,
+      voiceOn: () => control.on,
+      speechReady: () => modelReady(voiceDir),
+      inject: (samples) => bridgeVoice().inject(samples),
+      scrub: (text) => scrubError(text, "", profileDir),
+    });
+    bridge.start().catch((err: unknown) => log.error("bridge_start_failed", { error: scrubError(String(err), "", profileDir) }));
+    // Closed and bridge.json deleted at quit, so no stale token is left on disk.
+    app.on("will-quit", () => void bridge.stop());
+  }
 
   // ----- the home window: pick a mode, see what is ready -----
   let aiStatus: AiStatus = "checking";

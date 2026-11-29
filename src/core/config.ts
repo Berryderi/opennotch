@@ -40,6 +40,8 @@ export type AgentBrainSetting = "local" | "claude";
 const AGENT_BRAINS: readonly string[] = ["local", "claude"] satisfies AgentBrainSetting[];
 /** Andrei sets the cap; one dollar is many hundreds of Haiku requests. */
 const DEFAULT_CLOUD_DAILY_USD = 1;
+/** The PocketNotch bridge's loopback port (contract: pocketnotch-jev-contract.md). */
+const DEFAULT_BRIDGE_PORT = 47_615;
 
 export interface Website {
   name: string;
@@ -86,6 +88,10 @@ export interface Config {
   voiceAgentCloudModel: CloudModelId;
   /** Past this many dollars of cloud use in a day, the rest of the day uses the local model. */
   voiceAgentCloudDailyUsd: number;
+  /** The PocketNotch bridge: a token-gated HTTP server on 127.0.0.1 that takes a spoken command as a WAV. Off unless true. */
+  bridgeEnabled: boolean;
+  /** The bridge's loopback port. */
+  bridgePort: number;
   /** Chrome profile folder or display name → nicknames; the first nickname becomes the label. */
   chromeProfiles: Record<string, string[]>;
   /** Profiles (folder, display name or nickname) offered when a website names none; empty = all. */
@@ -113,6 +119,8 @@ export function defaultConfig(platform: Platform, home: string = os.homedir(), u
     voiceAgentBrain: "local",
     voiceAgentCloudModel: DEFAULT_CLOUD_MODEL,
     voiceAgentCloudDailyUsd: DEFAULT_CLOUD_DAILY_USD,
+    bridgeEnabled: false,
+    bridgePort: DEFAULT_BRIDGE_PORT,
     chromeProfiles: {},
     personalProfiles: [],
     websites: [
@@ -243,6 +251,15 @@ function withValidVoiceKeys(config: Config, defaults: Config, log: Logger): Conf
     log.warn("config_value_invalid", { key: "voiceAgentCloudDailyUsd" });
     out.voiceAgentCloudDailyUsd = defaults.voiceAgentCloudDailyUsd;
   }
+  if (typeof out.bridgeEnabled !== "boolean") {
+    // Off: a value nobody meant must never open a port.
+    log.warn("config_value_invalid", { key: "bridgeEnabled" });
+    out.bridgeEnabled = false;
+  }
+  if (typeof out.bridgePort !== "number" || !Number.isInteger(out.bridgePort) || out.bridgePort < 1 || out.bridgePort > MAX_PORT) {
+    log.warn("config_value_invalid", { key: "bridgePort" });
+    out.bridgePort = defaults.bridgePort;
+  }
   if (out.voiceWakeWord !== undefined && (typeof out.voiceWakeWord !== "string" || out.voiceWakeWord.trim() === "")) {
     log.warn("config_value_invalid", { key: "voiceWakeWord" });
     delete out.voiceWakeWord;
@@ -272,7 +289,7 @@ export function controlIdleMs(config: Config): number {
 }
 
 /** The keys a fresh install leaves out of config.json: the defaults apply without being written, so a later default change reaches everyone who never set them. */
-const UNWRITTEN_DEFAULT_KEYS = ["voiceAi", "voiceAiModel", "voiceAiPort", "voiceAgent", "voiceAgentCommands", "voiceAgentBrain", "voiceAgentCloudModel", "voiceAgentCloudDailyUsd"] as const;
+const UNWRITTEN_DEFAULT_KEYS = ["voiceAi", "voiceAiModel", "voiceAiPort", "voiceAgent", "voiceAgentCommands", "voiceAgentBrain", "voiceAgentCloudModel", "voiceAgentCloudDailyUsd", "bridgeEnabled", "bridgePort"] as const;
 
 export function loadConfig(dir: string, log: Logger, platform: Platform = currentPlatform()): LoadedConfig {
   const home = os.homedir();
