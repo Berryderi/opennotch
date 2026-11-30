@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { AgentDriver, gatePermanent, MOUSE_POLL_MS, type AgentDriverPorts } from "../src/control/agentVoice";
 import { readSlot, type AgentSlots, type RunnerSlots } from "../src/control/agentRunner";
 import { readingMs } from "../src/core/agent/describe";
+import { FOLLOW_UP_MS } from "../src/core/agent/followUp";
 import { AGENT_REFUSAL } from "../src/core/agent/refuse";
 import type { AgentMessage, BrainTurn, ToolBrain } from "../src/core/agent/loop";
 import type { ToolResult } from "../src/core/agent/readTools";
@@ -817,5 +818,173 @@ describe("agent driver: Enter in a command window shows the exact line (follow-u
     r.driver.start("type hi and press enter");
     await settle();
     expect(r.driver.status!.text).toContain("in Discord");
+  });
+});
+
+describe("agent driver: an answer to the agent's question keeps the context (issue #27)", () => {
+  const ASK = "Which one? 1 Folder: projects, 2 Folder: investor-update";
+  const FOUND = "C:\\Users\\a\\projects\nC:\\Users\\a\\Documents\\investor-update";
+  const userOf = (messages: AgentMessage[]): string => (messages.find((m) => m.role === "user") as { content: string }).content;
+  /** A brain that plays the first request, then, for a reply, picks the choice the reply names from the earlier results. */
+  function pickingBrain() {
+    const seen: AgentMessage[][] = [];
+    const brain: ToolBrain = {
+      next: async ({ messages }) => {
+        seen.push(messages.map((m) => ({ ...m })));
+        const user = userOf(messages as AgentMessage[]);
+        const last = messages.at(-1)!;
+        if (last.role === "tool") return call("answer", { text: last.name === "find_files" ? ASK : "Done." });
+        if (/Request: find my project and open it/.test(user)) return call("find_files", { query: "project" });
+        if (/Request: the second one/.test(user) && user.includes(ASK)) {
+          const paths = FOUND.split("\n");
+          return call("open", { what: paths[1]! });
+        }
+        if (/Request: open spotify/.test(user)) return call("open", { what: "Spotify" });
+        return call("answer", { text: "I don't know which one you mean." });
+      },
+    };
+    return { brain, seen };
+  }
+  function followRig(brain: ToolBrain, extra: Partial<RunnerSlots> = {}) {
+    const timers = new Timers();
+    const events: { event: string; data?: Record<string, unknown> }[] = [];
+    const log: Logger = { info: (event, data) => void events.push({ event, data }), warn: () => {}, error: () => {} };
+    const ran: { name: string; args: unknown }[] = [];
+    const finished: { text: string; tone: string }[] = [];
+    const slots: RunnerSlots = {
+      read: readSlot(async (name, args): Promise<ToolResult> => (ran.push({ name, args }), { ok: true, text: FOUND })),
+      undoable: { tools: ["open"], run: async (name, args) => (ran.push({ name, args }), { ok: true, text: "opened" }) },
+      ...extra,
+    };
+    const driver: AgentDriver = new AgentDriver({
+      brain,
+      slots,
+      helper: { windows: async () => WINDOWS, pointer: async () => ({ x: 10, y: 10 }) },
+      screens: () => SCREENS,
+      every: timers.every,
+      after: timers.after,
+      now: () => timers.now,
+      log,
+      changed: () => {},
+      finished: (pill) => void finished.push(pill),
+    });
+    return { driver, timers, events, ran, finished };
+  }
+
+  it("a question, then 'the second one': the reply's run sees the request, the steps, the question and its choices, and picks choice 2", async () => {
+    const b = pickingBrain();
+    const r = followRig(b.brain);
+    r.driver.start("find my project and open it");
+    await settle();
+    expect(r.finished.at(-1)).toMatchObject({ text: `Jev asked: ${ASK}`, tone: "info" });
+    expect(r.driver.asking).toBe(ASK);
+    r.timers.advance(20_000);
+    r.driver.start("the second one");
+    await settle();
+    const user = userOf(b.seen.at(-2)!);
+    expect(user).toContain("the owner asked: find my project and open it");
+    expect(user).toContain('- find_files {"query":"project"} -> C:\\Users\\a\\projects C:\\Users\\a\\Documents\\investor-update');
+    expect(user).toContain(`You answered by asking the owner: ${ASK}`);
+    expect(user).toContain("may be the owner's answer to that question");
+    expect(user.indexOf(ASK)).toBeLessThan(user.indexOf("Request: the second one"));
+    expect(r.ran.at(-1)).toEqual({ name: "open", args: { what: "C:\\Users\\a\\Documents\\investor-update" } });
+    expect(r.driver.asking).toBeNull(); // used once
+    // The log has a count only, never the question or the paths.
+    const logged = JSON.stringify(r.events);
+    for (const word of ["investor", "projects", "Which"]) expect(logged).not.toContain(word);
+    expect(r.events).toContainEqual({ event: "voice_agent_follow_up", data: { steps: 1 } });
+  });
+
+  it("a question, then 'open Spotify': a normal new run that does only the new request", async () => {
+    const b = pickingBrain();
+    const r = followRig(b.brain);
+    r.driver.start("find my project and open it");
+    await settle();
+    r.driver.start("open spotify");
+    await settle();
+    expect(r.ran.at(-1)).toEqual({ name: "open", args: { what: "Spotify" } });
+    expect(r.finished.at(-1)!.text).toBe("Done: Open “Spotify”");
+    expect(r.driver.asking).toBeNull();
+  });
+
+  it("a reply after the window: no earlier context, a fresh request", async () => {
+    const b = pickingBrain();
+    const r = followRig(b.brain);
+    r.driver.start("find my project and open it");
+    await settle();
+    r.timers.advance(FOLLOW_UP_MS + 1);
+    expect(r.driver.asking).toBeNull();
+    r.driver.start("the second one");
+    await settle();
+    const user = userOf(b.seen.at(-1)!);
+    expect(user.startsWith("Request: the second one")).toBe(true);
+    expect(user).not.toContain(ASK);
+    expect(r.ran.some((x) => x.name === "open")).toBe(false);
+    expect(r.events.some((e) => e.event === "voice_agent_follow_up")).toBe(false);
+  });
+
+  it("an answer that is not a question keeps nothing", async () => {
+    const r = followRig({ next: async () => call("answer", { text: "C: has 120 GB free." }) });
+    r.driver.start("how much space is left");
+    await settle();
+    expect(r.driver.asking).toBeNull();
+    expect(r.finished.at(-1)!.text).toBe("C: has 120 GB free.");
+  });
+
+  it("'stop' drops a waiting question", async () => {
+    const b = pickingBrain();
+    const r = followRig(b.brain);
+    r.driver.start("find my project and open it");
+    await settle();
+    r.driver.stop("voice");
+    expect(r.driver.asking).toBeNull();
+  });
+
+  it("a remembered exchange still asks for every risky confirm: nothing permanent runs without 'confirm'", async () => {
+    const ran: string[] = [];
+    const DEL = (path: string) => call("delete_to_recycle_bin", { path });
+    const turns: BrainTurn[] = [
+      call("answer", { text: "Which report? 1. C:\\r\\old.docx 2. C:\\r\\new.docx" }),
+      DEL("C:\\r\\new.docx"),
+      DEL("C:\\r\\old.docx"),
+      call("answer", { text: "Deleted both." }),
+    ];
+    let i = 0;
+    const r = followRig(
+      { next: async () => turns[Math.min(i++, turns.length - 1)]! },
+      { permanent: { tools: ["delete_to_recycle_bin"], run: async (name) => (ran.push(name), { ok: true, text: "moved" }) } },
+    );
+    r.driver.start("delete my report");
+    await settle();
+    expect(r.driver.asking).not.toBeNull();
+    r.driver.start("delete the second one, and the first");
+    await settle();
+    expect(r.driver.awaitingConfirm).toBe(true);
+    expect(r.driver.status?.text).toBe("Delete to the Recycle Bin: C:\\r\\new.docx. Say confirm, or no");
+    expect(ran).toEqual([]);
+    expect(r.driver.confirm()).toBe(true);
+    await settle();
+    expect(ran).toEqual(["delete_to_recycle_bin"]);
+    // The second delete asks again; "no" means it never runs.
+    expect(r.driver.awaitingConfirm).toBe(true);
+    expect(r.driver.decline()).toBe(true);
+    await settle();
+    expect(ran).toEqual(["delete_to_recycle_bin"]);
+  });
+
+  it("the earlier exchange never adds the owner's words for a rule: a permanent tool still needs its word in the new phrase", async () => {
+    const ran: string[] = [];
+    const turns: BrainTurn[] = [call("answer", { text: "Which report did you mean?" }), call("delete_to_recycle_bin", { path: "C:\\r\\new.docx" }), call("answer", { text: "Say delete to delete it." })];
+    let i = 0;
+    const r = followRig(
+      { next: async () => turns[Math.min(i++, turns.length - 1)]! },
+      { permanent: { tools: ["delete_to_recycle_bin"], run: async (name) => (ran.push(name), { ok: true, text: "moved" }) } },
+    );
+    r.driver.start("delete my report");
+    await settle();
+    r.driver.start("the second one");
+    await settle();
+    expect(r.driver.awaitingConfirm).toBe(false);
+    expect(ran).toEqual([]);
   });
 });

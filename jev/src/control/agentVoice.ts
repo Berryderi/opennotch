@@ -7,6 +7,7 @@
 // Privacy: what was said, window titles, tool results and the model's answer go to the pill only. The log gets
 // counts, tool names, outcome codes and times.
 import { contextWindows, pcContext } from "../core/agent/context";
+import { askedText, asksOwner, type Exchange, FOLLOW_UP_MS, followUpRoute, followUpText, type FollowUpStep } from "../core/agent/followUp";
 import { closeConfirmText, confirmText, type DeclineReason, readingMs, resultPill, type ResultPill, sendConfirmText, workingText } from "../core/agent/describe";
 import { AGENT_LIMITS, type AgentLimits, type AgentResult, type AgentStep, type ConfirmAnswer, runAgent, type ToolBrain, type ToolCall } from "../core/agent/loop";
 import type { ToolResult, ToolRunner } from "../core/agent/readTools";
@@ -109,6 +110,10 @@ interface Request {
   started: number;
   /** What ran so far, for the pill when it is stopped before the loop returns. */
   ran: AgentStep[];
+  /** Every call that reached a runner, with its result: kept with a question the request ends on (followUp.ts). */
+  trail: FollowUpStep[];
+  /** The phrase that started it. */
+  say: string;
   asked: number;
   approved: number;
   declined: DeclineReason | null;
@@ -148,6 +153,8 @@ export class AgentDriver {
   /** The window close_window's confirm showed, for the one call it was shown for. */
   private shownClose: { key: string; hwnd: number; title: string } | null = null;
   private current: AgentStatus | null = null;
+  /** The last request, when it ended asking the owner something, and when (issue #27). Used once, within FOLLOW_UP_MS. */
+  private question: { exchange: Exchange; at: number } | null = null;
 
   constructor(private readonly ports: AgentDriverPorts) {
     const gate = ports.slots.permanent ? gatePermanent(this.closeOnlyWhatWasShown(ports.slots.permanent)) : null;
@@ -170,14 +177,45 @@ export class AgentDriver {
     return this.req ? this.current : null;
   }
 
-  /** Starts on `say` (the phrase the planner refused). The caller makes sure nothing else is going. */
+  /**
+   * The question the last request ended on, while it waits for an answer (FOLLOW_UP_MS): the next phrase is shown to
+   * the model with it. Null when there is none, or its time is up.
+   */
+  get asking(): string | null {
+    const q = this.question;
+    if (q === null) return null;
+    if (this.ports.now() - q.at > FOLLOW_UP_MS) {
+      this.question = null;
+      return null;
+    }
+    return q.exchange.question;
+  }
+
+  /** The pill while a question waits ("Jev asked: ..."), or null. */
+  get askingText(): string | null {
+    const q = this.asking;
+    return q === null ? null : askedText(q);
+  }
+
+  /** Drops a waiting question: the next phrase is a new request. */
+  forget(): void {
+    this.question = null;
+  }
+
+  /**
+   * Starts on `say` (the phrase the planner refused). The caller makes sure nothing else is going. A question the last
+   * request asked, still in its time, comes along once: the model sees it with the new phrase.
+   */
   start(say: string): void {
+    const earlier = this.asking !== null ? this.question!.exchange : null;
     this.stop("off");
     const req: Request = {
       abort: new AbortController(),
       done: false,
       started: this.ports.now(),
       ran: [],
+      trail: [],
+      say,
       asked: 0,
       approved: 0,
       declined: null,
@@ -196,7 +234,7 @@ export class AgentDriver {
     // A request the loop refuses before the model (refuse.ts) never thinks: its sentence is the only pill.
     if (refusalFor(say) === null) this.show(req, THINKING, "doing");
     this.watchMouse(req);
-    void this.go(req, say);
+    void this.go(req, say, earlier);
   }
 
   /** Voice "confirm": the waiting call goes ahead. False when nothing waits. */
@@ -217,6 +255,7 @@ export class AgentDriver {
 
   /** Ends the request at once; a waiting confirm closes as no. "off": control turned off, so no pill. */
   stop(by: "voice" | "mouse" | "off"): void {
+    this.question = null;
     const req = this.req;
     if (!req) return;
     req.pending?.settle(false, "stopped");
@@ -228,7 +267,7 @@ export class AgentDriver {
     this.ports.finished({ ...pill, ms: readingMs(pill.text) });
   }
 
-  private async go(req: Request, say: string): Promise<void> {
+  private async go(req: Request, say: string, earlier: Exchange | null): Promise<void> {
     let context = "";
     try {
       // A refused request is answered without the model: the PC is not read for it.
@@ -245,10 +284,12 @@ export class AgentDriver {
     }
     if (req.done) return;
     // The tools with a runner, narrowed to the router's groups when it can tell (run B of the phase 3a eval).
-    const route = routeTools(say);
+    // A phrase that may answer a question keeps the tools that question was about (followUp.ts).
+    const route = earlier ? followUpRoute(say, earlier.say) : routeTools(say);
     const offered = route === null ? this.offered : this.offered.filter((name) => name === "answer" || route.includes(name));
+    if (earlier) this.ports.log.info("voice_agent_follow_up", { steps: earlier.steps.length });
     const result = await runAgent(
-      { say, context, signal: req.abort.signal, offered },
+      { say, context, signal: req.abort.signal, offered, ...(earlier ? { earlier: followUpText(earlier) } : {}) },
       {
         brain: { next: (r) => (this.show(req, THINKING, "doing"), this.ports.brain.next(r)) },
         run: (name, args) => this.runTool(req, name, args),
@@ -268,7 +309,14 @@ export class AgentDriver {
     const ran = result.steps.filter((s) => s.status === "ran").length;
     this.ports.log.info("voice_agent", { outcome: result.outcome, calls: result.steps.length, ran, asked: req.asked, approved: req.approved, ms: this.ports.now() - req.started });
     const note = this.ports.brain.takeNote?.() ?? null;
-    const pill = resultPill(result, { ...(req.declined ? { declined: req.declined } : {}), ...(note !== null ? { note } : {}) });
+    let pill = resultPill(result, { ...(req.declined ? { declined: req.declined } : {}), ...(note !== null ? { note } : {}) });
+    const answer = result.outcome === "answered" ? (result.answer ?? "") : "";
+    if (asksOwner(answer)) {
+      // A question: the next phrase, within FOLLOW_UP_MS, is shown to the model with this exchange (issue #27).
+      this.question = { exchange: { say: req.say, steps: req.trail, question: answer }, at: this.ports.now() };
+      // When the pill is the question itself (nothing ran, no note), it says Jev is waiting for an answer.
+      if (pill.text === resultPill({ outcome: "answered", answer, steps: [] }).text) pill = { text: askedText(answer), tone: "info", long: true };
+    }
     this.ports.finished({ ...pill, ms: readingMs(pill.text) });
   }
 
@@ -290,6 +338,7 @@ export class AgentDriver {
       if (!READ_TOOLS.has(name)) req.armed = true;
     }
     this.trackLine(req, name, args, result.ok);
+    if (!req.done) req.trail.push({ name, args, result: result.ok ? result.text : `error: ${result.reason}` });
     if (result.ok && !req.done) req.ran.push({ call: { name, args: args as Record<string, unknown> }, status: "ran", brainMs: 0 });
     return result;
   }

@@ -101,8 +101,10 @@ export const AGENT_SYSTEM = [
   "If the request can't be done, call answer and say why. Say only what the results show was done.",
 ].join("\n");
 
-export function userMessage(say: string, context: string): string {
-  return `Request: ${say}\n\nThe PC right now:\n${context}`;
+/** earlier: the exchange this phrase may answer (followUp.ts), shown before the request. */
+export function userMessage(say: string, context: string, earlier?: string): string {
+  const request = `Request: ${say}\n\nThe PC right now:\n${context}`;
+  return earlier ? `${earlier}\n\n${request}` : request;
 }
 
 /** The calls a request tried so far: ran, or failed (which may still have acted). */
@@ -242,8 +244,11 @@ function race<T>(p: Promise<T>, ms: number, signal: AbortSignal | undefined): Pr
 }
 
 export async function runAgent(
-  /** offered: the tools that have a runner in the app (default: all); answer is always offered. */
-  req: { say: string; context: string; signal?: AbortSignal; offered?: readonly string[] },
+  /**
+   * offered: the tools that have a runner in the app (default: all); answer is always offered. earlier: the exchange
+   * this phrase may answer (followUp.ts), text only: every check below still reads `say` alone.
+   */
+  req: { say: string; context: string; signal?: AbortSignal; offered?: readonly string[]; earlier?: string },
   ports: AgentPorts,
   limits: AgentLimits = AGENT_LIMITS,
 ): Promise<AgentResult> {
@@ -252,7 +257,7 @@ export async function runAgent(
   const started = now();
   const messages: AgentMessage[] = [
     { role: "system", content: AGENT_SYSTEM },
-    { role: "user", content: userMessage(req.say, req.context) },
+    { role: "user", content: userMessage(req.say, req.context, req.earlier) },
   ];
   const steps: AgentStep[] = [];
   const offered = req.offered;

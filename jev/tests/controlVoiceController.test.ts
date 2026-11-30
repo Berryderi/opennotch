@@ -10,6 +10,7 @@ import { SAMPLE_RATE } from "../src/core/voice";
 import type { Logger } from "../src/core/log";
 import { appSlots, readSlot, type AgentSlots, type RunnerSlots } from "../src/control/agentRunner";
 import { readingMs } from "../src/core/agent/describe";
+import { FOLLOW_UP_MS } from "../src/core/agent/followUp";
 import type { BrainTurn, ToolBrain } from "../src/core/agent/loop";
 import { VoiceController, type VoiceBrain, type VoiceControllerDeps, type VoiceOverlayPort, type VoiceOverlayRole } from "../src/control/voiceController";
 
@@ -783,6 +784,70 @@ describe("the PC agent (setting on)", () => {
     await settle();
     expect(r.overlays[0]!.pill()).toBe("Nothing to repeat yet");
     expect(r.brainCalls.ask).toEqual([]);
+  });
+
+  it("a question the agent asks stays on screen as 'Jev asked: ...', and the next phrase goes to the agent, not the planner (issue #27)", async () => {
+    const ASK = "Which one? 1 Folder: projects, 2 Sample Desktop Apps";
+    const r = rig({ brain: refuses, agent: { turns: [answer(ASK), answer("Done.")] } });
+    await r.start();
+    await r.say("get my project up for me");
+    await settle();
+    expect(r.brainCalls.ask).toHaveLength(1);
+    expect(r.overlays[0]!.pill()).toBe(`Jev asked: ${ASK}`);
+    r.timers.advance(readingMs(`Jev asked: ${ASK}`) + 1000);
+    expect(r.overlays[0]!.pill()).toBe(`Jev asked: ${ASK}`); // still waiting for the answer
+    await r.say("the second one");
+    await settle();
+    expect(r.brainCalls.ask).toHaveLength(1); // the planner never saw "the second one"
+    expect(r.agentCalls.next).toBe(2);
+    expect(r.events).toContainEqual({ level: "info", event: "voice_agent_follow_up", data: { steps: 0 } });
+  });
+
+  it("the question goes away when its time is up: the next phrase takes the usual path", async () => {
+    const ASK = "Which file did you mean?";
+    const r = rig({ brain: refuses, agent: { turns: [answer(ASK)] } });
+    await r.start();
+    await r.say("get my project up for me");
+    await settle();
+    r.timers.advance(FOLLOW_UP_MS + 1000);
+    expect(r.overlays[0]!.pill()).toBe("Listening · say help");
+    await r.say("the second one");
+    await settle();
+    expect(r.brainCalls.ask).toHaveLength(2); // the planner first, as for any new phrase
+    expect(r.events.some((e) => e.event === "voice_agent_follow_up")).toBe(false);
+  });
+
+  it("'never mind' while a question is waiting drops it: the next phrase takes the usual path", async () => {
+    const ASK = "Which file did you mean?";
+    const r = rig({ brain: refuses, agent: { turns: [answer(ASK)] } });
+    await r.start();
+    await r.say("get my project up for me");
+    await settle();
+    expect(r.overlays[0]!.pill()).toBe(`Jev asked: ${ASK}`); // the question is waiting, well inside its minute
+    await r.say("never mind");
+    await settle();
+    expect(r.overlays[0]!.pill()).not.toBe(`Jev asked: ${ASK}`);
+    await r.say("the first one");
+    await settle();
+    expect(r.brainCalls.ask).toHaveLength(2); // the planner saw it: it was not taken as the answer
+    expect(r.events.some((e) => e.event === "voice_agent_follow_up")).toBe(false);
+  });
+
+  it("a command the grammar reads runs as always while a question waits, and drops the question (review round 1)", async () => {
+    const ASK = "Which folder did you mean?";
+    const r = rig({ brain: refuses, agent: { turns: [answer(ASK)] } });
+    await r.start();
+    await r.say("get my project up for me");
+    await settle();
+    const turns = r.agentCalls.next;
+    await r.say("open spotify");
+    await settle();
+    expect(r.opened).toEqual(["spotify"]);
+    expect(r.agentCalls.next).toBe(turns); // not sent to the model
+    await r.say("the first one");
+    await settle();
+    expect(r.brainCalls.ask).toHaveLength(2); // a fresh phrase, through the planner
+    expect(r.events.some((e) => e.event === "voice_agent_follow_up")).toBe(false);
   });
 
   it("grammar commands and plans the planner can make never reach the agent", async () => {

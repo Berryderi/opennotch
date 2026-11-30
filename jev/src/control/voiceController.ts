@@ -719,6 +719,15 @@ export class VoiceController {
       this.startAgent(s, s.agent, text, true);
       return;
     }
+    if (s.agent && !repeat && parsed === null && s.agent.asking !== null) {
+      // The agent asked something (issue #27): a phrase the grammar can't read goes to it with that question, and the
+      // model tells an answer ("the second one") from a new request. The planner would read "the second one" on its own.
+      this.startAgent(s, s.agent, text);
+      return;
+    }
+    // A command the grammar reads ("type hello", "open spotify") runs as always, and the owner has moved on: the
+    // question is dropped, so a later phrase is not taken as its answer (review round 1).
+    if (parsed !== null) s.agent?.forget();
     if (parsed?.kind === "steps") {
       if (parsed.steps.some((step) => step.op === "type" && typedPlaceholder(step.text))) {
         // "type my name": the words stand for text the user did not say, and only said words are ever typed.
@@ -813,6 +822,8 @@ export class VoiceController {
         }
         s.seq++;
         s.planning = false;
+        // "Never mind" also drops a question the agent asked: the next phrase is a new request.
+        s.agent?.forget();
         const wasBusy = s.executor.busy || (s.agent?.busy ?? false);
         // The agent says "Stopped" (and what ran before) itself.
         s.agent?.stop("voice");
@@ -999,6 +1010,9 @@ export class VoiceController {
     if (agent && s.agent?.awaitingConfirm) return pillOf(agent);
     if (s.message) return { text: s.message.text, tone: s.message.tone, ...(s.message.long ? { long: true } : {}) };
     if (agent) return pillOf(agent);
+    // The agent's question stays until it is answered or its time is up (issue #27).
+    const asking = s.agent?.askingText ?? null;
+    if (asking !== null) return pillOf({ text: asking, tone: "info", long: true });
     return { text: !s.listening ? DOWNLOADING_PILL : s.micOn ? LISTENING_PILL : PHONE_ONLY_PILL, tone: "idle" };
   }
 
