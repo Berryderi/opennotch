@@ -406,6 +406,14 @@ function pillFor(
       break;
   }
   const prefix = "Done: ";
+  const answer = oneLine(result.answer ?? "");
+  if (answer !== "" && steps.some((s) => s.status === "ran" && s.call?.name === "run_command")) {
+    // A command's output is the point ("1 of 2 tests failed"): the model's reading of it leads, and what ran still
+    // follows, cut to the room left (the confirm already showed the exact command line).
+    const said = cutAtWord(answer, Math.floor(MAX_LONG_PILL_CHARS / 2));
+    const done = ranList(steps, MAX_LONG_PILL_CHARS - said.length - RAN_JOIN.length - prefix.length);
+    return { text: `${said}${RAN_JOIN}${prefix}${done}`, tone: "ok", long: true };
+  }
   const ran = ranList(steps, MAX_LONG_PILL_CHARS - prefix.length);
   if (ran !== "") return { text: `${prefix}${ran}`, tone: "ok", long: true };
   const tried = steps.filter(isAction);
@@ -414,7 +422,6 @@ function pillFor(
     if (declined.length === 0) return { text: "That didn't work, so nothing was changed", tone: "warn", long: false };
     return { text: declineText(opts.declined ?? "no", declined.at(-1)!.call!.name), tone: "info", long: false };
   }
-  const answer = oneLine(result.answer ?? "");
   if (answer === "") return { text: REFUSALS.not_understood, tone: "warn", long: false };
   return { text: cutAtWord(answer, MAX_LONG_PILL_CHARS), tone: "ok", long: true };
 }

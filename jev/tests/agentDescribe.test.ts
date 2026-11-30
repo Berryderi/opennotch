@@ -147,6 +147,21 @@ describe("resultPill: what actually ran, never the model's claim", () => {
     expect(pill.tone).toBe("ok");
   });
 
+  // Live run 2026-11-30: after "Run the tests" ran npm test, the phone got only "Done: … Run this command: …" and never
+  // heard that a test failed. A command's output is the point, so the model's reading of it leads; what ran follows.
+  it("a command that ran: the answer leads, then what ran, all within the long pill", () => {
+    const cmd = "Set-Location \"D:\\demo-app\"; npm test";
+    const steps = [ran(call("focus_window", { window: "demo-app tests" })), ran(call("run_command", { command: cmd, why: "run the tests" }))];
+    const answer = "The tests ran: 1 of 2 failed. adds two numbers expected 4 but got 5.";
+    const pill = resultPill({ outcome: "answered", answer, steps });
+    expect(pill.text.startsWith(answer)).toBe(true);
+    expect(pill.text).toContain(`Done: Bring “demo-app tests” to the front · Run this command: ${cmd}`);
+    expect(pill).toMatchObject({ tone: "ok", long: true });
+    const long = resultPill({ outcome: "answered", answer: "word ".repeat(200), steps }).text;
+    expect(long.length).toBeLessThanOrEqual(MAX_LONG_PILL_CHARS);
+    expect(long).toContain("Done: ");
+  });
+
   it("several actions are listed in order; reads among them are left out", () => {
     const steps = [ran(call("open", { what: "Notepad" })), ran(call("list_windows")), ran(call("type_text", { text: "hello" }))];
     expect(resultPill({ outcome: "answered", answer: "ok", steps }).text).toBe("Done: Open “Notepad” · Type “hello”");
