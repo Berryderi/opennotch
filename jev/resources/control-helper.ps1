@@ -12,7 +12,8 @@
 #   <id> click <x> <y> left|right|double <hwnd>   move the pointer there, then press, only while <hwnd> is at the point
 #   <id> clickhere left|right|double   press where the pointer is
 #   <id> scroll <x> <y> <notches>      or "scroll - <notches>": turn the wheel (+ is up), at (x, y) or where it is
-#   <id> type <base64-utf8> <hwnd>     type text into the window, only while <hwnd> is in front
+#   <id> type <base64-utf8> <hwnd>     type text into the window, only while <hwnd> is in front (a classic console
+#                                      gets real keys on its own layout, every other window Unicode characters)
 #   <id> keys <chord> <hwnd>|-         press a chord from the allowlist below
 #   <id> focus <hwnd>                  bring a window to the front
 #   <id> winop <hwnd> close|minimize|maximize|restore
@@ -33,7 +34,8 @@
 # window titles and process names (each cut to 80 characters) so the launcher can find what the user named. They
 # stay in the launcher's memory. Every string in a reply is escaped to ASCII (\uXXXX outside 0x20-0x7E).
 # Input goes only through SetCursorPos, SendInput, SetForegroundWindow, ShowWindow, SetWindowPos and
-# PostMessage(WM_CLOSE); nothing is written into another process's memory. Settings change only through Core Audio,
+# PostMessage(WM_CLOSE) (AttachThreadInput only for a moment, to read a console's Caps Lock before typing into it);
+# nothing is written into another process's memory. Settings change only through Core Audio,
 # WMI brightness and the user's own Personalize key; files only through SHFileOperation (undo on) and MoveFileEx. It refuses a window of a higher
 # integrity level (an admin window), its own process and the launcher's, and a password box.
 # Usage: powershell -NoProfile -ExecutionPolicy Bypass -File control-helper.ps1 <launcher pid>
@@ -1057,14 +1059,130 @@ public static class ControlHelper {
     IntPtr w = Handle64(a[3]);
     if (text.Length == 0 || text.Length > MAX_TYPE_CHARS) return Fail(id, "bad");
     foreach (char c in text) if (c < 0x20 || (c >= 0x7F && c <= 0x9F)) return Fail(id, "bad");
+    // A classic console (conhost) drops Unicode packets, so it gets real keys when every character has one.
+    bool capsUnknown = false;
+    INPUT[] consoleKeys = IsConsole(w) ? ConsoleTyping(w, text, out capsUnknown) : null;
+    if (capsUnknown || (consoleKeys != null && ModifierHeld())) return Fail(id, "blocked");
     string refused = Refuse(w, false) ?? InputBlock(w);
     if (refused != null) return Fail(id, refused);
+    if (consoleKeys != null) return Send(id, consoleKeys);
     INPUT[] inputs = new INPUT[text.Length * 2];
     for (int k = 0; k < text.Length; k++) {
       inputs[2 * k] = Key(0, text[k], KEYEVENTF_UNICODE);
       inputs[2 * k + 1] = Key(0, text[k], KEYEVENTF_UNICODE | KEYEVENTF_KEYUP);
     }
     return Send(id, inputs);
+  }
+
+  // ---------- typing into a classic console ----------
+  // conhost (Windows PowerShell 5.1, cmd) mishandles KEYEVENTF_UNICODE input (VK_PACKET; microsoft/terminal#12977),
+  // so there each character goes as the real key that types it on the console's own keyboard layout, with Shift
+  // around it when needed. All or nothing: if any character has no such key, the whole string goes the Unicode way,
+  // so nothing is ever typed twice. Windows Terminal and every other window keep the Unicode path.
+
+  [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint thread);
+  [DllImport("user32.dll", EntryPoint = "VkKeyScanExW", CharSet = CharSet.Unicode)] static extern short VkKeyScanEx(char c, IntPtr layout);
+  [DllImport("user32.dll", EntryPoint = "MapVirtualKeyExW")] static extern uint MapVirtualKeyEx(uint code, uint mapType, IntPtr layout);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ToUnicodeEx(uint vk, uint scan, byte[] state, [Out, MarshalAs(UnmanagedType.LPArray)] char[] text, int size, uint flags, IntPtr layout);
+  [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
+  [DllImport("user32.dll")] static extern short GetKeyState(int vk);
+  const string CONSOLE_CLASS = "ConsoleWindowClass";
+  const ushort VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_CAPITAL = 0x14, VK_LWIN = 0x5B, VK_RWIN = 0x5C;
+  const uint MAPVK_VK_TO_VSC = 0;
+  // ToUnicodeEx flag (Windows 10 1607+): only look, leave the keyboard state (a pending dead key) as it is.
+  const uint TOUNICODE_KEEP_STATE = 0x4;
+  // VkKeyScanEx's high byte: 1 is Shift. Anything else (Ctrl, Alt, AltGr, kana keys) is not typed as keys.
+  const int SCAN_SHIFT = 1;
+  // In a ConsoleKeys entry: the low byte is the virtual key, this bit says Shift is held around it.
+  const int CONSOLE_SHIFT = 0x100;
+
+  static bool IsConsole(IntPtr w) {
+    StringBuilder cls = new StringBuilder(64);
+    return GetClassName(w, cls, cls.Capacity) > 0 && cls.ToString() == CONSOLE_CLASS;
+  }
+
+  // Ctrl, Alt or Win held on the real keyboard would turn the keys into shortcuts; a held Shift would change them
+  // ("123" typed as "!@#").
+  static bool ModifierHeld() {
+    foreach (int vk in new int[] { VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN })
+      if ((GetAsyncKeyState(vk) & 0x8000) != 0) return true;
+    return false;
+  }
+
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint attach, uint to, bool on);
+  [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+
+  // Caps Lock as the console's own thread sees it. GetKeyState answers for the calling thread's input state, which
+  // for this helper can be stale, so the helper shares the console thread's input state just long enough to read it.
+  // False when that can't be done: the caller then refuses rather than guess.
+  static bool ConsoleCapsLock(uint thread, out bool on) {
+    on = false;
+    uint own = GetCurrentThreadId();
+    if (thread == 0 || thread == own || !AttachThreadInput(own, thread, true)) return false;
+    try { on = (GetKeyState(VK_CAPITAL) & 1) != 0; }
+    finally { AttachThreadInput(own, thread, false); }
+    return true;
+  }
+
+  // The real keys for `text` on the console window's layout, or null when some character has none. `capsUnknown`
+  // is set when the console's Caps Lock could not be read (nothing may be typed then).
+  static INPUT[] ConsoleTyping(IntPtr w, string text, out bool capsUnknown) {
+    uint pid;
+    uint thread = GetWindowThreadProcessId(w, out pid);
+    IntPtr layout = GetKeyboardLayout(thread);
+    bool capsLock;
+    capsUnknown = !ConsoleCapsLock(thread, out capsLock);
+    if (capsUnknown) return null;
+    int[] keys = ConsoleKeys(text, c => VkKeyScanEx(c, layout), (vk, shift) => TypedBy(vk, shift, capsLock, layout), capsLock);
+    return keys == null ? null : ConsoleInputs(keys, layout);
+  }
+
+  // Pure: one entry per character (virtual key | CONSOLE_SHIFT), or null if any character can't be typed as a key.
+  // `keyOf` is VkKeyScanEx (low byte the key, high byte the shift state, -1 for none); `typed` says which character
+  // a key gives with or without Shift (and the current Caps Lock), '\0' for none or a dead key. A character counts
+  // only with no modifier or Shift alone, and only if its key gives back exactly that character. Caps Lock on flips
+  // Shift for letters, so "npm" is not typed as "NPM".
+  static int[] ConsoleKeys(string text, Func<char, short> keyOf, Func<ushort, bool, char> typed, bool capsLock) {
+    int[] keys = new int[text.Length];
+    for (int k = 0; k < text.Length; k++) {
+      char c = text[k];
+      short scan = keyOf(c);
+      if (scan == -1) return null;
+      int mods = (scan >> 8) & 0xFF;
+      if (mods != 0 && mods != SCAN_SHIFT) return null;
+      ushort vk = (ushort)(scan & 0xFF);
+      bool shift = mods == SCAN_SHIFT;
+      if (capsLock && Char.ToUpperInvariant(c) != Char.ToLowerInvariant(c)) shift = !shift;
+      if (typed(vk, shift) != c) return null;
+      keys[k] = vk | (shift ? CONSOLE_SHIFT : 0);
+    }
+    return keys;
+  }
+
+  // The character one key gives on `layout` with this Shift and Caps Lock state; '\0' for none, several or a dead key.
+  static char TypedBy(ushort vk, bool shift, bool capsLock, IntPtr layout) {
+    byte[] state = new byte[256];
+    if (shift) state[VK_SHIFT] = 0x80;
+    if (capsLock) state[VK_CAPITAL] = 0x01;
+    char[] buffer = new char[8];
+    int n = ToUnicodeEx(vk, MapVirtualKeyEx(vk, MAPVK_VK_TO_VSC, layout), state, buffer, buffer.Length, TOUNICODE_KEEP_STATE, layout);
+    return n == 1 ? buffer[0] : '\0';
+  }
+
+  // Each key down and up (the same builder Enter uses), with Shift down before and up after a shifted one.
+  static INPUT[] ConsoleInputs(int[] keys, IntPtr layout) {
+    ushort shiftScan = (ushort)MapVirtualKeyEx(VK_SHIFT, MAPVK_VK_TO_VSC, layout);
+    List<INPUT> inputs = new List<INPUT>();
+    foreach (int key in keys) {
+      ushort vk = (ushort)(key & 0xFF);
+      ushort scan = (ushort)MapVirtualKeyEx(vk, MAPVK_VK_TO_VSC, layout);
+      bool shift = (key & CONSOLE_SHIFT) != 0;
+      if (shift) inputs.Add(Key(VK_SHIFT, shiftScan, 0));
+      inputs.Add(Key(vk, scan, 0));
+      inputs.Add(Key(vk, scan, KEYEVENTF_KEYUP));
+      if (shift) inputs.Add(Key(VK_SHIFT, shiftScan, KEYEVENTF_KEYUP));
+    }
+    return inputs.ToArray();
   }
 
   // "keys <chord> <hwnd>|-": a chord from the allowlist; "-" skips the which-window check, not the others.
