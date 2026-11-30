@@ -14,6 +14,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Jev (merged from jev-launcher) has its own checks: npm run jev:typecheck and npm run jev:test.
+    "jev/**",
   ]),
 ]);
 
