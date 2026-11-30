@@ -8,7 +8,10 @@ export type DeskStatus = {
   engine?: "mac" | "jev"; // who answers the clips: VoiceOS on the Mac (default) or jev on the PC
   hostOnline: boolean; phoneOnline: boolean; fps: number;
   lastFrameAt: number | null; lastSayAt: number | null; lastPlayedAt: number | null; lastReplyAt: number | null; // epoch ms
+  screens?: DeskScreen[]; // the computer's monitors, left to right (desktop app); missing or empty = one screen
+  screen?: number; // the one the phone looks at
 };
+export type DeskScreen = { label: string; width: number; height: number };
 export type DeskFrame = { seq: number; blob: Blob };
 export type DeskClip = { id: number; blob: Blob; type: string; at?: number | null }; // at = when the phone sent it (server clock)
 /** VoiceOS's spoken answer recorded on the Mac; sayId = the phone clip it answers (null if unknown). */
@@ -95,6 +98,16 @@ export async function nextReply(code: string, after: number, signal?: AbortSigna
     if (typeof text === "string") reply.text = text;
   }
   return reply;
+}
+
+/** Host (desktop app): its monitors, left to right. Only the computer itself may send this. */
+export async function postScreens(code: string, screens: DeskScreen[]): Promise<{ screens: DeskScreen[]; screen: number }> {
+  return (await call("/api/desk/screens", code, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ screens }) })).json();
+}
+
+/** Phone: show monitor `index` (0 = the leftmost). The host switches what it streams. */
+export async function chooseScreen(code: string, index: number): Promise<{ screen: number }> {
+  return (await call("/api/desk/screen", code, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ index }) })).json();
 }
 
 /** Phone: the text reply `id` in the computer's friendly voice (a WAV), or null when it has none (use the phone's own). */

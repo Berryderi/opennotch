@@ -90,6 +90,17 @@ Turn-based, about 2 s behind. No system-audio capture.
 
 Automated check (this laptop, no Mac needed): `node scripts/desk-e2e.mjs` (see the top of that file).
 
+## Desktop app (Windows): every monitor, no browser tab
+The PC side as its own app: it runs the PocketNotch server, shares the screen by itself (no Chrome picker), lists every
+monitor left to right, and the phone swipes between them (or taps 1 2 3). It lives in the tray and starts with Windows
+(tray menu: Start with Windows). The phone side is the same /desk page.
+
+1. Once, and after each update: `npm ci`, `node node_modules/electron/install.js` (Electron 44.4.5's program files, checked against its own checksums), `npm run app:build`.
+2. `npm run app`. The window shows the code; closing it keeps PocketNotch in the tray (Quit is in the tray menu).
+3. Phone: as in steps 3 and 5 below (`tailscale serve --bg --https=8443 3000`, then the :8443/desk link).
+
+Jev must have its bridge on (step 1 below). Settings and logs: %APPDATA%\pocketnotch (`POCKETNOTCH_USER_DATA` for another folder, `POCKETNOTCH_PORT` for another port).
+
 ## PC + jev-launcher (instead of Mac + VoiceOS)
 The same phone and screen, but the PC runs jev-launcher: each clip goes to jev's local bridge, and jev's text answer comes
 back to the phone as a caption that the phone speaks. No BlackHole, no mic recording, no clip playback.

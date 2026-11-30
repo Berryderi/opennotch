@@ -1,0 +1,237 @@
+// PocketNotch desktop app (Windows first; Andrei, 2026-11-29: "make pocketnotch a whole desktop app ... work on however
+// many monitors the user has"). It runs the PocketNotch server itself, shows the PC page (/desk/host?engine=jev) in its
+// own window, gives that page every monitor (no Chrome picker) and lives in the tray, starting with Windows.
+//   npm run app:build   once (and after updates), then   npm run app
+// The phone side is unchanged: the /desk web page, reached through `tailscale serve` as before.
+"use strict";
+const { app, BrowserWindow, Menu, Tray, desktopCapturer, dialog, ipcMain, nativeImage, screen, session, shell } = require("electron");
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const ROOT = path.join(__dirname, "..");
+const PORT = Number(process.env.POCKETNOTCH_PORT) || 3000;
+const ORIGIN = `http://127.0.0.1:${PORT}`;
+const HOST_URL = `${ORIGIN}/desk/host?engine=jev`;
+const HIDDEN_FLAG = "--hidden"; // started with Windows: stay in the tray
+const SERVER_WAIT_MS = 60_000;
+const SERVER_POLL_MS = 300;
+const TRAY_ICON_SIZE = 32;
+const TRAY_DISC_RADIUS = 13;
+const ACCENT = [0x7d, 0x7a, 0x4f]; // the app's olive
+
+// POCKETNOTCH_USER_DATA: another settings/log folder (a second copy, or a test run that must not touch the real one).
+if (process.env.POCKETNOTCH_USER_DATA) app.setPath("userData", process.env.POCKETNOTCH_USER_DATA);
+
+let win = null;
+let tray = null;
+let server = null;
+let quitting = false;
+
+// ---- structured log (userData/pocketnotch.log): events and counts, never page content or the pairing code
+function log(event, data = {}) {
+  try {
+    fs.appendFileSync(path.join(app.getPath("userData"), "pocketnotch.log"), `${JSON.stringify({ at: new Date().toISOString(), event, ...data })}\n`);
+  } catch {
+    /* logging must never take the app down */
+  }
+}
+
+// ---- settings (userData/settings.json): only "start with Windows"
+function settingsFile() {
+  return path.join(app.getPath("userData"), "settings.json");
+}
+function readSettings() {
+  try {
+    return JSON.parse(fs.readFileSync(settingsFile(), "utf8"));
+  } catch {
+    return {};
+  }
+}
+function setStartWithWindows(on) {
+  // Unpackaged (npm run app): Windows starts electron.exe with this folder, hidden in the tray.
+  app.setLoginItemSettings({ openAtLogin: on, path: process.execPath, args: [ROOT, HIDDEN_FLAG] });
+  fs.writeFileSync(settingsFile(), JSON.stringify({ ...readSettings(), startWithWindows: on }, null, 2));
+  log("start_with_windows", { on });
+}
+
+// ---- the server: `next start` on 127.0.0.1 with Electron's own Node (no separate Node install needed)
+async function serverAnswers() {
+  try {
+    // POST without a code: 401 means this is a PocketNotch new enough to know about monitors (404 = an older one).
+    const res = await fetch(`${ORIGIN}/api/desk/screens`, { method: "POST", signal: AbortSignal.timeout(2000) });
+    return res.status;
+  } catch {
+    return 0;
+  }
+}
+
+async function startServer() {
+  const already = await serverAnswers();
+  if (already === 401) {
+    log("server_reused", { port: PORT });
+    return true;
+  }
+  if (already !== 0) {
+    log("server_port_taken", { port: PORT, status: already });
+    dialog.showErrorBox("PocketNotch", `Port ${PORT} is used by another program (maybe an older PocketNotch, or npm run demo). Close it, then start PocketNotch again.`);
+    return false;
+  }
+  if (!fs.existsSync(path.join(ROOT, ".next", "BUILD_ID"))) {
+    dialog.showErrorBox("PocketNotch", "PocketNotch isn't built yet. Run: npm run app:build");
+    return false;
+  }
+  const out = fs.openSync(path.join(app.getPath("userData"), "server.log"), "a");
+  server = spawn(process.execPath, [path.join(ROOT, "node_modules", "next", "dist", "bin", "next"), "start", "-p", String(PORT), "-H", "127.0.0.1"], {
+    cwd: ROOT,
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", NODE_ENV: "production" },
+    stdio: ["ignore", out, out],
+    windowsHide: true,
+  });
+  server.on("exit", (code) => {
+    log("server_exit", { code });
+    server = null;
+    if (!quitting) dialog.showErrorBox("PocketNotch", "The PocketNotch server stopped. Start PocketNotch again.");
+  });
+  const until = Date.now() + SERVER_WAIT_MS;
+  while (Date.now() < until) {
+    if ((await serverAnswers()) === 401) {
+      log("server_ready", { port: PORT });
+      return true;
+    }
+    await new Promise((r) => setTimeout(r, SERVER_POLL_MS));
+  }
+  log("server_timeout", { port: PORT });
+  dialog.showErrorBox("PocketNotch", "The PocketNotch server didn't start in time.");
+  return false;
+}
+
+// ---- monitors, left to right as they sit on the desk (the phone swipes through them in this order)
+async function listScreens() {
+  const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 0, height: 0 } });
+  const displays = screen.getAllDisplays();
+  const primary = screen.getPrimaryDisplay().id;
+  const rows = sources
+    .map((s) => ({ source: s, display: displays.find((d) => String(d.id) === s.display_id) }))
+    .filter((r) => r.display)
+    .sort((a, b) => a.display.bounds.x - b.display.bounds.x || a.display.bounds.y - b.display.bounds.y);
+  // A capture source without a matching display (rare) still gets listed, after the known ones.
+  for (const s of sources) if (!rows.some((r) => r.source.id === s.id)) rows.push({ source: s, display: null });
+  return rows.map(({ source, display }, i) => ({
+    id: source.id,
+    label: `Monitor ${i + 1}${display && display.id === primary ? " (main)" : ""}`,
+    width: display ? Math.round(display.bounds.width * display.scaleFactor) : 1920,
+    height: display ? Math.round(display.bounds.height * display.scaleFactor) : 1080,
+  }));
+}
+
+const fromOurPage = (url) => {
+  try {
+    return new URL(url).origin === ORIGIN;
+  } catch {
+    return false;
+  }
+};
+
+// ---- window and tray
+function showWindow() {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+function createWindow(hidden) {
+  win = new BrowserWindow({
+    width: 1100,
+    height: 760,
+    show: false,
+    title: "PocketNotch",
+    backgroundColor: "#f3efe6",
+    autoHideMenuBar: true,
+    webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, nodeIntegration: false },
+  });
+  // Only our own pages load in the window; https links open in the normal browser; nothing else opens.
+  win.webContents.on("will-navigate", (e, url) => {
+    if (fromOurPage(url)) return;
+    e.preventDefault();
+    if (url.startsWith("https://")) void shell.openExternal(url);
+  });
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith("https://")) void shell.openExternal(url);
+    return { action: "deny" };
+  });
+  // Closing the window keeps PocketNotch running in the tray (the phone stays connected); Quit is in the tray menu.
+  win.on("close", (e) => {
+    if (quitting) return;
+    e.preventDefault();
+    win.hide();
+  });
+  win.once("ready-to-show", () => {
+    if (!hidden) win.show();
+  });
+  void win.loadURL(HOST_URL);
+}
+
+function trayIcon() {
+  const centre = (TRAY_ICON_SIZE - 1) / 2;
+  const pixels = Buffer.alloc(TRAY_ICON_SIZE * TRAY_ICON_SIZE * 4);
+  for (let y = 0; y < TRAY_ICON_SIZE; y++) {
+    for (let x = 0; x < TRAY_ICON_SIZE; x++) {
+      const d = Math.hypot(x - centre, y - centre);
+      const alpha = Math.max(0, Math.min(1, TRAY_DISC_RADIUS + 0.5 - d)); // a soft edge
+      const i = (y * TRAY_ICON_SIZE + x) * 4; // BGRA
+      pixels[i] = ACCENT[2];
+      pixels[i + 1] = ACCENT[1];
+      pixels[i + 2] = ACCENT[0];
+      pixels[i + 3] = Math.round(alpha * 255);
+    }
+  }
+  return nativeImage.createFromBitmap(pixels, { width: TRAY_ICON_SIZE, height: TRAY_ICON_SIZE });
+}
+
+function buildTray() {
+  tray = new Tray(trayIcon());
+  tray.setToolTip("PocketNotch");
+  const menu = () =>
+    Menu.buildFromTemplate([
+      { label: "Open PocketNotch", click: showWindow },
+      { label: "Start with Windows", type: "checkbox", checked: app.getLoginItemSettings({ path: process.execPath, args: [ROOT, HIDDEN_FLAG] }).openAtLogin, click: (item) => setStartWithWindows(item.checked) },
+      { type: "separator" },
+      { label: "Quit PocketNotch", click: () => app.quit() },
+    ]);
+  tray.setContextMenu(menu());
+  tray.on("right-click", () => tray.setContextMenu(menu()));
+  tray.on("click", showWindow);
+}
+
+// ---- start
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on("second-instance", showWindow);
+  app.whenReady().then(async () => {
+    log("app_start", { version: app.getVersion(), electron: process.versions.electron });
+    // The PC page in jev mode only captures screens (no microphone, no clip playback): allow capture for our page only.
+    session.defaultSession.setPermissionRequestHandler((wc, permission, done, details) => done(permission === "media" && fromOurPage(details.requestingUrl)));
+    session.defaultSession.setPermissionCheckHandler((wc, permission, origin) => permission === "media" && fromOurPage(origin));
+    ipcMain.handle("pocketnotch:screens", async (e) => {
+      if (!fromOurPage(e.senderFrame?.url ?? "")) throw new Error("not allowed");
+      const list = await listScreens();
+      log("screens_listed", { count: list.length });
+      return list;
+    });
+    if (readSettings().startWithWindows === undefined) setStartWithWindows(true); // first run: on, like jev-launcher
+    if (!(await startServer())) return app.quit();
+    buildTray();
+    createWindow(process.argv.includes(HIDDEN_FLAG));
+  });
+  app.on("window-all-closed", () => {
+    /* stays in the tray */
+  });
+  app.on("before-quit", () => {
+    quitting = true;
+    if (server) server.kill();
+    log("app_quit");
+  });
+}

@@ -8,10 +8,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useSearchParams } from "next/navigation";
 import { Button, Stage } from "@/components/ui";
-import { DESK_CODE_HEADER, DeskError, createSession, jevHealth, markPlayed, nextSay, postFrame, postJev, postReply, postReplyText, status as getStatus } from "@/lib/desk/client";
+import { DESK_CODE_HEADER, DeskError, createSession, jevHealth, markPlayed, nextSay, postFrame, postJev, postReply, postReplyText, postScreens, status as getStatus } from "@/lib/desk/client";
 import type { DeskClip, DeskStatus } from "@/lib/desk/client";
 import { JEV_WORKING_TEXT, fitReplyText, jevReplyText } from "@/lib/desk/jev";
 import { clipToWav16k } from "@/lib/desk/jevAudio";
+import { clampScreen } from "@/lib/desk/screens";
+import { captureAppScreen, desktopApi, type DesktopApi } from "./desktopCapture";
 import { autoOutput, parseHostParams, parsePredelay, playsAudio, showsScreen } from "./hostParams";
 import { dbToAmplitude, noiseWav, parseNoiseDb } from "./noise";
 import type { HostRole } from "./hostParams";
@@ -129,6 +131,14 @@ export default function DeskHost() {
   const predelayRef = useRef(0); // ?predelay=, read by the clip loop
   const streamRef = useRef<MediaStream | null>(null);
   const sharingRef = useRef(false);
+  // Each stream gets a turn: an older stream's frame loop and 'ended' event then do nothing (switching monitors).
+  const genRef = useRef(0);
+  // Desktop app: the monitor streamed now, the one the phone wants, and whether a switch is under way.
+  const screenRef = useRef(0);
+  const wantRef = useRef(0);
+  const switchingRef = useRef(false);
+  const autoStarted = useRef(false);
+  const [monitor, setMonitor] = useState<{ index: number; count: number } | null>(null);
   const listenAbort = useRef<AbortController | null>(null);
   const retryRef = useRef<((choice: RetryChoice) => void) | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -609,13 +619,21 @@ export default function DeskHost() {
     if (jevRole) startJev();
   }
 
+  // Desktop app: start by itself (screen + jev) once the session exists; there is no picker to click through.
+  useEffect(() => {
+    if (!code || autoStarted.current || !desktopApi()) return;
+    autoStarted.current = true;
+    startAll();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per session; startAll reads the latest state itself
+  }, [code]);
+
   function testSpeech() {
     if (!("speechSynthesis" in window)) return setAudioError("This browser cannot speak.");
     window.speechSynthesis.speak(new SpeechSynthesisUtterance("Open the calculator"));
   }
 
   // ---- screen frames: at most MAX_FPS, one upload in flight, drawn only once the video has a size.
-  const frameLoop = useCallback(async (video: HTMLVideoElement, track: MediaStreamTrack) => {
+  const frameLoop = useCallback(async (video: HTMLVideoElement, track: MediaStreamTrack, gen: number) => {
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d");
     if (!ctx) {
@@ -629,7 +647,7 @@ export default function DeskHost() {
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
       return toJpeg(canvas, quality);
     };
-    while (sharingRef.current && track.readyState === "live") {
+    while (sharingRef.current && genRef.current === gen && track.readyState === "live") {
       const t0 = Date.now();
       const c = codeRef.current;
       try {
@@ -647,7 +665,7 @@ export default function DeskHost() {
         setFps(ft.length > 1 ? Math.round(((ft.length - 1) / ((ft[ft.length - 1] - ft[0]) / 1000)) * 10) / 10 : 0);
         setShareError(null);
       } catch (err) {
-        if (!sharingRef.current || track.readyState !== "live") break;
+        if (!sharingRef.current || genRef.current !== gen || track.readyState !== "live") break;
         setShareError(message(err));
         await sleep(RETRY_MS);
         continue;
@@ -656,15 +674,75 @@ export default function DeskHost() {
       if (wait > 0) await sleep(wait);
     }
     // The track can end without an 'ended' event (stopped from code): show it as stopped either way.
-    if (track.readyState !== "live" && sharingRef.current) {
+    if (track.readyState !== "live" && sharingRef.current && genRef.current === gen) {
       sharingRef.current = false;
       setShare("stopped");
       setFps(0);
     }
   }, []);
 
+  // A new stream (from the picker or the app): preview it and send its frames.
+  const showStream = useCallback(
+    async (stream: MediaStream) => {
+      const gen = ++genRef.current;
+      streamRef.current = stream;
+      const [track] = stream.getVideoTracks();
+      track.addEventListener("ended", () => {
+        if (genRef.current !== gen) return;
+        sharingRef.current = false;
+        streamRef.current = null;
+        setShare("stopped");
+        setFps(0);
+      });
+      const video = videoRef.current;
+      if (!video) return;
+      video.srcObject = stream;
+      await video.play().catch(() => undefined);
+      sharingRef.current = true;
+      setShare("on");
+      void frameLoop(video, track, gen);
+    },
+    [frameLoop],
+  );
+
+  // Desktop app: list the monitors (they may have changed), tell the server, stream monitor `want` without the picker.
+  // The old stream stops only once the new one runs, so the phone never sees a gap. A choice made meanwhile is next.
+  const shareAppScreen = useCallback(
+    async (app: DesktopApi, want: number) => {
+      if (switchingRef.current) return;
+      switchingRef.current = true;
+      try {
+        const list = await app.screens();
+        if (!list.length) throw new Error("The app found no monitors.");
+        const index = clampScreen(want, list.length);
+        const c = codeRef.current;
+        if (c) await postScreens(c, list.map(({ label, width, height }) => ({ label, width, height }))).catch(() => undefined);
+        const stream = await captureAppScreen(list[index].id, MAX_FPS);
+        const old = streamRef.current;
+        screenRef.current = index;
+        setMonitor({ index, count: list.length });
+        await showStream(stream);
+        old?.getTracks().forEach((t) => t.stop());
+        setShareError(null);
+      } catch (err) {
+        setShare((s) => (s === "on" ? s : "off"));
+        setShareError(message(err));
+      } finally {
+        switchingRef.current = false;
+      }
+      if (sharingRef.current && wantRef.current !== screenRef.current) void shareAppScreen(app, wantRef.current);
+    },
+    [showStream],
+  );
+
   function startSharing() {
     setShareError(null);
+    const app = desktopApi();
+    if (app) {
+      setShare("starting");
+      void shareAppScreen(app, wantRef.current);
+      return;
+    }
     if (!navigator.mediaDevices?.getDisplayMedia) {
       setShareError("This browser cannot share the screen. Use Chrome on the Mac.");
       return;
@@ -672,29 +750,23 @@ export default function DeskHost() {
     setShare("starting");
     // Called straight from the click (no await before it), so Chrome keeps the user gesture.
     navigator.mediaDevices.getDisplayMedia({ video: { frameRate: MAX_FPS }, audio: false }).then(
-      async (stream) => {
-        streamRef.current = stream;
-        const [track] = stream.getVideoTracks();
-        track.addEventListener("ended", () => {
-          sharingRef.current = false;
-          streamRef.current = null;
-          setShare("stopped");
-          setFps(0);
-        });
-        const video = videoRef.current;
-        if (!video) return;
-        video.srcObject = stream;
-        await video.play().catch(() => undefined);
-        sharingRef.current = true;
-        setShare("on");
-        void frameLoop(video, track);
-      },
+      (stream) => showStream(stream),
       (err: unknown) => {
         setShare("off");
         setShareError(err instanceof Error && err.name === "NotAllowedError" ? "Screen sharing was not allowed." : message(err));
       },
     );
   }
+
+  // Desktop app: the phone picked another monitor (status.screen): stream that one.
+  const wantScreen = stat?.screen;
+  useEffect(() => {
+    const app = desktopApi();
+    if (wantScreen === undefined) return;
+    wantRef.current = wantScreen;
+    if (!app || share !== "on" || wantScreen === screenRef.current) return;
+    void shareAppScreen(app, wantScreen);
+  }, [wantScreen, share, shareAppScreen]);
 
   function stopSharing() {
     sharingRef.current = false;
@@ -772,7 +844,7 @@ export default function DeskHost() {
               <li data-on={share === "on"}>
                 <span className="desk-dot" aria-hidden="true" />
                 <span className="desk-share__state" data-state={share}>
-                  {share === "on" ? `Screen: shared · ${Math.round(fps)} fps` : share === "starting" ? "Screen: pick the screen to share" : share === "stopped" ? "Screen: sharing stopped" : "Screen: not shared"}
+                  {share === "on" ? `Screen: shared${monitor && monitor.count > 1 ? ` · monitor ${monitor.index + 1} of ${monitor.count}` : ""} · ${Math.round(fps)} fps` : share === "starting" ? "Screen: pick the screen to share" : share === "stopped" ? "Screen: sharing stopped" : "Screen: not shared"}
                 </span>
                 {share === "stopped" || share === "off" ? (
                   <Button variant="secondary" onClick={startSharing}>{share === "stopped" ? "Share again" : "Start sharing the screen"}</Button>

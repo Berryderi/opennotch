@@ -1,6 +1,7 @@
 // Desk in-memory store: one singleton on globalThis, so it survives route-module reloads in dev and is shared by
 // every /api/desk/* handler in this server process. Nothing is written to disk: frames and clips live only in RAM.
 import { randomInt, timingSafeEqual } from "node:crypto";
+import { clampScreen, type Screen } from "./screens";
 
 export const MAX_FRAME_BYTES = 600 * 1024;
 export const MAX_SAY_BYTES = 3 * 1024 * 1024;
@@ -40,6 +41,8 @@ type DeskStore = {
   lastSayAt: number | null; lastPlayedAt: number | null; lastReplyAt: number | null;
   badCodes: number[];
   lockedUntil: number;
+  screens: Screen[]; // the computer's monitors, left to right (desktop app); empty = one screen, shared from a browser
+  screen: number; // the monitor the phone looks at (index into screens)
 };
 
 const g = globalThis as typeof globalThis & { __desk?: DeskStore };
@@ -48,6 +51,7 @@ function fresh(): DeskStore {
     code: null, engine: "mac", frame: null, frameTimes: [], clips: [], replies: [], nextReplyId: 1, nextSeq: 1, nextClipId: 1,
     frameWaiters: new Set(), sayWaiters: new Set(), replyWaiters: new Set(),
     hostSeen: 0, phoneSeen: 0, hostPolling: 0, phonePolling: 0, lastSayAt: null, lastPlayedAt: null, lastReplyAt: null, badCodes: [], lockedUntil: 0,
+    screens: [], screen: 0,
   };
 }
 export const desk: DeskStore = (g.__desk ??= fresh());
@@ -167,5 +171,18 @@ export function status(now = Date.now()) {
     lastSayAt: desk.lastSayAt,
     lastPlayedAt: desk.lastPlayedAt,
     lastReplyAt: desk.lastReplyAt,
+    screens: desk.screens,
+    screen: desk.screen,
   };
+}
+
+/** The host's monitor list (checked by cleanScreens); a chosen monitor that is gone becomes the last one. */
+export function setScreens(screens: Screen[]): void {
+  desk.screens = screens;
+  desk.screen = clampScreen(desk.screen, screens.length);
+}
+
+/** The phone picked monitor `index` (checked by screenIndex); the host sees it in the status and switches. */
+export function setScreen(index: number): void {
+  desk.screen = clampScreen(index, desk.screens.length);
 }

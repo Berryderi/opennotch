@@ -1,4 +1,4 @@
-// GET /api/desk/status -> {engine, hostOnline, phoneOnline, fps, lastFrameAt, lastSayAt, lastPlayedAt, lastReplyAt}
+// GET /api/desk/status -> {engine, hostOnline, phoneOnline, fps, lastFrameAt, lastSayAt, lastPlayedAt, lastReplyAt, screens, screen}
 import { json, requireCode } from "@/lib/desk/http";
 import { status } from "@/lib/desk/store";
 

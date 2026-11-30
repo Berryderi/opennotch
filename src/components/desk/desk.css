@@ -71,13 +71,18 @@ body:has(.desk) { background: #f3f0e8; color-scheme: light; overscroll-behavior:
 .desk-banner[data-link="offline"] .desk-banner__dot { background: var(--color-danger); }
 
 /* The Mac's screen: fit to width, the browser's own pinch-zoom and panning work here. */
-.desk-screen { flex: 1; min-height: 0; overflow: auto; display: flex; align-items: center; justify-content: center; background: var(--color-bg); touch-action: pan-x pan-y pinch-zoom; padding: 0; }
+.desk-screen { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; align-items: center; justify-content: center; background: var(--color-bg); touch-action: pan-x pan-y pinch-zoom; padding: 0; }
 /* #79 stage 2: the Mac picture sits in a window sized to the image (no black bands). Nothing animated, blurred or
    filtered over it, so the frame rate is untouched. */
 /* Revamp: the Mac screen is the hero, edge to edge, with only a hairline above and below. */
 .desk-frame { width: 100%; background: var(--color-surface); border-block: 1px solid var(--color-border); overflow: hidden; }
 .desk-screen__img { display: block; width: 100%; height: auto; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .desk-screen__empty { display: flex; flex-direction: column; gap: var(--space-2); max-width: 22rem; padding: var(--space-6) var(--space-5); text-align: center; }
+/* Several monitors (desktop app): 1 2 3 under the picture; the one shown is filled. Swiping the picture works too. */
+.desk-monitors { display: flex; gap: var(--space-2); margin-top: var(--space-3); }
+.desk-monitors__pick { min-width: 44px; min-height: 44px; padding: 0 var(--space-3); border: 1px solid var(--color-border-strong); border-radius: 999px; background: transparent; color: var(--color-text-muted); font: inherit; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; transition: background-color var(--motion-fast) var(--desk-ease), color var(--motion-fast) var(--desk-ease); }
+.desk-monitors__pick[aria-pressed="true"] { background: var(--color-accent); border-color: var(--color-accent); color: var(--color-on-accent); }
+.desk-monitors__pick:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 .desk-screen__wait { font-family: var(--font-display); font-size: 1.375rem; font-weight: 600; animation: desk-breathe 2.4s ease-in-out infinite; }
 
 /* ---- Talk ---- */

@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { DeskError, fetchSpeech, nextFrame, nextReply, postSay, status as getStatus } from "@/lib/desk/client";
+import { DeskError, chooseScreen, fetchSpeech, nextFrame, nextReply, postSay, status as getStatus } from "@/lib/desk/client";
+import { swipeTo } from "@/lib/desk/screens";
 import type { DeskStatus } from "@/lib/desk/client";
 import { replacesSpeech } from "@/lib/desk/jev";
 import { CODE_LEN, cleanCode, fmtTimer, fpsFrom, isOurReply, level as levelOf, linkState, macHeard, MAX_CLIP_MS, MIN_CLIP_MS, pickMime, silentWav } from "./deskLogic";
@@ -104,6 +105,9 @@ function PairScreen({ onPaired, notice }: { onPaired: (code: string) => void; no
     </main>
   );
 }
+
+/** A monitor the phone just picked is shown this long before the status must agree (the PC switches in about a second). */
+const PICK_HOLD_MS = 4_000;
 
 /* ---------------- Talk ---------------- */
 /** Inside the "Enable mic" tap: play a silent buffer through the AudioContext and a silent WAV through the reply
@@ -361,6 +365,8 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
   }, [code, expired]);
 
   const talk = useTalk(code, statusRef, expired);
+  const [picked, setPicked] = useState<{ index: number; at: number } | null>(null); // the monitor just tapped or swiped to
+  const swipeStart = useRef<{ x: number; y: number } | null>(null);
   const [answering, setAnswering] = useState(false);
   const [caption, setCaption] = useState<string | null>(null); // the latest text reply (jev)
   const { micReady, audioRef, sentIds } = talk;
@@ -429,6 +435,31 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
   const device = status?.engine === "jev" ? "PC" : "Mac"; // jev engine: the PC answers, not VoiceOS on the Mac
   const recording = talk.phase === "recording";
 
+  // Several monitors (desktop app): one at a time. A pick shows at once; the status catches up within a few seconds.
+  const screens = status?.screens ?? [];
+  const shown = picked && now - picked.at < PICK_HOLD_MS ? picked.index : (status?.screen ?? 0);
+  const pickScreen = (index: number) => {
+    if (index === shown || index < 0 || index >= screens.length) return;
+    setPicked({ index, at: now }); // the page clock (ticks with the status poll): close enough for a 4 s hold
+    chooseScreen(code, index).catch(() => setPicked(null));
+  };
+  const swipeProps =
+    screens.length > 1
+      ? {
+          onPointerDown: (e: React.PointerEvent) => {
+            swipeStart.current = { x: e.clientX, y: e.clientY };
+          },
+          onPointerUp: (e: React.PointerEvent) => {
+            const start = swipeStart.current;
+            swipeStart.current = null;
+            if (start) pickScreen(swipeTo(shown, screens.length, e.clientX - start.x, e.clientY - start.y));
+          },
+          onPointerCancel: () => {
+            swipeStart.current = null;
+          },
+        }
+      : {};
+
   const holdProps =
     mode === "hold"
       ? {
@@ -481,7 +512,7 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
           {link === "offline" ? `Your ${device} stopped sharing. Open PocketNotch on the ${device} and press Start.` : `Reconnecting to your ${device}…`}
         </p>
       ) : null}
-      <section className="desk-screen" aria-label={`Your ${device}'s screen, live`}>
+      <section className="desk-screen" aria-label={`Your ${device}'s screen, live`} {...swipeProps}>
         {frame ? (
           <div className="desk-frame">
             {/* eslint-disable-next-line @next/next/no-img-element -- a live object URL, not a static asset */}
@@ -493,6 +524,22 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
             <p className="desk-muted">On the {device}, press Start on the PocketNotch page and share the screen.</p>
           </div>
         )}
+        {screens.length > 1 ? (
+          <nav className="desk-monitors" aria-label="Monitors">
+            {screens.map((s, i) => (
+              <button
+                key={i}
+                type="button"
+                className="desk-monitors__pick"
+                aria-pressed={i === shown}
+                aria-label={`Monitor ${i + 1} of ${screens.length} (${s.width} × ${s.height})`}
+                onClick={() => pickScreen(i)}
+              >
+                {i + 1}
+              </button>
+            ))}
+          </nav>
+        ) : null}
       </section>
 
       <footer className="desk-talk">
