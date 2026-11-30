@@ -5,7 +5,7 @@ import { DeskError, chooseScreen, fetchSpeech, nextFrame, nextReply, postSay, st
 import { swipeTo } from "@/lib/desk/screens";
 import type { DeskStatus } from "@/lib/desk/client";
 import { replacesSpeech } from "@/lib/desk/jev";
-import { CODE_LEN, cleanCode, fmtTimer, fpsFrom, isOurReply, level as levelOf, linkState, macHeard, MAX_CLIP_MS, MIN_CLIP_MS, pickMime, silentWav } from "./deskLogic";
+import { clipFate, CODE_LEN, cleanCode, fmtTimer, fpsFrom, goesQuiet, isOurReply, level as levelOf, linkState, macHeard, MAX_CLIP_MS, MIC_KEY, micAllowed, micKeeper, pickMime, silentWav, startOrRelease } from "./deskLogic";
 import "./desk.css";
 
 const KEY = "desk-code";
@@ -15,6 +15,43 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const noop = () => () => {};
 /** 401: the code is wrong, or the Mac started a new session that replaced it. */
 const isAuth = (e: unknown) => e instanceof DeskError && e.status === 401;
+const MIC_CONSTRAINTS: MediaStreamConstraints = { audio: { echoCancellation: true, noiseSuppression: true } };
+
+/* The "Mic on/off" switch, remembered on this phone (localStorage). Other tabs hear a change through the "storage"
+   event. The memo is only used where storage throws (then the switch works for this tab alone). */
+const micListeners = new Set<() => void>();
+let micMemo: string | null | undefined;
+const onMicStorage = (e: StorageEvent) => {
+  if (e.key !== MIC_KEY && e.key !== null) return; // null: storage was cleared
+  micMemo = undefined;
+  micListeners.forEach((fn) => fn());
+};
+const readMicSetting = () => {
+  if (micMemo !== undefined) return micMemo;
+  try {
+    return localStorage.getItem(MIC_KEY);
+  } catch {
+    return null;
+  }
+};
+const subscribeMicSetting = (fn: () => void) => {
+  if (micListeners.size === 0) window.addEventListener("storage", onMicStorage);
+  micListeners.add(fn);
+  return () => {
+    micListeners.delete(fn);
+    if (micListeners.size === 0) window.removeEventListener("storage", onMicStorage);
+  };
+};
+function saveMicSetting(on: boolean) {
+  const value = on ? "on" : "off";
+  try {
+    localStorage.setItem(MIC_KEY, value);
+    micMemo = undefined; // storage is the one truth, shared with the other tabs
+  } catch {
+    micMemo = value; // no storage: this tab alone remembers it, for this visit
+  }
+  micListeners.forEach((fn) => fn());
+}
 
 function MicIcon() {
   return (
@@ -173,31 +210,65 @@ function playReply(audio: HTMLAudioElement, blob: Blob): Promise<void> {
 }
 type Phase = "idle" | "arming" | "recording" | "sending";
 
-function useTalk(code: string, statusRef: React.RefObject<DeskStatus | null>, onAuthFail: () => void) {
+function useTalk(code: string, statusRef: React.RefObject<DeskStatus | null>, onAuthFail: () => void, micOn: boolean) {
   const [phase, setPhase] = useState<Phase>("idle");
   const [elapsed, setElapsed] = useState(0);
   const [lvl, setLvl] = useState(0);
   const [error, setError] = useState("");
   const [sent, setSent] = useState<{ prevSayAt: number | null } | null>(null);
   const [micReady, setMicReady] = useState(false);
-  const streamRef = useRef<MediaStream | null>(null);
+  // The mic stream: opened on each press, closed MIC_WARM_MS after the recording, at once when the page is left (#28).
+  const keeperRef = useRef<ReturnType<typeof micKeeper<MediaStream>> | null>(null);
+  const mic = useCallback(() => (keeperRef.current ??= micKeeper(() => navigator.mediaDevices.getUserMedia(MIC_CONSTRAINTS))), []);
   const ctxRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
+  const sourceRef = useRef<{ node: MediaStreamAudioSourceNode; stream: MediaStream } | null>(null);
   const recRef = useRef<MediaRecorder | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null); // the one element VoiceOS answers play through (unlocked in the tap)
   const sentIds = useRef<Set<number>>(new Set());
   const wantStop = useRef(false);
+  const discard = useRef(false); // the page was left mid-recording: drop the clip, send nothing
+  const stopPending = useRef(false); // a recorder started and its onstop has not run yet (it may already be stopping)
   const startAt = useRef(0);
   const raf = useRef(0);
+
+  /** Mic off now: stops a recording in progress (its clip is dropped) and every mic track. The pairing is untouched. */
+  const quiet = useCallback(() => {
+    wantStop.current = true;
+    const rec = recRef.current;
+    // Also after the button was let go: the recorder is then inactive but its onstop (which sends) is still queued.
+    if (stopPending.current) discard.current = true;
+    if (rec && rec.state === "recording") rec.stop();
+    mic().off();
+  }, [mic]);
 
   useEffect(
     () => () => {
       cancelAnimationFrame(raf.current);
-      streamRef.current?.getTracks().forEach((t) => t.stop());
+      mic().off();
       void ctxRef.current?.close();
     },
-    [],
+    [mic],
   );
+
+  // The switch: off means no mic at all, and an open one closes now.
+  useEffect(() => {
+    mic().setEnabled(micOn);
+    if (!micOn) quiet();
+  }, [micOn, mic, quiet]);
+
+  // Leaving the page (other app, screen off, tab closed) turns the mic off. Coming back needs no re-pair.
+  useEffect(() => {
+    const onLeave = (e: Event) => {
+      if (goesQuiet(e.type, document.visibilityState)) quiet();
+    };
+    document.addEventListener("visibilitychange", onLeave);
+    window.addEventListener("pagehide", onLeave);
+    return () => {
+      document.removeEventListener("visibilitychange", onLeave);
+      window.removeEventListener("pagehide", onLeave);
+    };
+  }, [quiet]);
 
   const send = useCallback(
     async (clip: Blob) => {
@@ -222,61 +293,106 @@ function useTalk(code: string, statusRef: React.RefObject<DeskStatus | null>, on
     if (recRef.current && recRef.current.state === "recording") recRef.current.stop();
   }, []);
 
-  /** One explicit tap asks for the mic and keeps the stream, so the first hold-to-talk is never eaten by iOS's permission prompt. */
+  /** One explicit tap asks for the mic permission (so the first hold-to-talk is never eaten by iOS's prompt) and unlocks
+   *  playback. The stream it opens closes after the warm period: the mic itself only runs while the button is held. */
   const enableMic = useCallback(async () => {
     setError("");
+    if (!mic().enabled) return;
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
       setError("The mic needs the https:// link from your computer.");
       return;
     }
     setPhase("arming");
     try {
-      streamRef.current ??= await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      if (!(await mic().get())) return; // switched off or page left meanwhile
       ctxRef.current ??= new AudioContext(); // created inside the tap: iOS only allows audio contexts from a gesture
       unlockAudio(ctxRef.current, audioRef);
       setMicReady(true);
+      mic().done();
     } catch {
       setError("Allow the microphone to talk to your computer.");
     } finally {
       setPhase("idle");
     }
-  }, []);
+  }, [mic]);
 
   const start = useCallback(async () => {
-    const stream = streamRef.current;
-    if (phase !== "idle" || !stream) return;
+    if (phase !== "idle" || !micReady || !mic().enabled) return;
     audioRef.current?.pause(); // talking over VoiceOS cuts its answer short
     setError("");
     wantStop.current = false;
+    discard.current = false;
     try {
       ctxRef.current ??= new AudioContext();
+      void ctxRef.current.resume(); // still inside the press: iOS only resumes audio from a gesture
+    } catch {
+      /* the meter is a nicety */
+    }
+    // The mic opens on the press (instant if still warm from the last clip). The timer only starts once it is
+    // recording, so the person waits for it instead of losing the first word.
+    setPhase("arming");
+    let stream: MediaStream | null;
+    try {
+      stream = await mic().get();
+    } catch {
+      setError("Allow the microphone to talk to your computer.");
+      setPhase("idle");
+      return;
+    }
+    if (!stream || wantStop.current) {
+      // Let go (or left the page / switched the mic off) before the mic was ready.
+      mic().done();
+      if (stream) setError("Hold the button while you talk.");
+      setPhase("idle");
+      return;
+    }
+    try {
+      const ctx = ctxRef.current!;
       if (!analyserRef.current) {
-        analyserRef.current = ctxRef.current.createAnalyser();
+        analyserRef.current = ctx.createAnalyser();
         analyserRef.current.fftSize = 256;
-        ctxRef.current.createMediaStreamSource(stream).connect(analyserRef.current);
       }
-      void ctxRef.current.resume();
+      if (sourceRef.current?.stream !== stream) {
+        sourceRef.current?.node.disconnect();
+        const node = ctx.createMediaStreamSource(stream);
+        node.connect(analyserRef.current);
+        sourceRef.current = { node, stream };
+      }
     } catch {
       analyserRef.current = null; // the meter is a nicety: record without it
     }
     const mime = pickMime((t) => MediaRecorder.isTypeSupported(t));
-    const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
     const chunks: Blob[] = [];
-    rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-    rec.onstop = () => {
+    const onstop = (rec: MediaRecorder) => () => {
+      stopPending.current = false;
       cancelAnimationFrame(raf.current);
       setLvl(0);
-      const dur = performance.now() - startAt.current;
-      if (dur < MIN_CLIP_MS) {
-        setError("Hold the button while you talk.");
+      mic().done(); // the mic closes MIC_WARM_MS from now unless the next press comes first
+      const fate = clipFate({ discarded: discard.current, hidden: document.visibilityState === "hidden", micOn: mic().enabled, ms: performance.now() - startAt.current });
+      discard.current = false;
+      if (fate !== "send") {
+        if (fate === "short") setError("Hold the button while you talk.");
         setPhase("idle");
         return;
       }
       // onstop fires after the final dataavailable; the recorder's own mimeType is what the bytes really are.
       void send(new Blob(chunks, { type: rec.mimeType || mime || "audio/mp4" }));
     };
-    recRef.current = rec;
-    rec.start();
+    // A recorder that can't be made or started would leave a warm stream open with no onstop to close it: close it now.
+    const started = startOrRelease(mic(), () => {
+      const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+      rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+      rec.onstop = onstop(rec);
+      recRef.current = rec;
+      rec.start();
+      stopPending.current = true;
+    });
+    if (!started) {
+      recRef.current = null;
+      setError("Couldn't start the mic. Try again.");
+      setPhase("idle");
+      return;
+    }
     startAt.current = performance.now();
     setElapsed(0);
     setSent(null);
@@ -293,7 +409,7 @@ function useTalk(code: string, statusRef: React.RefObject<DeskStatus | null>, on
       raf.current = requestAnimationFrame(tick);
     };
     raf.current = requestAnimationFrame(tick);
-  }, [phase, send, stop]);
+  }, [phase, micReady, mic, send, stop]);
 
   return { phase, elapsed, level: lvl, error, sent, micReady, enableMic, start, stop, audioRef, sentIds };
 }
@@ -364,7 +480,8 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
     };
   }, [code, expired]);
 
-  const talk = useTalk(code, statusRef, expired);
+  const micOn = micAllowed(useSyncExternalStore(subscribeMicSetting, readMicSetting, () => null));
+  const talk = useTalk(code, statusRef, expired, micOn);
   const [picked, setPicked] = useState<{ index: number; at: number } | null>(null); // the monitor just tapped or swiped to
   const swipeStart = useRef<{ x: number; y: number } | null>(null);
   const [answering, setAnswering] = useState(false);
@@ -483,8 +600,9 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
       : { onClick: () => (recording ? talk.stop() : void talk.start()) };
 
   // The first press of the big button turns the mic on (one time); after that the same button talks.
-  const label =
-    !talk.micReady ? (talk.phase === "arming" ? "Turning on the mic…" : talk.error ? "Tap to try again" : "Tap to start") : talk.phase === "arming" ? "Starting mic…" : recording ? fmtTimer(talk.elapsed) : talk.phase === "sending" ? "Sending…" : mode === "hold" ? "Hold to talk" : "Tap to talk";
+  const label = !micOn
+    ? "Mic off"
+    : !talk.micReady ? (talk.phase === "arming" ? "Turning on the mic…" : talk.error ? "Tap to try again" : "Tap to start") : talk.phase === "arming" ? "Starting mic…" : recording ? fmtTimer(talk.elapsed) : talk.phase === "sending" ? "Sending…" : mode === "hold" ? "Hold to talk" : "Tap to talk";
 
   return (
     <main className="desk-live" data-recording={recording || undefined} data-answering={(answering && !recording) || undefined}>
@@ -546,7 +664,9 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
         {/* Always in the layout (2 lines reserved): a caption appearing would otherwise shrink the screen area and move the picture. */}
         <p className="desk-talk__caption" aria-live="polite">{caption}</p>
         <p className="desk-talk__line" data-heard={heard || undefined} data-answering={(answering && !recording) || undefined} aria-live="polite">
-          {talk.error ? (
+          {!micOn ? (
+            "The mic is off. Turn it on below to talk."
+          ) : talk.error ? (
             <span className="desk-talk__error">{talk.error}</span>
           ) : answering && !recording ? (
             <span className="desk-answer">
@@ -580,9 +700,9 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
             className="desk-talk__button"
             data-phase={talk.phase}
             style={{ "--level": talk.level } as React.CSSProperties}
-            aria-label={recording ? "Recording. Release to send." : mode === "hold" ? `Hold to talk to your ${device}` : `Tap to talk to your ${device}`}
+            aria-label={!micOn ? "Microphone is off" : recording ? "Recording. Release to send." : mode === "hold" ? `Hold to talk to your ${device}` : `Tap to talk to your ${device}`}
             aria-pressed={mode === "tap" ? recording : undefined}
-            disabled={talk.phase === "sending"}
+            disabled={talk.phase === "sending" || !micOn}
             onContextMenu={(e) => e.preventDefault()}
             {...holdProps}
           >
@@ -595,20 +715,29 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
             className="desk-talk__button"
             data-phase="enable"
             onClick={() => void talk.enableMic()}
-            disabled={talk.phase === "arming"}
-            aria-label="Enable the microphone, then hold to talk"
+            disabled={talk.phase === "arming" || !micOn}
+            aria-label={micOn ? "Enable the microphone, then hold to talk" : "Microphone is off"}
           >
             <span className="desk-talk__ring" aria-hidden="true" />
             <MicIcon />
           </button>
         )}
         <p className="desk-talk__label">{label}</p>
-        <div className="desk-mode" role="group" aria-label="Talk mode">
-          {(["hold", "tap"] as const).map((m) => (
-            <button key={m} type="button" className="desk-mode__opt" aria-pressed={mode === m} onClick={() => setMode(m)} disabled={recording || !talk.micReady}>
-              {m === "hold" ? "Hold" : "Tap"}
-            </button>
-          ))}
+        <div className="desk-talk__opts">
+          <div className="desk-mode" role="group" aria-label="Talk mode">
+            {(["hold", "tap"] as const).map((m) => (
+              <button key={m} type="button" className="desk-mode__opt" aria-pressed={mode === m} onClick={() => setMode(m)} disabled={recording || !talk.micReady || !micOn}>
+                {m === "hold" ? "Hold" : "Tap"}
+              </button>
+            ))}
+          </div>
+          {/* #28: off = no mic at all; remembered on this phone; the pairing stays. */}
+          <button type="button" role="switch" aria-checked={micOn} className="desk-micswitch" onClick={() => saveMicSetting(!micOn)}>
+            <span className="desk-micswitch__track" aria-hidden="true">
+              <span className="desk-micswitch__thumb" />
+            </span>
+            {micOn ? "Mic on" : "Mic off"}
+          </button>
         </div>
       </footer>
     </main>

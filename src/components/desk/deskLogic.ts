@@ -82,3 +82,107 @@ export function silentWav(samples = 800, rate = 8000): Uint8Array {
 
 /** Only answers to clips this phone sent in this session are played (old replies on the server are skipped). */
 export const isOurReply = (sayId: number | null, sent: ReadonlySet<number>): boolean => sayId !== null && sent.has(sayId);
+
+/* ---- Phone mic (#28): on only while talking ---- */
+/** After a recording the mic stays open this long, so a quick follow-up starts at once. Never longer. */
+export const MIC_WARM_MS = 3_000;
+/** localStorage key for the "Mic on/off" switch. */
+export const MIC_KEY = "desk-mic";
+/** The switch is on unless the phone saved "off" (also on when storage is empty or unreadable). */
+export const micAllowed = (stored: string | null | undefined): boolean => stored !== "off";
+/** Leaving the page (another app, screen off, tab closed) turns the mic and any recording off. */
+export const goesQuiet = (eventType: string, visibility: string | undefined): boolean =>
+  eventType === "pagehide" || (eventType === "visibilitychange" && visibility === "hidden");
+
+type MicTrack = { stop(): void };
+type MicStream = { getTracks(): MicTrack[] };
+type MicKeeperOpts = { warmMs?: number; schedule?: (fn: () => void, ms: number) => unknown; cancel?: (handle: unknown) => void };
+
+/** Holds the phone's mic stream: opened on a press (`get`), closed a moment after the recording (`done`), or at once
+ *  (`off`: page hidden, switch off, unmount). While disabled, `get` never asks for the mic. A stream that arrives
+ *  after `off` was called is closed straight away and not used. */
+export function micKeeper<S extends MicStream>(open: () => Promise<S>, opts: MicKeeperOpts = {}) {
+  const warmMs = opts.warmMs ?? MIC_WARM_MS;
+  const schedule = opts.schedule ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
+  const cancel = opts.cancel ?? ((h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>));
+  let stream: S | null = null;
+  let pending: Promise<S> | null = null;
+  let timer: unknown = null;
+  let enabled = true;
+  let turn = 0; // goes up on every off(): a getUserMedia still in flight from before is then thrown away
+  const stopTimer = () => {
+    if (timer !== null) cancel(timer);
+    timer = null;
+  };
+  const close = (s: S | null) => s?.getTracks().forEach((t) => t.stop());
+  const off = () => {
+    turn++;
+    pending = null; // a press after this opens a fresh stream; the one in flight is closed when it lands
+    stopTimer();
+    close(stream);
+    stream = null;
+  };
+  return {
+    get stream() {
+      return stream;
+    },
+    get enabled() {
+      return enabled;
+    },
+    setEnabled(on: boolean) {
+      enabled = on;
+      if (!on) off();
+    },
+    /** The open stream, opening it if needed; null while disabled or when `off` was called meanwhile. Throws if open() fails. */
+    async get(): Promise<S | null> {
+      if (!enabled) return null;
+      stopTimer();
+      if (stream) return stream;
+      const t = turn;
+      pending ??= open();
+      let s: S;
+      const p = pending;
+      try {
+        s = await p;
+      } finally {
+        if (pending === p) pending = null;
+      }
+      if (t !== turn || !enabled) {
+        close(s);
+        return null;
+      }
+      stream = s;
+      return s;
+    },
+    /** A recording ended: close the mic after the warm period (at once if warmMs is 0). */
+    done() {
+      stopTimer();
+      if (!stream) return;
+      if (warmMs <= 0) return off();
+      timer = schedule(() => {
+        timer = null;
+        off();
+      }, warmMs);
+    },
+    off,
+  };
+}
+
+export type ClipFate = "send" | "drop" | "short";
+/** What happens to a clip when its recorder stops (#28 review): dropped when the page was left or the mic switched off
+ *  at any point before the stop was handled (even after the button was released), too short = a slip of the thumb. */
+export function clipFate(c: { discarded: boolean; hidden: boolean; micOn: boolean; ms: number }): ClipFate {
+  if (c.discarded || c.hidden || !c.micOn) return "drop";
+  return c.ms < MIN_CLIP_MS ? "short" : "send";
+}
+
+/** Runs `start` (make and start the recorder); if it throws, the mic is closed at once instead of staying live. */
+export function startOrRelease(keeper: { off(): void }, start: () => void): boolean {
+  try {
+    start();
+    return true;
+  } catch {
+    keeper.off();
+    return false;
+  }
+}
