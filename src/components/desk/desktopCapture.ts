@@ -5,14 +5,7 @@
 /** One monitor as the app lists it: left to right on the desk. `id` is Electron's capture source id (stays in the page). */
 export type AppScreen = { id: string; label: string; width: number; height: number };
 
-/** Whether Jev runs in the app and a Claude key is saved (never the key), plus the last save/remove's outcome. */
-export type ClaudeKeyState = { jev: boolean; saved: boolean; result: string | null };
-
-export type DesktopApi = {
-  screens(): Promise<AppScreen[]>;
-  /** Newer app builds only: the Claude key for Jev's cloud brain goes straight to the app, never to the server. */
-  claudeKey?(action: "status" | "save" | "remove", pasted?: string): Promise<ClaudeKeyState>;
-};
+export type DesktopApi = { screens(): Promise<AppScreen[]> };
 
 /** The app's API, or null in a normal browser. */
 export function desktopApi(): DesktopApi | null {
