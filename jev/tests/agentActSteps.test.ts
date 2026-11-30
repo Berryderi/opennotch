@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actDoneText, actStep, ACT_STEP_TOOLS, AGENT_KEYS, refusalForModel } from "../src/core/agent/actSteps";
+import { actDoneText, actStep, ACT_STEP_TOOLS, AGENT_KEYS, NOT_SENT_YET, refusalForModel } from "../src/core/agent/actSteps";
 import { KEY_CHORDS } from "../src/core/control/steps";
 import type { WindowInfo } from "../src/core/control/helper";
 import { REFUSAL_CODES, REFUSALS } from "../src/core/control/safety";
@@ -116,6 +116,16 @@ describe("actDoneText: what really happened, read back from the windows after th
     expect(actDoneText({ op: "click", what: "Save", button: "right" }, before, before, screens)).toBe('Right-clicked "Save". In front now: notepad "notes.txt - Notepad".');
     expect(actDoneText({ op: "press", keys: "ctrl+s" }, before, before, screens)).toBe('Pressed ctrl+s. In front now: notepad "notes.txt - Notepad".');
     expect(actDoneText({ op: "type", text: "hello" }, before, before, screens)).toBe('Typed 5 characters into notepad "notes.txt - Notepad".');
+  });
+
+  // Eval 2026-11-29 (t-discord-hi): "hi" typed in Discord's box, then "Sent" with no Enter.
+  it("type in a chat or mail window says it is not sent yet", () => {
+    const discord = [win({ hwnd: 2, process: "Discord", title: "#general - Discord", foreground: true })];
+    expect(actDoneText({ op: "type", text: "hi" }, discord, discord, screens)).toBe(`Typed 2 characters into Discord "#general - Discord". ${NOT_SENT_YET}`);
+    expect(NOT_SENT_YET).toMatch(/not sent yet[^.]*press enter/i);
+    const gmail = [win({ hwnd: 3, process: "chrome", title: "Inbox - me@gmail.com - Gmail - Google Chrome", foreground: true })];
+    expect(actDoneText({ op: "type", text: "hi" }, gmail, gmail, screens)).toContain(NOT_SENT_YET);
+    expect(actDoneText({ op: "type", text: "hello" }, before, before, screens)).not.toContain(NOT_SENT_YET);
   });
 
   it("scroll in plain words", () => {

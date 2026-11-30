@@ -20,9 +20,9 @@ import type { ScreenInfo } from "../core/control/screens";
 import type { ChromeProfile } from "../core/types";
 import { capText, checkArgs, type ToolImage, type ToolResult, type ToolRunner } from "../core/agent/readTools";
 import { toolByName } from "../core/agent/tools";
-import { webTarget } from "../core/agent/web";
+import { searchDoneText, searchTarget } from "../core/agent/web";
 import type { Logger } from "../core/log";
-import { checkOnDisk, errorKind } from "./agentActTools";
+import { checkOnDisk, errorKind, relativeRefusal } from "./agentActTools";
 
 /** What the clipboard holds: text (maybe empty), or something else (an image, files). */
 export type ClipboardNow = { kind: "text"; text: string } | { kind: "other" };
@@ -116,12 +116,12 @@ export function agentMoreTools(deps: AgentMoreDeps): ToolRunner {
   };
 
   const searchWeb = async (args: Record<string, unknown>): Promise<string> => {
-    const target = webTarget(args);
+    const target = searchTarget(args);
     if (!target.ok) throw new Refusal(target.reason);
     const profile = await profileFor(args.profile);
     if (!deps.openUrl(target.url, profile?.dir ?? null)) throw new Refusal("Chrome could not be started (is it installed?).");
     const where = profile ? `Chrome (${profile.label})` : "Chrome";
-    return target.kind === "search" ? `Opened a Google search for “${String(args.query).trim()}” in ${where}.` : `Opened ${target.url} in ${where}.`;
+    return searchDoneText(target, args, where);
   };
 
   const readClipboard = async (): Promise<string> => {
@@ -192,8 +192,10 @@ export function agentMoreTools(deps: AgentMoreDeps): ToolRunner {
     const one = typeof args.screen === "number";
     const names: string[] = [];
     for (const p of pictures) names.push(await writeNew(where, screenshotName(at, one ? null : p.screen.number), p.png));
-    const folder = `${folderWord("pictures")}\\${SCREENSHOTS}`;
-    return one ? `Saved a screenshot of screen ${String(args.screen)} in ${folder}: ${names[0]}.` : `Saved a screenshot of each screen in ${folder}: ${names.join(", ")}.`;
+    // Full paths, as find_files and list_folder give (eval 2026-11-29, m-shot-school: told only "Pictures\Screenshots",
+    // the model moved the picture by a relative path).
+    const full = names.map((n) => `${where.path}\\${n}`).join(", ");
+    return one ? `Saved a screenshot of screen ${String(args.screen)}: ${full}.` : `Saved a screenshot of each screen: ${full}.`;
   };
 
   /** write_note { text, title? }: one dated line appended to Documents\Notes\<name>.txt; made when missing, never truncated. */
@@ -250,6 +252,9 @@ export function agentMoreTools(deps: AgentMoreDeps): ToolRunner {
 
   /** copy_file { path, to }: one file, to a new path or into a folder under its own name; never replacing anything. */
   const copyOne = async (args: Record<string, unknown>): Promise<string> => {
+    // A path without its drive: refused, naming the full path it most likely means (eval m-shot-school).
+    const relative = (await relativeRefusal(args.path, deps.folders())) ?? (await relativeRefusal(args.to, deps.folders(), { root: "allow" }));
+    if (relative !== null) throw new Refusal(relative);
     const from = await existingItem(args.path);
     if (from.folder) throw new Refusal("copy_file copies one file: that is a folder.");
     const folders = deps.folders();

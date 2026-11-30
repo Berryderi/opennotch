@@ -12,6 +12,9 @@ export const AGENT_CONTEXT_TOKENS = 8192;
 /** Enough for one call with a 500-character text, or a few sentences of answer. */
 export const MAX_REPLY_TOKENS = 512;
 
+/** "Answer: Sent hi." or ".answer\n...": the model writing the tool's name instead of calling it. */
+const ANSWER_LABEL = /^\.?answer\s*(:|\n)\s*/i;
+
 export class OllamaToolBrain implements ToolBrain {
   private readonly base: OllamaBrain;
   private verified = false;
@@ -28,10 +31,10 @@ export class OllamaToolBrain implements ToolBrain {
     const started = this.deps.now();
     try {
       await this.ensureLocalModel();
-      const ask = (think: boolean): Promise<unknown> =>
+      const ask = (think: boolean, note?: string): Promise<unknown> =>
         ollamaRequest(this.deps, "POST", "chat", {
           model: this.deps.model,
-          messages: req.messages.map(toOllama),
+          messages: [...req.messages.map(toOllama), ...(note !== undefined ? [{ role: "user", content: note }] : [])],
           tools: req.tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.params } })),
           stream: false,
           think,
@@ -39,6 +42,13 @@ export class OllamaToolBrain implements ToolBrain {
           keep_alive: KEEP_ALIVE,
         });
       let reply = await ask(false);
+      if (droppedCall(reply)) {
+        // Ollama drops a call to a tool it was not given, and the router offers only a few (eval 2026-11-29: three
+        // tasks' first call was focus_window, not offered). Naming the offered tools is a one-second fix; thinking
+        // spent all its reply tokens on those tasks.
+        this.deps.log.info("brain_retry_tools", {});
+        reply = await ask(false, `That reply did not call one of your tools. Call exactly one of: ${req.tools.map((t) => t.name).join(", ")}.`);
+      }
       if (droppedCall(reply)) {
         // Ollama 0.40.16 with think:false sometimes drops a well-formed qwen3 tool call and returns an empty message
         // (seen 2026-11-12: the raw text was a valid <tool_call>). With thinking on it parses; slower, so only then.
@@ -95,7 +105,7 @@ function parseTurn(reply: unknown): BrainTurn {
     // The loop checks the arguments against the tool's schema; a non-object here is passed on so it is counted there.
     return { call: { name: fn.name, args: args as Record<string, unknown> } };
   }
-  const text = typeof message.content === "string" ? message.content.replace(/<think>[\s\S]*?<\/think>/g, "").trim() : "";
+  const text = typeof message.content === "string" ? message.content.replace(/<think>[\s\S]*?<\/think>/g, "").trim().replace(ANSWER_LABEL, "") : "";
   if (text === "") throw new BrainError("bad_reply");
   return { text };
 }

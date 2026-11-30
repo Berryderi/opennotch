@@ -43,6 +43,23 @@ describe("routeTools (a few tool groups per request, picked from the owner's wor
     has("put discord on the left half of the screen", "focus_window", "window_action");
   });
 
+  // Eval 2026-11-29: "chrome" alone picked the web group, so snapping was out of reach and the model's first call
+  // (focus_window) was dropped by Ollama.
+  it("takes left, right, side by side and full screen as window words", () => {
+    has("put chrome on the left and discord on the right", "focus_window", "window_action");
+    has("set me up to study: my essay on the left, chrome on the right, and mute", "window_action", "find_files", "set_volume");
+    has("put them side by side", "window_action");
+    has("make word full screen", "window_action");
+    lacks("right click the downloads folder", "window_action");
+    lacks("tell me a joke right now", "window_action");
+  });
+
+  // Eval 2026-11-29 (f-last-download): "downloaded" was no file word, so only window tools were offered and the model
+  // pressed ctrl+o in every window instead of listing Downloads (newest first).
+  it("takes downloaded as a file word", () => {
+    has("open the last thing i downloaded", "list_folder", "find_files", "open");
+  });
+
   it("offers every tool when it can't tell", () => {
     expect(routeTools("hmm do the thing")).toBeNull();
   });

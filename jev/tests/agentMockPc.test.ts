@@ -280,7 +280,7 @@ describe("mock PC: folders", () => {
   it("lists a known folder or a folder path, names only, newest first", async () => {
     const p = new MockPc(file.pc);
     expect(await shown(p, "list_folder", { folder: "downloads" })).toBe(
-      ["3 items in C:\\Users\\owner\\Downloads (a file's full path is this folder, a backslash and its name), newest first:","VSCodeUserSetup-x64-1.96.2.exe", "IMG_2041.jpg", "bus-pass-receipt.pdf"].join("\n"),
+      ["3 items in C:\\Users\\owner\\Downloads (a file's full path is this folder, a backslash and its name), newest first:","VSCodeUserSetup-x64-1.96.2.exe (newest)", "IMG_2041.jpg", "bus-pass-receipt.pdf"].join("\n"),
     );
     expect(await shown(p, "list_folder", { folder: "C:\\Users\\owner\\Documents\\School" })).toContain("English Essay - Macbeth.docx");
     expect(await shown(p, "list_folder", { folder: "C:\\Users\\owner\\Documents" })).toContain("School (folder)");
@@ -294,7 +294,7 @@ describe("mock PC: folders", () => {
     const p = new MockPc(file.pc);
     expect(await shown(p, "make_folder", { name: "School", place: "desktop" })).toMatch(/^Made the folder "School" in Desktop/);
     expect(p.events).toEqual([{ kind: "made_folder", path: "C:\\Users\\owner\\Desktop\\School" }]);
-    expect(await shown(p, "list_folder", { folder: "desktop" })).toContain("School (folder)");
+    expect(await shown(p, "list_folder", { folder: "desktop" })).toContain("School (folder, newest)");
     expect(await shown(p, "make_folder", { name: "school", place: "desktop" })).toMatch(/^error: .*already/);
     expect(await shown(p, "make_folder", { name: "a\\..\\b", place: "desktop" })).toMatch(/^error:/);
     expect(p.events.length).toBe(1);

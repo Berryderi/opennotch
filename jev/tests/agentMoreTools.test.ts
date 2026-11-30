@@ -32,10 +32,16 @@ describe("search_web: opens the one address in Chrome", () => {
     expect(opened).toEqual([]);
   });
 
-  it("refuses a bad site or both arguments without opening anything", async () => {
+  it("searches the site when given query and site (eval w-yt-lofi)", async () => {
+    const { run, opened } = moreSetup();
+    expect(await run("search_web", { query: "lofi beats", site: "youtube.com" })).toEqual({ ok: true, text: "Opened a youtube.com search for “lofi beats” in Chrome." });
+    expect(opened).toEqual([{ url: "https://www.youtube.com/results?search_query=lofi%20beats", profileDir: null }]);
+  });
+
+  it("refuses a bad site, alone or with a query, without opening anything", async () => {
     const { run, opened } = moreSetup();
     expect((await run("search_web", { site: "evil.com/steal?x=1" })).ok).toBe(false);
-    expect((await run("search_web", { site: "x.com", query: "y" })).ok).toBe(false);
+    expect((await run("search_web", { site: "evil.com/steal?x=1", query: "y" })).ok).toBe(false);
     expect((await run("search_web", { query: "x", extra: 1 })).ok).toBe(false);
     expect(opened).toEqual([]);
   });

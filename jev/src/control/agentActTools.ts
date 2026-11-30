@@ -7,7 +7,7 @@
 // Logs: the tool's name, whether it worked and how long it took; never an argument or anything read.
 import { lstat, realpath } from "node:fs/promises";
 import { lstat as lstatOne, mkdir, readdir } from "node:fs/promises";
-import { folderName, folderWord, userPath, type InsidePath, type UserFolders } from "../core/agent/actPaths";
+import { folderName, folderWord, relativePathReason, userPath, USER_FOLDER_NAMES, type InsidePath, type UserFolderName, type UserFolders } from "../core/agent/actPaths";
 import { actDoneText, actStep, ACT_STEP_TOOLS, refusalForModel, type ActStepTool } from "../core/agent/actSteps";
 import { folderNameProblem, formatFolder, knownFolder, listTarget, type FolderItem } from "../core/agent/folders";
 import { commandOpenRefusal, inputRefusal } from "../core/agent/actWindows";
@@ -139,6 +139,14 @@ export function agentActTools(deps: AgentActDeps): AgentActRunner {
     return actDoneText(made.step, before, after, deps.screens());
   };
 
+  /** window_action on a named window: focus_window first, then the action, each its own guarded step (a refused focus stops it). */
+  const stepTool = async (name: ActStepTool, args: Record<string, unknown>, allowed: ConfirmedWindow | null): Promise<string> => {
+    if (name !== "window_action" || typeof args.window !== "string") return step(name, args, allowed);
+    const { window, ...action } = args;
+    const focused = await step("focus_window", { window }, null);
+    return `${focused} ${await step(name, action, null)}`;
+  };
+
   const setting = async (name: SettingTool, args: Record<string, unknown>): Promise<string> => {
     switch (name) {
       case "set_volume": {
@@ -227,7 +235,7 @@ export function agentActTools(deps: AgentActDeps): AgentActRunner {
       if (!checked.ok) result = checked;
       else {
         try {
-          const text = isStepTool(name) ? await step(name, checked.args, allowed) : isFolderTool(name) ? await folderTool(name, checked.args) : await setting(name, checked.args);
+          const text = isStepTool(name) ? await stepTool(name, checked.args, allowed) : isFolderTool(name) ? await folderTool(name, checked.args) : await setting(name, checked.args);
           result = { ok: true, text: capText(text) };
         } catch (err) {
           result = { ok: false, reason: failureReason(err) };
@@ -299,6 +307,21 @@ export async function checkOnDisk(at: InsidePath, want: "exists" | "absent"): Pr
   const expected = [realRoot, ...at.parts.slice(0, checked)].join("\\");
   if (!real || real.toLowerCase() !== expected.toLowerCase()) return { ok: false, reason: LINK };
   return { ok: true, folder };
+}
+
+/**
+ * relativePathReason with each user folder's subfolder names read from disk (links and junctions left out, a folder
+ * that can't be read lists nothing); null for a full path, which the caller checks as before.
+ */
+export async function relativeRefusal(raw: unknown, folders: UserFolders, opts: { root?: "allow" | "refuse" } = {}): Promise<string | null> {
+  if (relativePathReason(raw, folders, {}, opts) === null) return null;
+  const names = async (f: UserFolderName): Promise<string[]> =>
+    readdir(folders[f], { withFileTypes: true }).then(
+      (entries) => entries.filter((e) => e.isDirectory() && !e.isSymbolicLink()).map((e) => e.name),
+      () => [],
+    );
+  const inside = Object.fromEntries(await Promise.all(USER_FOLDER_NAMES.map(async (f) => [f, await names(f)] as const)));
+  return relativePathReason(raw, folders, inside, opts);
 }
 
 /** What went wrong, for the model. */

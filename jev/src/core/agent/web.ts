@@ -18,7 +18,12 @@ const DEFAULT_TLD = "com";
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 
-export type WebTarget = { ok: true; kind: "search" | "site"; url: string } | { ok: false; reason: string };
+/** siteSearch: query and site together (searchTarget only; webTarget and so the confirm rule never return it). */
+export type WebTarget = { ok: true; kind: "search" | "site" | "siteSearch"; url: string } | { ok: false; reason: string };
+/** Sites searched on their own results page; any other site goes through Google's site: search. */
+const SITE_SEARCH: Readonly<Record<string, { name: string; url: string }>> = {
+  "youtube.com": { name: "YouTube", url: "https://www.youtube.com/results?search_query=" },
+};
 const no = (reason: string): { ok: false; reason: string } => ({ ok: false, reason });
 
 /** The bare domain a site argument names (lower case, ".com" added to a lone name), or null when it is not one. */
@@ -47,6 +52,37 @@ export function webTarget(args: Record<string, unknown>): WebTarget {
   if (query.length > MAX_QUERY_CHARS) return no(`A search is at most ${MAX_QUERY_CHARS} characters.`);
   if (CONTROL.test(query)) return no("A search can't hold line breaks or control characters.");
   return { ok: true, kind: "search", url: `${GOOGLE_SEARCH}${encodeURIComponent(query)}` };
+}
+
+/**
+ * The address the search_web runner opens (eval 2026-11-29, w-yt-lofi: "search youtube for lofi beats"): query and
+ * site together search that site, each half under webTarget's own rules; one of them alone is webTarget. Such a call
+ * always waits for confirm, since webNeedsConfirm still sees two arguments and fails closed.
+ */
+export function searchTarget(args: Record<string, unknown>): WebTarget {
+  if (args.query === undefined || args.site === undefined) return webTarget(args);
+  const site = webTarget({ site: args.site });
+  if (!site.ok) return site;
+  const words = webTarget({ query: args.query });
+  if (!words.ok) return words;
+  const domain = siteDomain(args.site)!.replace(/^www\./, "");
+  const query = String(args.query).trim();
+  const own = SITE_SEARCH[domain];
+  return { ok: true, kind: "siteSearch", url: own ? `${own.url}${encodeURIComponent(query)}` : `${GOOGLE_SEARCH}${encodeURIComponent(`site:${domain} ${query}`)}` };
+}
+
+/** The model's result line after the address opened in `where` ("Chrome", "Chrome (Work)"). */
+export function searchDoneText(target: Extract<WebTarget, { ok: true }>, args: Record<string, unknown>, where: string): string {
+  const query = String(args.query).trim();
+  if (target.kind === "search") return `Opened a Google search for “${query}” in ${where}.`;
+  if (target.kind === "siteSearch") return `Opened a ${siteDomain(args.site)!.replace(/^www\./, "")} search for “${query}” in ${where}.`;
+  return `Opened ${target.url} in ${where}.`;
+}
+
+/** Who gets a site search's words: the site itself when it has its own results page, else Google. */
+export function siteSearchGoesTo(site: unknown): string {
+  const domain = siteDomain(site)?.replace(/^www\./, "");
+  return (domain !== undefined && SITE_SEARCH[domain]?.name) || "Google";
 }
 
 /**

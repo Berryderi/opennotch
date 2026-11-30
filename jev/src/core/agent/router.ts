@@ -24,10 +24,11 @@ export const TOOL_GROUPS = {
 export type ToolGroup = keyof typeof TOOL_GROUPS;
 
 const WORDS: readonly [ToolGroup, RegExp][] = [
-  ["files", /\b(files?|essays?|notes|documents?|docs?|receipts?|folders?|downloads?|desktop|pictures?|photos?|music|videos?|pdfs?|installers?|rename|delete|get rid of|wrote|duplicate|zips?|unzip|compress|extract|unpack)\b/],
+  ["files", /\b(files?|essays?|notes|documents?|docs?|receipts?|folders?|downloads?|downloaded|desktop|pictures?|photos?|music|videos?|pdfs?|installers?|rename|delete|get rid of|wrote|duplicate|zips?|unzip|compress|extract|unpack)\b/],
   ["settings", /\b(volume|sound|mute|unmute|louder|quieter|bright(er|ness)?|dim(mer)?|dark mode|light mode|dark|theme)\b/],
   ["facts", /\b(space|disk|storage|memory|ram|cpu|battery|internet|wi-?fi|connected|network|time|date|running|using|slow)\b/],
-  ["windows", /\b(windows?|screens?|monitors?|minimi[sz]e|maximi[sz]e|snap|half|close|move|tab|front|apps?|open)\b/],
+  // Left and right only as where a window goes ("chrome on the left"): not "right now" or a right click.
+  ["windows", /\b(windows?|screens?|monitors?|minimi[sz]e|maximi[sz]e|snap|half|close|move|tab|front|apps?|open|side by side|full ?screen|(on|to) (the )?(left|right)|(left|right) (side|half))\b/],
   ["typing", /\b(type|write|search|look up|find a video|play|pause|click|save|message|enter|press|scroll)\b/],
   ["screen", /\b(page|says|playing|on (the|my) screen|this|what('s| is) on|look at|see|seeing)\b/],
   ["commands", /\b(command|powershell|terminal|script)\b/],

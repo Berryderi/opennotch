@@ -209,6 +209,15 @@ describe("delete_to_recycle_bin", () => {
 });
 
 describe.skipIf(notWindows)("move_file", () => {
+  // Eval 2026-11-29 (m-shot-school): a relative path is refused, naming the full path it most likely means.
+  it("refuses a path without its drive, naming the full path inside the user's folders, and moves nothing", async () => {
+    const { helper, run } = setup();
+    const from = path.join(docs, "notes.txt");
+    expect(await run("move_file", { path: from, to: "Projects\\notes.txt" })).toEqual({ ok: false, reason: `"Projects\\notes.txt" is not a full path. Inside your folders that is ${path.join(docs, "Projects", "notes.txt")}: call again with that full path.` });
+    expect(await run("move_file", { path: "Documents\\notes.txt", to: path.join(docs, "n2.txt") })).toEqual({ ok: false, reason: `"Documents\\notes.txt" is not a full path. Inside your folders that is ${from}: call again with that full path.` });
+    expect(helper.moved).toEqual([]);
+  });
+
   it("moves inside the user's folders and reads back where it is", async () => {
     const { helper, run } = setup();
     writeFileSync(path.join(docs, "move-me.txt"), "m");

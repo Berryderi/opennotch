@@ -66,7 +66,9 @@ describe("formatFolder", () => {
       { name: "Trip", folder: true, modified: "2026-11-01" },
     ]);
     // The path is in the header so the model can give delete or move a full path (run B guessed C:\Users\Public\Downloads).
-    expect(text).toBe(["2 items in C:\\Users\\owner\\Downloads (a file's full path is this folder, a backslash and its name), newest first:", "Trip (folder)", "old.txt"].join("\n"));
+    // "(newest)" on the first (eval 2026-11-29, f-last-download: "the last thing I downloaded" opened the third item).
+    expect(text).toBe(["2 items in C:\\Users\\owner\\Downloads (a file's full path is this folder, a backslash and its name), newest first:", "Trip (folder, newest)", "old.txt"].join("\n"));
+    expect(formatFolder("C:\\x", [{ name: "only.txt", folder: false, modified: "2026-01-01" }])).toBe("1 item in C:\\x (a file's full path is this folder, a backslash and its name), newest first:\nonly.txt (newest)");
   });
 
   it("lists at most a fixed number and says how many more; names stay on one line", () => {

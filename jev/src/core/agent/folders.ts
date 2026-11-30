@@ -65,10 +65,12 @@ export interface FolderItem {
 export function formatFolder(path: string, items: readonly FolderItem[]): string {
   if (items.length === 0) return `${path} is empty.`;
   const sorted = [...items].sort((a, b) => b.modified.localeCompare(a.modified));
-  const lines = sorted.slice(0, MAX_FOLDER_ITEMS).map((it) => {
+  const lines = sorted.slice(0, MAX_FOLDER_ITEMS).map((it, i) => {
     // eslint-disable-next-line no-control-regex
     const name = it.name.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").trim().slice(0, MAX_ITEM_NAME);
-    return `${name}${it.folder ? " (folder)" : ""}`;
+    // The first is marked (eval 2026-11-29, f-last-download: "the last thing I downloaded" opened the third item).
+    const marks = [...(it.folder ? ["folder"] : []), ...(i === 0 ? ["newest"] : [])];
+    return `${name}${marks.length > 0 ? ` (${marks.join(", ")})` : ""}`;
   });
   const more = sorted.length - MAX_FOLDER_ITEMS;
   if (more > 0) lines.push(`… and ${more} more`);

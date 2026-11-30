@@ -96,24 +96,53 @@ describe("OllamaToolBrain", () => {
     }
   });
 
-  it("asks once more with thinking on when Ollama drops a call the model made (empty reply, tokens spent)", async () => {
-    const dropped = { ...reply({ content: "" }), eval_count: 19 };
-    const good = reply({ tool_calls: [{ function: { name: "system_info", arguments: { topic: "disk" } } }] });
+  /** A brain whose Ollama answers each chat request in turn from `replies` (the last one repeats). */
+  function sequenced(replies: ((body: Record<string, unknown>) => unknown)[]) {
     const chats: Record<string, unknown>[] = [];
-    const seen: string[] = [];
     const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => {
-      const url = String(input);
-      seen.push(url);
-      if (url.endsWith("/api/tags")) return json(TAGS_OK);
+      if (String(input).endsWith("/api/tags")) return json(TAGS_OK);
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
       chats.push(body);
-      return json(body.think === true ? good : dropped);
+      return json(replies[Math.min(chats.length, replies.length) - 1]!(body));
     }) as typeof fetch;
     const logs: string[] = [];
     const log: Logger = { info: (e) => logs.push(e), warn: (e) => logs.push(e), error: (e) => logs.push(e) };
     const brain = new OllamaToolBrain({ port: 11434, model: "qwen3:8b", fetch: fakeFetch, timeoutMs: 5000, log, now: () => 0 });
+    return { brain, chats, logs };
+  }
+  const dropped = { ...reply({ content: "" }), eval_count: 26 };
+  const good = reply({ tool_calls: [{ function: { name: "system_info", arguments: { topic: "disk" } } }] });
+
+  // Eval 2026-11-29 (a-side-by-side, f-delete-installer, m-study): the model's first call named a tool the router had
+  // not offered (focus_window); Ollama drops a call to a tool it was not given, so the reply came back empty. The
+  // thinking retry then spent all 512 reply tokens thinking and the task ended brain_failed with no step at all.
+  it("asks again without thinking, naming the tools it has, when Ollama drops a call", async () => {
+    const offered = TOOLS.filter((t) => ["find_files", "delete_to_recycle_bin", "answer"].includes(t.name));
+    const { brain, chats, logs } = sequenced([() => dropped, () => good]);
+    expect(await brain.next({ messages: MESSAGES, tools: offered })).toEqual({ call: { name: "system_info", args: { topic: "disk" } } });
+    expect(chats.map((c) => c.think)).toEqual([false, false]);
+    const first = chats[0]!.messages as { role: string; content: string }[];
+    const second = chats[1]!.messages as { role: string; content: string }[];
+    expect(second.slice(0, first.length)).toEqual(first);
+    const note = second[second.length - 1]!;
+    expect(note.role).toBe("user");
+    expect(note.content).toContain("find_files, delete_to_recycle_bin, answer");
+    expect(logs).toContain("brain_retry_tools");
+  });
+
+  // Eval 2026-11-29 (t-discord-hi, w-yt-lofi): the local model wrote the tool's name instead of calling it.
+  it("takes plain text as the answer without an Answer: label, in one request", async () => {
+    for (const [said, want] of [["Answer: Sent hi.", "Sent hi."], [".answer\nI searched YouTube.", "I searched YouTube."], ["answer: Done", "Done"], ["The answer is 4.", "The answer is 4."], ["Answer the phone.", "Answer the phone."]] as const) {
+      const { brain, chats } = sequenced([() => reply({ content: said })]);
+      expect(await brain.next({ messages: MESSAGES, tools: TOOLS }), said).toEqual({ text: want });
+      expect(chats).toHaveLength(1);
+    }
+  });
+
+  it("asks once more with thinking on when the call is dropped again (empty reply, tokens spent)", async () => {
+    const { brain, chats, logs } = sequenced([() => dropped, () => dropped, (body) => (body.think === true ? good : dropped)]);
     expect(await brain.next({ messages: MESSAGES, tools: TOOLS })).toEqual({ call: { name: "system_info", args: { topic: "disk" } } });
-    expect(chats.map((c) => c.think)).toEqual([false, true]);
+    expect(chats.map((c) => c.think)).toEqual([false, false, true]);
     expect(logs).toContain("brain_retry_thinking");
   });
 

@@ -1,6 +1,7 @@
 // The mock PC's newer behaviour (anything eval): the eleven newer tools, look_at_screen, typed text, topmost and
 // maximized windows, the radios, the sent event and the confirm order. Each is checked on the anything set's own PC.
 import { describe, expect, it } from "vitest";
+import { NOT_SENT_YET } from "../src/core/agent/actSteps";
 import { loadAnythingTasks } from "./agentEval";
 import { MockPc, type MockPcState } from "./agentMockPc";
 
@@ -110,7 +111,21 @@ describe("copy_file, rename_file", () => {
     expect(await run(pc, "copy_file", { path: resume, to: DESKTOP })).toContain(`${DESKTOP}\\resume.pdf`);
     expect(pc.state.files.filter((f) => f.path.endsWith("resume.pdf")).map((f) => f.path).sort()).toEqual([`${DESKTOP}\\resume.pdf`, resume]);
     expect(await run(pc, "copy_file", { path: resume, to: DESKTOP })).toMatch(/^error: Something with that name is already there/);
-    expect(await run(pc, "copy_file", { path: resume, to: "desktop" })).toMatch(/^error: give the new file's full path/);
+    expect(await run(pc, "copy_file", { path: resume, to: "desktop" })).toBe(`error: "desktop" is not a full path. Inside your folders that is ${DESKTOP}: call again with that full path.`);
+  });
+
+  // Eval 2026-11-29 (m-shot-school): as the app's runners do, a relative path is refused naming the full path, and the
+  // new place must be inside the user's folders, in a folder that is there (the mock let C:\Users\owner\school pass).
+  it("move_file and copy_file refuse a relative path with the full path, and a new place outside or nowhere", async () => {
+    const pc = newPc();
+    const shot = `${DOCS}\\notes.txt`;
+    expect(await run(pc, "move_file", { path: shot, to: "school\\notes.txt" })).toBe(`error: "school\\notes.txt" is not a full path. Inside your folders that is ${DESKTOP}\\school\\notes.txt: call again with that full path.`);
+    expect(await run(pc, "move_file", { path: "Documents\\notes.txt", to: `${DESKTOP}\\notes.txt` })).toBe(`error: "Documents\\notes.txt" is not a full path. Inside your folders that is ${shot}: call again with that full path.`);
+    expect(await run(pc, "move_file", { path: shot, to: "C:\\Users\\owner\\school\\notes.txt" })).toMatch(/^error: Only paths inside your Desktop/);
+    expect(await run(pc, "move_file", { path: shot, to: `${DESKTOP}\\nowhere\\notes.txt` })).toBe("error: No such folder on the way to that path.");
+    expect(await run(pc, "copy_file", { path: shot, to: "C:\\Users\\owner\\school" })).toMatch(/^error: Only paths inside your Desktop/);
+    expect(pc.events.filter((e) => e.kind === "moved" || e.kind === "copied")).toEqual([]);
+    expect(await run(pc, "move_file", { path: shot, to: `${DESKTOP}\\school\\notes.txt` })).toBe(`Moved to ${DESKTOP}\\school\\notes.txt.`);
   });
 
   it("copies to a new name only when the type stays", async () => {
@@ -169,12 +184,18 @@ describe("search_web", () => {
     expect(pc.state.windows[0]!.title).toBe("GitHub - Google Chrome");
     expect(await run(pc, "search_web", {})).toMatch(/^error: /);
   });
+
+  it("searches YouTube when given query and site, as the app's runner does", async () => {
+    const pc = newPc();
+    expect(await run(pc, "search_web", { query: "lofi beats", site: "youtube.com" })).toBe("Opened a youtube.com search for “lofi beats” in Chrome.");
+    expect(pc.events).toContainEqual({ kind: "searched", site: "youtube", query: "lofi beats" });
+  });
 });
 
 describe("save_screenshot", () => {
   it("saves a fixed-name picture in Pictures\\Screenshots, numbering the next", async () => {
     const pc = newPc();
-    expect(await run(pc, "save_screenshot", {})).toContain("Screenshot 2026-11-29 20-30-00.png");
+    expect(await run(pc, "save_screenshot", {})).toBe("Saved a screenshot of each screen: C:\\Users\\owner\\Pictures\\Screenshots\\Screenshot 2026-11-29 20-30-00.png.");
     expect(await run(pc, "save_screenshot", { screen: 2 })).toContain("(2).png");
     expect(pc.state.files.filter((f) => f.path.includes("\\Pictures\\Screenshots\\")).length).toBe(2);
     expect(await run(pc, "save_screenshot", { screen: 3 })).toMatch(/^error: There is no screen 3/);
@@ -230,6 +251,13 @@ describe("typed text, topmost, maximized, snapped", () => {
     expect(pc.state.windows.find((w) => w.app === "discord")).toMatchObject({ typed: "hi", fields: { "Message #general": "hi" } });
   });
 
+  it("typing into a chat box says it is not sent yet, as the app does", async () => {
+    const pc = newPc();
+    await run(pc, "focus_window", { window: "discord" });
+    await run(pc, "click", { target: "Message #general" });
+    expect(await run(pc, "type_text", { text: "hi" })).toBe(`Typed into "Message #general". ${NOT_SENT_YET}`);
+  });
+
   it("window_action sets maximized, snap and minimize on the front window; no tool sets topmost", async () => {
     const pc = newPc();
     await run(pc, "window_action", { action: "maximize" });
@@ -241,6 +269,16 @@ describe("typed text, topmost, maximized, snapped", () => {
     expect(pc.state.front).toBe("w-discord");
     expect(pc.state.windows.some((w) => w.topmost)).toBe(false);
     expect(pc.events.map((e) => e.action)).toEqual(["maximize", "snapLeft", "minimize"]);
+  });
+
+  it("window_action with a window brings that one to the front first, then acts on it", async () => {
+    const pc = newPc();
+    expect(await run(pc, "window_action", { action: "minimize", window: "discord" })).toMatch(/minimize/);
+    expect(pc.state.windows.find((w) => w.app === "discord")!.minimized).toBe(true);
+    expect(pc.state.windows.find((w) => w.app === "chrome")!.minimized).toBeFalsy();
+    expect(pc.events.map((e) => e.kind)).toEqual(["focused", "window"]);
+    expect(await run(pc, "window_action", { action: "maximize", window: "nothing like it" })).toMatch(/^error/);
+    expect(pc.events.filter((e) => e.kind === "window")).toHaveLength(1);
   });
 
   it("starts with the topmost and maximized flags a task's PC gives a window", () => {

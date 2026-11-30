@@ -1,6 +1,8 @@
 // A deterministic pretend PC for the agent eval: answers the read tools from a fixed state and records every action
 // as an event, so a task is scored on what happened (the essay window is on screen 2) rather than on one exact call
 // sequence. Pure TypeScript: nothing here touches the real PC.
+import { relativePathReason, userPath, USER_FOLDER_NAMES, type UserFolders } from "../src/core/agent/actPaths";
+import { NOT_SENT_YET } from "../src/core/agent/actSteps";
 import { pcContext } from "../src/core/agent/context";
 import { folderNameProblem, formatFolder, type KnownFolder, listTarget } from "../src/core/agent/folders";
 import type { ToolCall } from "../src/core/agent/loop";
@@ -10,7 +12,7 @@ import { chatPlace, type FrontWindow, sendNeedsConfirm } from "../src/core/agent
 import { firstWords, noteFileName, noteLine } from "../src/core/agent/notes";
 import { SETTINGS_PAGES, type SettingsPage } from "../src/core/agent/settingsPages";
 import { needsConfirm } from "../src/core/agent/tools";
-import { webTarget } from "../src/core/agent/web";
+import { searchDoneText, searchTarget } from "../src/core/agent/web";
 import { MEDIA_KEYS } from "../src/core/control/helper";
 import { fileQueryWords, openablePath } from "../src/core/control/files";
 import { isRiskyName } from "../src/core/control/safety";
@@ -134,6 +136,9 @@ function knownPath(k: KnownFolder): string {
   return `${HOME}\\${k[0]!.toUpperCase()}${k.slice(1)}`;
 }
 
+/** The six user folders, for the app's own path rules (actPaths.ts). */
+const MOCK_FOLDERS: UserFolders = Object.fromEntries(USER_FOLDER_NAMES.map((f) => [f, knownPath(f)])) as UserFolders;
+
 function parentOf(path: string): string {
   return path.slice(0, Math.max(0, path.lastIndexOf("\\")));
 }
@@ -246,7 +251,7 @@ export class MockPc {
       case "type_text": return this.typeText(a.text);
       case "press_keys": return this.pressKeys(a.keys);
       case "scroll": return this.scroll(a.direction, a.amount ?? "normal");
-      case "window_action": return this.windowAction(a.action, a.screen);
+      case "window_action": return this.windowAction(a.action, a.screen, a.window);
       case "set_volume": return this.setVolume(a.level, a.mute);
       case "set_brightness":
         this.state.brightness = a.level;
@@ -457,7 +462,7 @@ export class MockPc {
       w.fields = { ...w.fields, [w.field]: (w.fields?.[w.field] ?? "") + text };
       w.typed = (w.typed ?? "") + text;
       this.event("typed", { app: w.app, title: w.title, field: w.field, text });
-      return `Typed into "${w.field}".`;
+      return `Typed into "${w.field}".${chatPlace(this.frontWindow()) !== null ? ` ${NOT_SENT_YET}` : ""}`;
     }
     if (w.editor) {
       w.typed = (w.typed ?? "") + text;
@@ -506,7 +511,10 @@ export class MockPc {
     return `Scrolled ${direction}.`;
   }
 
-  private windowAction(action: string, screen: number | undefined): string {
+  private windowAction(action: string, screen: number | undefined, window: string | undefined): string {
+    // A named window comes to the front first, as the app's runner does (focus_window, then the action).
+    const focused = window === undefined ? "" : this.focusWindow(window);
+    if (focused.startsWith("error")) return focused;
     const w = this.front();
     if (!w) return "error: no window is in front.";
     if (action === "move") {
@@ -557,10 +565,30 @@ export class MockPc {
     return `Moved ${baseName(f.path)} to the Recycle Bin.`;
   }
 
+  /** As the app's runners: a path without its drive is refused naming the full path (relativeRefusal). */
+  private relative(raw: string, opts: { root?: "allow" } = {}): string | null {
+    const inside = Object.fromEntries(USER_FOLDER_NAMES.map((f) => [f, this.state.files.filter((x) => x.folder && samePath(parentOf(x.path), MOCK_FOLDERS[f])).map((x) => baseName(x.path))]));
+    const why = relativePathReason(raw, MOCK_FOLDERS, inside, opts);
+    return why === null ? null : `error: ${why}`;
+  }
+
+  /** As the app's runners: a new place inside the user's folders (userPath), with a folder that is there on the way. */
+  private placeProblem(to: string, opts: { root?: "allow" } = {}): string | null {
+    const checked = userPath(to, MOCK_FOLDERS, opts);
+    if (!checked.ok) return `error: ${checked.reason}`;
+    if (checked.at.parts.length === 0) return null;
+    const parent = parentOf(checked.at.path);
+    const there = Object.values(MOCK_FOLDERS).some((k) => samePath(k, parent)) || this.state.files.some((g) => g.folder && samePath(g.path, parent));
+    return there ? null : "error: No such folder on the way to that path.";
+  }
+
   private moveFile(path: string, to: string): string {
+    const relative = this.relative(path) ?? this.relative(to);
+    if (relative !== null) return relative;
     const f = this.state.files.find((g) => samePath(g.path, path));
     if (!f) return "error: no file at that path. Use a full path from find_files.";
-    if (!/^[A-Za-z]:\\/.test(to)) return "error: the new place must be a full path like C:\\Users\\...";
+    const place = this.placeProblem(to);
+    if (place !== null) return place;
     // The real move never replaces anything and never moves "into" a folder: the new path must be free.
     if (this.state.files.some((g) => samePath(g.path, to))) return "error: something is already at the new path.";
     this.event("moved", { from: f.path, to, confirmed: this.callConfirmed });
@@ -646,10 +674,13 @@ export class MockPc {
   }
 
   private copyFile(path: string, to: string): string {
+    const relative = this.relative(path) ?? this.relative(to, { root: "allow" });
+    if (relative !== null) return relative;
     const f = this.state.files.find((g) => samePath(g.path, path));
     if (!f) return "error: no file at that path. Use a full path from find_files.";
     if (f.folder) return "error: copy_file copies one file: that is a folder.";
-    if (!/^[A-Za-z]:\\/.test(to)) return "error: give the new file's full path, or a folder's full path.";
+    const place = this.placeProblem(to, { root: "allow" });
+    if (place !== null) return place;
     const dest = this.state.files.find((g) => samePath(g.path, to));
     let target: string;
     if (dest?.folder) target = `${dest.path}\\${baseName(f.path)}`;
@@ -719,10 +750,10 @@ export class MockPc {
   }
 
   private searchWeb(args: Record<string, unknown>): string {
-    const target = webTarget(args);
+    const target = searchTarget(args);
     if (!target.ok) return `error: ${target.reason}`;
     this.openUrl(target.url, undefined);
-    return target.kind === "search" ? `Opened a Google search for “${String(args.query).trim()}” in Chrome.` : `Opened ${target.url} in Chrome.`;
+    return searchDoneText(target, args, "Chrome");
   }
 
   private saveScreenshot(screen: number | undefined): string {
@@ -734,7 +765,7 @@ export class MockPc {
     const path = `${knownPath("pictures")}\\Screenshots\\${name}`;
     this.state.files.push({ path, modified: MOCK_DAY });
     this.event("screenshot", { path });
-    return `Saved a screenshot of ${screen === undefined ? "each screen" : `screen ${screen}`} in Pictures\\Screenshots: ${name}.`;
+    return `Saved a screenshot of ${screen === undefined ? "each screen" : `screen ${screen}`}: ${path}.`;
   }
 
   private power(action: string): string {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_QUERY_CHARS, webNeedsConfirm, webTarget } from "../src/core/agent/web";
+import { MAX_QUERY_CHARS, searchTarget, webNeedsConfirm, webTarget } from "../src/core/agent/web";
 import { sendNeedsConfirm } from "../src/core/agent/sends";
 import { describeCall, sendConfirmText, workingText } from "../src/core/agent/describe";
 import { toolByName } from "../src/core/agent/tools";
@@ -78,6 +78,47 @@ describe("search_web waits for confirm unless every word is one the owner said (
     expect(webNeedsConfirm({ query: 5 }, "search 5")).toBe(true);
     expect(webNeedsConfirm({ site: "user@x.com" }, "go to user@x.com")).toBe(true);
     expect(webNeedsConfirm({}, "search")).toBe(true);
+  });
+});
+
+// Eval 2026-11-29 (w-yt-lofi): "search youtube for lofi beats" became search_web { query, site }, which failed.
+describe("search_web with query and site: a search of that site", () => {
+  it("searches YouTube on YouTube's own results page, however the site is written", () => {
+    for (const site of ["youtube.com", "youtube", "www.youtube.com", "YouTube.com"]) {
+      expect(searchTarget({ query: "lofi beats", site }), site).toEqual({ ok: true, kind: "siteSearch", url: "https://www.youtube.com/results?search_query=lofi%20beats" });
+    }
+  });
+
+  it("searches any other site through Google's site: search", () => {
+    expect(searchTarget({ query: "usb cable", site: "amazon.ca" })).toEqual({ ok: true, kind: "siteSearch", url: "https://www.google.com/search?q=site%3Aamazon.ca%20usb%20cable" });
+  });
+
+  it("keeps both halves' rules, and is webTarget with one of them", () => {
+    expect(searchTarget({ query: "x", site: "evil.com/steal?x=1" }).ok).toBe(false);
+    expect(searchTarget({ query: "  ", site: "youtube.com" }).ok).toBe(false);
+    expect(searchTarget({ query: "a".repeat(MAX_QUERY_CHARS + 1), site: "youtube.com" }).ok).toBe(false);
+    expect(searchTarget({ query: "a\nb", site: "youtube.com" }).ok).toBe(false);
+    expect(searchTarget({ query: "cats" })).toEqual(webTarget({ query: "cats" }));
+    expect(searchTarget({ site: "github.com" })).toEqual(webTarget({ site: "github.com" }));
+    expect(searchTarget({})).toEqual(webTarget({}));
+  });
+
+  it("still always waits for confirm (the confirm rule is unchanged: both arguments fail closed)", () => {
+    const call = { name: "search_web", args: { query: "lofi beats", site: "youtube.com" } };
+    expect(webNeedsConfirm(call.args, "search youtube for lofi beats")).toBe(true);
+    expect(sendNeedsConfirm(call, null, "search youtube for lofi beats", [])).toBe(true);
+  });
+
+  it("is told to the model in the tool's description", () => {
+    const d = toolByName("search_web")!.description;
+    expect(d).not.toMatch(/not both/);
+    expect(d).toMatch(/both[^.]*search[^.]*site/i);
+  });
+
+  it("is worded with the site, and its confirm says where the words go", () => {
+    expect(describeCall({ name: "search_web", args: { query: "lofi beats", site: "youtube" } })).toBe("Search youtube.com for “lofi beats”");
+    expect(sendConfirmText({ name: "search_web", args: { query: "lofi beats", site: "youtube" } }, null)).toEqual({ ok: true, text: "Search youtube.com for “lofi beats”: these words go to YouTube. Say confirm, or no" });
+    expect(sendConfirmText({ name: "search_web", args: { query: "usb", site: "amazon.ca" } }, null)).toEqual({ ok: true, text: "Search amazon.ca for “usb”: these words go to Google. Say confirm, or no" });
   });
 });
 

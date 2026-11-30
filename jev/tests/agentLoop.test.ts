@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AGENT_LIMITS, type AgentMessage, type ConfirmAnswer, type AgentPorts, type BrainTurn, runAgent, type ToolBrain, type ToolCall } from "../src/core/agent/loop";
+import { AGENT_LIMITS, AGENT_SYSTEM, type AgentMessage, type ConfirmAnswer, type AgentPorts, type BrainTurn, runAgent, type ToolBrain, type ToolCall } from "../src/core/agent/loop";
 import { checkArgs, TOOL_TEXT_CAP, type ToolResult } from "../src/core/agent/readTools";
 import { needsConfirm, TOOLS } from "../src/core/agent/tools";
 import { AGENT_REFUSAL } from "../src/core/agent/refuse";
@@ -49,6 +49,24 @@ function rig(brain: ToolBrain, opts: { confirm?: boolean | ((c: ToolCall) => Pro
   };
   return { ports, ran, confirmed };
 }
+
+describe("agent loop: the system prompt", () => {
+  // Eval 2026-11-29: "window_action acts on the front window only" left the model maximizing the wrong window.
+  it("tells the model to name the window in window_action, and keeps the front-window rule for input", () => {
+    expect(AGENT_SYSTEM).toMatch(/window_action: give the window's title in "window"/);
+    expect(AGENT_SYSTEM).toMatch(/click, type_text, press_keys and scroll act on the front window only/);
+  });
+
+  // Eval 2026-11-29 (t-save): "save this" ended with "I am ready to save the file." and no key pressed.
+  it("says how to save what is in front", () => {
+    expect(AGENT_SYSTEM).toMatch(/save[^.]*press ctrl\+s/i);
+  });
+
+  // Eval 2026-11-29 (t-discord-hi): "hi" typed in the message box, then "Sent" with no Enter pressed.
+  it("says a typed message is sent with enter, and that the send is shown to confirm", () => {
+    expect(AGENT_SYSTEM).toMatch(/send[^.]*press enter[^.]*confirm/i);
+  });
+});
 
 describe("agent loop: finishing", () => {
   it("ends on answer with its text, without running answer as a tool", async () => {

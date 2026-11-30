@@ -86,6 +86,15 @@ describe("copy_file (undoable)", () => {
     expect(await tryCall("summarize my essay", call)).toMatchObject({ ran: 0, invalid: 1 });
   });
 
+  // Eval 2026-11-29 (m-shot-school): a relative path is refused, naming the full path it most likely means.
+  it.skipIf(notWindows)("refuses a path without its drive, naming the full path inside the user's folders, and copies nothing", async () => {
+    const { run } = files();
+    expect(await run("copy_file", { path: inDocs("essay.docx"), to: "school\\essay.docx" })).toEqual({ ok: false, reason: `"school\\essay.docx" is not a full path. Inside your folders that is ${inDocs("School", "essay.docx")}: call again with that full path.` });
+    expect(await run("copy_file", { path: "essay.docx", to: folders.desktop })).toMatchObject({ ok: false, reason: expect.stringMatching(/^Give the full path/) });
+    expect(readdirSync(inDocs("School"))).toEqual([]);
+    expect(readdirSync(folders.desktop)).toEqual([]);
+  });
+
   it.skipIf(notWindows)("copies a file to a new path, or into a folder under its own name", async () => {
     const { run } = files();
     expect(await run("copy_file", { path: inDocs("essay.docx"), to: inDocs("essay backup.docx") })).toEqual({ ok: true, text: `Copied ${inDocs("essay.docx")} to ${inDocs("essay backup.docx")}.` });

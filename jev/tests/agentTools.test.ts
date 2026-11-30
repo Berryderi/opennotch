@@ -26,6 +26,13 @@ describe("PC agent tool list", () => {
     expect(toolByName("close_window")!.description).toMatch(/tab/i);
   });
 
+  it("lets window_action name its window (optional, never empty), and stays undoable", () => {
+    const t = toolByName("window_action")!;
+    expect(t.params.properties.window).toMatchObject({ type: "string", minLength: 1 });
+    expect(t.params.required).toEqual(["action"]);
+    expect(t.risk).toBe("undoable");
+  });
+
   it("treats a tool it does not know as needing confirm", () => {
     expect(toolByName("format_disk")).toBeUndefined();
     expect(needsConfirm("format_disk")).toBe(true);

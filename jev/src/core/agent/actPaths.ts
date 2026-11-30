@@ -88,6 +88,36 @@ export function userPath(raw: unknown, folders: UserFolders, opts: { root?: "all
   return { ok: true, at: { path: [best.root, ...parts].join("\\"), root: best.root, folder: best.folder, parts } };
 }
 
+/** The model's own path, echoed in a refusal, cut to this. */
+const MAX_ECHO_PATH = 120;
+
+/**
+ * Why a path without its drive is refused, naming the full path it most likely means (eval 2026-11-29, m-shot-school:
+ * "Pictures\Screenshots\..." and "school\...", then a guessed C:\Users\owner\school): its first part is one of the
+ * user's folders, or a folder directly inside exactly one of them (`inside`: those folders' subfolder names). Only a
+ * path userPath accepts is ever named. Never acted on: the model calls again with the full path, so a confirm shows
+ * it. Null for anything else (a full path, a network path, no text), which userPath judges as before.
+ */
+export function relativePathReason(
+  raw: unknown,
+  folders: UserFolders,
+  inside: Partial<Record<UserFolderName, readonly string[]>>,
+  opts: { root?: "allow" | "refuse" } = {},
+): string | null {
+  if (typeof raw !== "string") return null;
+  const p = tidy(raw);
+  if (p === "" || /^[A-Za-z]:/.test(p) || p.startsWith("\\")) return null;
+  const parts = p.split("\\");
+  const first = parts[0]!.toLowerCase();
+  const known = USER_FOLDER_NAMES.find((f) => FOLDER_WORDS[f].toLowerCase() === first);
+  const fits = known
+    ? [[tidy(folders[known]), ...parts.slice(1)].join("\\")]
+    : USER_FOLDER_NAMES.flatMap((f) => (inside[f] ?? []).filter((n) => n.toLowerCase() === first).map((n) => [tidy(folders[f]), n, ...parts.slice(1)].join("\\")));
+  const good = fits.filter((full) => userPath(full, folders, opts).ok);
+  if (good.length === 1) return `"${raw.trim().slice(0, MAX_ECHO_PATH)}" is not a full path. Inside your folders that is ${good[0]}: call again with that full path.`;
+  return `${FULL_PATH}${good.length > 1 ? ` It could be ${good.join(" or ")}.` : " find_files or list_folder gives full paths."}`;
+}
+
 /** A new file or folder name: one part, no path, the same rules as any part of a path. */
 export function folderName(raw: unknown): { ok: true; name: string } | { ok: false; reason: string } {
   if (typeof raw !== "string") return no("Give a name for the new folder.");

@@ -10,7 +10,7 @@ import { folderWord } from "./actPaths";
 import { knownFolder } from "./folders";
 import { chatPlace, type FrontWindow, isBrowser } from "./sends";
 import { toolByName } from "./tools";
-import { siteDomain } from "./web";
+import { siteDomain, siteSearchGoesTo } from "./web";
 import { SETTINGS_PAGES, type SettingsPage } from "./settingsPages";
 import { durationWords } from "./timers";
 
@@ -82,7 +82,7 @@ export function describeCall(call: ToolCall): string {
     case "scroll":
       return `Scroll ${text(a.direction)}${typeof a.amount === "string" && a.amount !== "normal" ? ` (${a.amount})` : ""}`;
     case "window_action":
-      return windowAction(a.action, a.screen);
+      return windowAction(a.action, a.screen, a.window);
     case "set_volume":
       if (typeof a.level === "number") return `Set the volume to ${a.level}%`;
       return a.mute === false ? "Unmute the sound" : "Mute the sound";
@@ -127,7 +127,8 @@ export function describeCall(call: ToolCall): string {
     case "save_screenshot":
       return typeof a.screen === "number" ? `Save a screenshot of screen ${a.screen}` : "Save a screenshot of every screen";
     case "search_web": {
-      const where = a.query !== undefined ? `Search Google for ${quoted(a.query)}` : `Go to ${siteDomain(a.site) ?? text(a.site)}`;
+      const site = siteDomain(a.site)?.replace(/^www\./, "") ?? text(a.site);
+      const where = a.query !== undefined ? (a.site !== undefined ? `Search ${site} for ${quoted(a.query)}` : `Search Google for ${quoted(a.query)}`) : `Go to ${siteDomain(a.site) ?? text(a.site)}`;
       return text(a.profile) === "" ? where : `${where} in Chrome (${text(a.profile)})`;
     }
     case "close_window":
@@ -154,22 +155,24 @@ export function describeCall(call: ToolCall): string {
   }
 }
 
-function windowAction(action: unknown, screen: unknown): string {
+/** "the front window", or the window the call names. */
+function windowAction(action: unknown, screen: unknown, window: unknown): string {
+  const w = typeof window === "string" && text(window) !== "" ? quoted(window) : "the front window";
   switch (action) {
     case "minimize":
-      return "Minimize the front window";
+      return `Minimize ${w}`;
     case "maximize":
-      return "Maximize the front window";
+      return `Maximize ${w}`;
     case "restore":
-      return "Restore the front window";
+      return `Restore ${w}`;
     case "snapLeft":
-      return "Snap the front window left";
+      return `Snap ${w} left`;
     case "snapRight":
-      return "Snap the front window right";
+      return `Snap ${w} right`;
     case "move":
-      return `Move the front window to screen ${String(screen)}`;
+      return `Move ${w} to screen ${String(screen)}`;
     default:
-      return "Change the front window";
+      return `Change ${w}`;
   }
 }
 
@@ -238,7 +241,8 @@ export function sendConfirmText(call: ToolCall, front: FrontWindow | null): Retu
   if (call.name === "open") {
     head = `Open ${quoted(call.args.what)}: the whole address goes to that site`;
   } else if (call.name === "search_web") {
-    head = `${describeCall(call)}${call.args.query !== undefined ? ": these words go to Google" : ": a site you did not name"}`;
+    const goesTo = call.args.site !== undefined ? siteSearchGoesTo(call.args.site) : "Google";
+    head = `${describeCall(call)}${call.args.query !== undefined ? `: these words go to ${goesTo}` : ": a site you did not name"}`;
   } else if (call.name === "set_clipboard") {
     head = `${describeCall(call)}: words you did not say`;
   } else {

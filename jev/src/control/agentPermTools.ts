@@ -22,7 +22,7 @@ import { capText, checkArgs, TOOL_TEXT_CAP, type ToolResult, type ToolRunner } f
 import { toolByName } from "../core/agent/tools";
 import type { ControlHelper, ControlHelperPort, FileOpFailure, InputFailure } from "../core/control/helper";
 import type { Logger } from "../core/log";
-import { checkOnDisk, errorKind, failureReason } from "./agentActTools";
+import { checkOnDisk, errorKind, failureReason, relativeRefusal } from "./agentActTools";
 
 /** What the permanent tools need from the voice session's control helper (ControlHelper has all of it). */
 export type AgentPermHelper = Pick<ControlHelperPort, "windows" | "windowOp"> & Pick<ControlHelper, "recycle" | "move" | "elevated">;
@@ -130,6 +130,10 @@ export function agentPermTools(deps: AgentPermDeps): AgentPermRunner {
   };
 
   const move = async (rawFrom: unknown, rawTo: unknown): Promise<string> => {
+    // A path without its drive: refused, naming the full path it most likely means (eval m-shot-school). The model
+    // calls again with that path, so what the owner confirms is the path that moves.
+    const relative = (await relativeRefusal(rawFrom, deps.folders())) ?? (await relativeRefusal(rawTo, deps.folders()));
+    if (relative !== null) throw new Refusal(relative);
     const from = await existingItem(rawFrom);
     const folders = deps.folders();
     const toChecked = userPath(rawTo, folders);

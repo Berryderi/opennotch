@@ -8,6 +8,7 @@ import type { WindowInfo } from "../control/helper";
 import { REFUSALS, isRefusalCode, type RefusalCode } from "../control/safety";
 import type { ScreenInfo } from "../control/screens";
 import { KEY_CHORDS, MAX_SCREEN, MAX_TYPE_CHARS, MAX_WHAT_CHARS, parseSteps, type Step } from "../control/steps";
+import { chatPlace } from "./sends";
 
 /** The tools that run as one executor step. */
 export const ACT_STEP_TOOLS = ["open", "focus_window", "click", "type_text", "press_keys", "scroll", "window_action"] as const;
@@ -118,6 +119,8 @@ function frontLine(after: readonly WindowInfo[] | null): string {
 
 const SCROLLED: Record<string, string> = { little: " a little", normal: "", lot: " a lot" };
 const CLICKED: Record<string, string> = { left: "Clicked", right: "Right-clicked", double: "Double-clicked" };
+/** After typing into a chat or mail window (eval 2026-11-29, t-discord-hi: "hi" typed, then "Sent" with no Enter). */
+export const NOT_SENT_YET = "Not sent yet: press enter to send it (the owner is asked to confirm first).";
 const WINDOW_DONE: Record<string, string> = { minimize: "Minimized", maximize: "Maximized", restore: "Restored", snapLeft: "Snapped left", snapRight: "Snapped right", move: "Moved" };
 
 /**
@@ -134,8 +137,10 @@ export function actDoneText(step: Step, before: readonly WindowInfo[] | null, af
       return `Switched to "${echo(step.what)}".${frontLine(after)}`;
     case "click":
       return `${CLICKED[step.button]} "${echo(step.what)}".${frontLine(after)}`;
-    case "type":
-      return `Typed ${step.text.length} characters${target ? ` into ${label(target)}` : ""}.`;
+    case "type": {
+      const chat = target !== undefined && chatPlace({ process: target.process, title: target.title }) !== null;
+      return `Typed ${step.text.length} characters${target ? ` into ${label(target)}` : ""}.${chat ? ` ${NOT_SENT_YET}` : ""}`;
+    }
     case "press":
       return `Pressed ${step.keys}.${frontLine(after)}`;
     case "scroll":

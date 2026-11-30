@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { folderName, insideOrSame, userPath, USER_FOLDER_NAMES, type UserFolders } from "../src/core/agent/actPaths";
+import { folderName, insideOrSame, relativePathReason, userPath, USER_FOLDER_NAMES, type UserFolders } from "../src/core/agent/actPaths";
 
 const HOME = String.raw`C:\Users\casey`;
 const folders: UserFolders = {
@@ -115,5 +115,37 @@ describe("insideOrSame", () => {
     expect(insideOrSame(`${DOCS}\\A\\b`, `${DOCS}\\a`)).toBe(true);
     expect(insideOrSame(`${DOCS}\\ab`, `${DOCS}\\a`)).toBe(false);
     expect(insideOrSame(`${DOCS}`, `${DOCS}\\a`)).toBe(false);
+  });
+});
+
+// Eval 2026-11-29 (m-shot-school): move_file got "Pictures\Screenshots\..." and "school\...", was told only "give the
+// full path", and then guessed C:\Users\owner\school. The refusal now names the full path it most likely means.
+describe("relativePathReason: a path without its drive, refused with the full path to use", () => {
+  const none = {};
+  it("is null for a full path, a network path or no text", () => {
+    expect(relativePathReason(`${DOCS}\notes.txt`, folders, none)).toBeNull();
+    expect(relativePathReason(String.raw`\server\share\x`, folders, none)).toBeNull();
+    expect(relativePathReason(3, folders, none)).toBeNull();
+  });
+
+  it("names the full path when the first part is one of the folders, whatever the case or slashes", () => {
+    for (const raw of [String.raw`Pictures\Screenshots\shot.png`, "pictures/Screenshots/shot.png"]) {
+      expect(relativePathReason(raw, folders, none), raw).toBe(String.raw`"${raw}" is not a full path. Inside your folders that is ${folders.pictures}\Screenshots\shot.png: call again with that full path.`);
+    }
+  });
+
+  it("names the full path when the first part is a folder directly inside exactly one of them", () => {
+    expect(relativePathReason(String.raw`school\shot.png`, folders, { desktop: ["School", "games"] })).toBe(String.raw`"school\shot.png" is not a full path. Inside your folders that is ${folders.desktop}\School\shot.png: call again with that full path.`);
+  });
+
+  it("lists both when two folders hold one by that name, and says how to find it when none does", () => {
+    const two = relativePathReason(String.raw`school\a.txt`, folders, { desktop: ["school"], documents: ["School"] });
+    expect(two).toContain(String.raw`${folders.desktop}\school\a.txt or ${folders.documents}\School\a.txt`);
+    expect(two).toMatch(/^Give the full path/);
+    expect(relativePathReason(String.raw`nowhere\a.txt`, folders, { desktop: ["school"] })).toMatch(/^Give the full path.*find_files or list_folder gives full paths\.$/);
+  });
+
+  it("never suggests a path the path rule would refuse", () => {
+    expect(relativePathReason(String.raw`Pictures\..\..\Windows\x.dll`, folders, none)).toMatch(/^Give the full path/);
   });
 });

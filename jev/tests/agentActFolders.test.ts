@@ -75,7 +75,7 @@ describe("list_folder: names in one of the user's folders (folders.ts wording)",
       expect(lines[0]).toContain(`4 items in ${docs}`);
       // The junction was made just now, so it is the newest: the other three keep their set times' order.
       expect(lines.slice(1).filter((l) => !l.startsWith("Linked"))).toEqual(["b notes.txt", "Projects (folder)", "A essay.docx"]);
-      expect(lines).toContain("Linked (link, not followed)");
+      expect(lines).toContain("Linked (link, not followed) (newest)");
       expect(r.text).not.toContain("secret contents");
     }
   });

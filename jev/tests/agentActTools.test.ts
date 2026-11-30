@@ -274,6 +274,24 @@ describe("agentActTools: the planner's keys, and the window pin for one request 
     expect(ran).toHaveLength(1);
   });
 
+  // Eval 2026-11-29 (a-max-word, a-min-but-chrome): acting on the front window only, the model maximized or minimized
+  // the wrong window and looped. A named window is focused first, as its own executor step with every guard.
+  it("window_action with a window runs focus_window first, then the action, each as its own step", async () => {
+    const { desk, ran, run } = withFakeExecutor();
+    desk.wins = [win({ hwnd: 1, foreground: true }), win({ hwnd: 2, process: "winword", title: "Essay - Word" })];
+    const r = await run("window_action", { action: "maximize", window: "word" });
+    expect(r.ok).toBe(true);
+    expect(ran.map((x) => x.steps)).toEqual([[{ op: "focus", what: "word" }], [{ op: "window", action: "maximize" }]]);
+    expect(r.ok && r.text).toMatch(/^Switched to "word"\..* Maximized /);
+  });
+
+  it("window_action with a window does nothing more when the focus is refused", async () => {
+    const { ran, run } = withFakeExecutor({ ok: false, reason: "no_window" });
+    const r = await run("window_action", { action: "minimize", window: "word" });
+    expect(r.ok).toBe(false);
+    expect(ran.map((x) => x.steps)).toEqual([[{ op: "focus", what: "word" }]]);
+  });
+
   it("focus_window, open and window_action set the pin to what is in front after them", async () => {
     const { desk, run } = withFakeExecutor();
     desk.wins = [win({ hwnd: 1, foreground: true })];

@@ -65,7 +65,8 @@ describe("save_screenshot (undoable)", () => {
   it.skipIf(notWindows)("saves one screen into Pictures\\Screenshots, making the folder", async () => {
     const { run, captured, dir } = shots();
     expect(existsSync(dir())).toBe(false);
-    expect(await run("save_screenshot", { screen: 2 })).toEqual({ ok: true, text: "Saved a screenshot of screen 2 in Pictures\\Screenshots: Screenshot 2026-11-25 22-41-07.png." });
+    // The full path (eval 2026-11-29, m-shot-school): told only "Pictures\Screenshots", the model moved it by a relative path.
+    expect(await run("save_screenshot", { screen: 2 })).toEqual({ ok: true, text: `Saved a screenshot of screen 2: ${path.join(dir(), "Screenshot 2026-11-25 22-41-07.png")}.` });
     expect(captured).toEqual([202]);
     expect(readFileSync(path.join(dir(), "Screenshot 2026-11-25 22-41-07.png")).toString()).toBe("png-of-202");
   });
@@ -73,7 +74,7 @@ describe("save_screenshot (undoable)", () => {
   it.skipIf(notWindows)("every screen: one file each, named by screen", async () => {
     const { run, dir } = shots();
     const got = await run("save_screenshot", {});
-    expect(got.ok).toBe(true);
+    expect(got).toEqual({ ok: true, text: `Saved a screenshot of each screen: ${path.join(dir(), "Screenshot 2026-11-25 22-41-07 screen 1.png")}, ${path.join(dir(), "Screenshot 2026-11-25 22-41-07 screen 2.png")}.` });
     expect(readdirSync(dir()).sort()).toEqual(["Screenshot 2026-11-25 22-41-07 screen 1.png", "Screenshot 2026-11-25 22-41-07 screen 2.png"]);
   });
 
