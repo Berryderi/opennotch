@@ -1,5 +1,5 @@
 // Builds what PocketNotch's desktop app runs of Jev: the phone-only engine and its speech worker (jev/dist/).
-// The old app's full build (launcher bar, home window, head pointer) is build.mjs; it goes away with those parts.
+// build.mjs builds only Jev's command-line tools (evals, voice seeder).
 import { build } from "esbuild";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

@@ -3,10 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "description": "Hotkey launcher: type what you want open; an on-device model decides which apps you meant",
-  "main": "dist/main.js",
   "scripts": {
     "build": "node build.mjs",
-    "start": "node build.mjs && electron .",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "eval": "node build.mjs && node dist/eval.js",

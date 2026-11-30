@@ -1,5 +1,10 @@
 # jev-launcher
 
+> **Now part of PocketNotch, phone only (2026-11-29).** Jev runs inside PocketNotch's desktop app and takes commands
+> from the phone. The old app shell this page describes (hotkey, launcher bar, home window, tray, voice-control
+> overlay, start with Windows) has been removed; `npm start` no longer exists. The head pointer goes next. The rest
+> of this page is the old app's history until it is rewritten.
+
 Press **Ctrl+Alt+Space**, type what you want open in plain words, press **Enter**.
 
 ```
