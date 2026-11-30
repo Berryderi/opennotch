@@ -14,6 +14,7 @@ import { JEV_WORKING_TEXT, fitReplyText, jevReplyText } from "@/lib/desk/jev";
 import { clipToWav16k } from "@/lib/desk/jevAudio";
 import { clampScreen } from "@/lib/desk/screens";
 import { captureAppScreen, desktopApi, type DesktopApi } from "./desktopCapture";
+import { ClaudeKeyRow } from "./ClaudeKeyRow";
 import { autoOutput, parseHostParams, parsePredelay, playsAudio, showsScreen } from "./hostParams";
 import { dbToAmplitude, noiseWav, parseNoiseDb } from "./noise";
 import type { HostRole } from "./hostParams";
@@ -866,6 +867,7 @@ export default function DeskHost() {
                 </span>
               </li>
             ) : null}
+            {jev ? <DesktopKeyRow /> : null}
             <li data-on={!!stat?.phoneOnline}>
               <span className="desk-dot" aria-hidden="true" />
               <span>{stat?.phoneOnline ? "Phone: connected" : "Phone: waiting for the code"}</span>
@@ -990,4 +992,12 @@ export default function DeskHost() {
       </div>
     </Stage>
   );
+}
+
+/** The Claude key row, only inside the desktop app (a normal browser has no way to reach Jev's key store). */
+function DesktopKeyRow() {
+  const api = desktopApi();
+  const claudeKey = api?.claudeKey;
+  if (!api || !claudeKey) return null;
+  return <ClaudeKeyRow api={{ claudeKey: claudeKey.bind(api) }} />;
 }

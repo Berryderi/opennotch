@@ -269,6 +269,17 @@ if (!app.requestSingleInstanceLock()) {
       done(allowed);
     });
     session.defaultSession.setPermissionCheckHandler((wc, permission, origin, details) => permission === "media" && fromOurPage(origin) && details.mediaType !== "audio");
+    // The Claude key for Jev's cloud brain: pasted on the PC page, straight to this process (never through the server),
+    // encrypted by Windows for this app. The page only ever learns whether one is saved.
+    ipcMain.handle("pocketnotch:claude-key", async (e, action, pasted) => {
+      if (!fromOurPage(e.senderFrame?.url ?? "")) throw new Error("not allowed");
+      const engine = await jevEnginePromise;
+      if (!engine) return { jev: false, saved: false, result: "unavailable" };
+      let result = null;
+      if (action === "save" && typeof pasted === "string") result = engine.saveClaudeKey(pasted);
+      else if (action === "remove") result = engine.removeClaudeKey() ? "removed" : "failed";
+      return { jev: true, saved: engine.hasClaudeKey(), result };
+    });
     ipcMain.handle("pocketnotch:screens", async (e) => {
       if (!fromOurPage(e.senderFrame?.url ?? "")) throw new Error("not allowed");
       const list = await listScreens();
