@@ -5,6 +5,7 @@ Your computer's voice assistant, in your pocket. Open a web page on your phone, 
 - Computer page: `/desk/host` · Phone page: `/desk` · Landing: `/pocketnotch`
 - **Start here: [docs/HANDOFF.md](docs/HANDOFF.md)** (state, how it works, how to run, what's next)
 - Mac + VoiceOS setup runbook: [docs/DESK.md](docs/DESK.md) · Try it: [docs/TRY-IT.md](docs/TRY-IT.md)
+- Mac hotkey helper + opt-in golden-path check (`npm run mac:guard`): [tools/mac/README.md](tools/mac/README.md)
 
 ## Run it
 ```
