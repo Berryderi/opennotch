@@ -14,6 +14,7 @@ const PORT = Number(process.env.POCKETNOTCH_PORT) || 3000;
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 const HOST_URL = `${ORIGIN}/desk/host?engine=jev`;
 const HIDDEN_FLAG = "--hidden"; // started with Windows: stay in the tray
+const LOGIN_NAME = "PocketNotch"; // the name in Windows' startup list (Electron's default would be "electron.app.Electron")
 const SERVER_WAIT_MS = 60_000;
 const SERVER_POLL_MS = 300;
 const TRAY_ICON_SIZE = 32;
@@ -48,9 +49,18 @@ function readSettings() {
     return {};
   }
 }
-function setStartWithWindows(on) {
+const loginItem = { path: process.execPath, args: [ROOT, HIDDEN_FLAG] };
+
+/** Makes Windows' startup list match the setting (on: also at every start, so a moved folder is picked up). */
+function applyStartWithWindows(on) {
   // Unpackaged (npm run app): Windows starts electron.exe with this folder, hidden in the tray.
-  app.setLoginItemSettings({ openAtLogin: on, path: process.execPath, args: [ROOT, HIDDEN_FLAG] });
+  app.setLoginItemSettings({ ...loginItem, openAtLogin: on, name: LOGIN_NAME });
+  // The first version wrote the entry under Electron's default name: remove that one.
+  app.setLoginItemSettings({ ...loginItem, openAtLogin: false });
+}
+
+function setStartWithWindows(on) {
+  applyStartWithWindows(on);
   fs.writeFileSync(settingsFile(), JSON.stringify({ ...readSettings(), startWithWindows: on }, null, 2));
   log("start_with_windows", { on });
 }
@@ -196,7 +206,7 @@ function buildTray() {
   const menu = () =>
     Menu.buildFromTemplate([
       { label: "Open PocketNotch", click: showWindow },
-      { label: "Start with Windows", type: "checkbox", checked: app.getLoginItemSettings({ path: process.execPath, args: [ROOT, HIDDEN_FLAG] }).openAtLogin, click: (item) => setStartWithWindows(item.checked) },
+      { label: "Start with Windows", type: "checkbox", checked: app.getLoginItemSettings({ ...loginItem, name: LOGIN_NAME }).openAtLogin, click: (item) => setStartWithWindows(item.checked) },
       { type: "separator" },
       { label: "Quit PocketNotch", click: () => app.quit() },
     ]);
@@ -221,7 +231,11 @@ if (!app.requestSingleInstanceLock()) {
       log("screens_listed", { count: list.length });
       return list;
     });
-    if (readSettings().startWithWindows === undefined) setStartWithWindows(true); // first run: on, like jev-launcher
+    const startWithWindows = readSettings().startWithWindows;
+    if (startWithWindows === undefined) setStartWithWindows(true); // first run: on, like jev-launcher
+    // Re-applied only when on (keeps the entry pointing here); "off" is changed only from the tray, so a second copy or a
+    // test run with its own settings never removes the real entry.
+    else if (startWithWindows === true) applyStartWithWindows(true);
     if (!(await startServer())) return app.quit();
     buildTray();
     createWindow(process.argv.includes(HIDDEN_FLAG));
