@@ -238,6 +238,31 @@ describe("ClaudeToolBrain", () => {
     expect(JSON.stringify(logs)).not.toMatch(/bad key|slow down|offline|blocked/);
   });
 
+  it("logs an API error's status and type, and for a 400 the start of its message, cut before anything it quotes", async () => {
+    const headers = new Headers();
+    const body = (type: string, message: string) => ({ type: "error", error: { type, message } });
+    const { brain, logs } = rig([
+      new Anthropic.BadRequestError(400, body("invalid_request_error", "tools: Too many strict tools (39). The maximum is 20. Try fewer tools."), undefined, headers),
+      new Anthropic.BadRequestError(400, body("invalid_request_error", 'messages.0.content: unexpected "delete my secret essay" here'), undefined, headers),
+      new Anthropic.BadRequestError(400, body("invalid_request_error", "Schema is too complex for compilation."), undefined, headers),
+      new Anthropic.RateLimitError(429, body("rate_limit_error", "Number of request tokens has exceeded your secret limit"), undefined, headers),
+      new Anthropic.BadRequestError(400, body("made_up_type_with secret words", "x"), undefined, headers),
+      new Anthropic.APIConnectionError({ message: "offline" }),
+    ]);
+    for (let i = 0; i < 6; i += 1) await brain.next({ messages: [SYSTEM, USER], tools: TOOLS }).catch(() => {});
+    const failed = logs.filter((l) => l.event === "brain_failed").map((l) => l.data);
+    expect(failed[0]).toMatchObject({ brain: "claude", code: "http", status: 400, type: "invalid_request_error", detail: "tools: Too many strict tools (39). The maximum is 20." });
+    expect(failed[1]).toMatchObject({ status: 400, type: "invalid_request_error", detail: "messages.0.content: unexpected" });
+    expect(failed[2]).toMatchObject({ status: 400, detail: "Schema is too complex for compilation." });
+    expect(failed[3]).toMatchObject({ code: "rate_limit", status: 429, type: "rate_limit_error" });
+    expect(failed[3]).not.toHaveProperty("detail");
+    expect(failed[4]).toMatchObject({ status: 400 });
+    expect(failed[4]).not.toHaveProperty("type");
+    expect(failed[5]).toMatchObject({ code: "connection" });
+    expect(failed[5]).not.toHaveProperty("status");
+    expect(JSON.stringify(logs)).not.toMatch(/secret|offline/);
+  });
+
   it("logs numbers only: nothing said, read or answered", async () => {
     const { brain, logs } = rig([{ content: [text("Your secret plan is in notes.txt")], stop_reason: "end_turn" }]);
     await brain.next({ messages: [SYSTEM, USER], tools: TOOLS });

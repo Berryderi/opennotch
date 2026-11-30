@@ -8,7 +8,8 @@
 // passed on: what was sent once is sent the same way again.
 //
 // Privacy: what is sent is what the brief and the README name (the request, open window titles, what the tools read
-// for it). The log gets token counts, cost and times only; an error's own text is never kept.
+// for it). The log gets token counts, cost and times; of an API error, its status, its type from a fixed list and, for
+// a 400, its message's first plain words, cut before any quote (apiErrorFields). No other error text is kept.
 import Anthropic from "@anthropic-ai/sdk";
 import { BrainError, type BrainErrorCode } from "../control/brain";
 import type { Logger } from "../log";
@@ -38,10 +39,50 @@ const FAILURE_CODE: Record<CloudFailure, BrainErrorCode> = {
 };
 
 export class CloudBrainError extends BrainError {
-  constructor(readonly failure: CloudFailure) {
+  constructor(
+    readonly failure: CloudFailure,
+    /** What the API said about a refused request, for the log (apiErrorFields). */
+    readonly api: ApiErrorFields = {},
+  ) {
     super(FAILURE_CODE[failure]);
     this.name = "CloudBrainError";
   }
+}
+
+/** An API error as the log keeps it: the HTTP status, the API's error type, and for a 400 the start of its message. */
+export interface ApiErrorFields {
+  status?: number;
+  type?: string;
+  detail?: string;
+}
+
+/** The API's error types (the SDK's ErrorType, plus the 413's): any other value is not logged. */
+const API_ERROR_TYPES: ReadonlySet<string> = new Set([
+  "invalid_request_error",
+  "authentication_error",
+  "billing_error",
+  "permission_error",
+  "not_found_error",
+  "request_too_large",
+  "rate_limit_error",
+  "timeout_error",
+  "api_error",
+  "overloaded_error",
+]);
+/** A 400's message can quote what was sent (the request, what a tool read): only its plain start is kept. */
+const PLAIN_START = /^[A-Za-z0-9 .,:;_()/=<>+-]*/;
+const DETAIL_WORDS = 10;
+
+function apiErrorFields(err: unknown): ApiErrorFields {
+  if (!(err instanceof Anthropic.APIError) || typeof err.status !== "number") return {};
+  const out: ApiErrorFields = { status: err.status };
+  if (typeof err.type === "string" && API_ERROR_TYPES.has(err.type)) out.type = err.type;
+  if (err.status === 400 && typeof err.apiMessage === "string") {
+    // Cut at the first quote, bracket, newline or other character outside plain words, then keep a few words.
+    const words = (PLAIN_START.exec(err.apiMessage)?.[0] ?? "").split(" ").filter((w) => w !== "");
+    if (words.length > 0) out.detail = words.slice(0, DETAIL_WORDS).join(" ");
+  }
+  return out;
 }
 
 /** The one SDK call this brain makes; the app passes the real client's `messages`, tests a fake. */
@@ -100,7 +141,7 @@ export class ClaudeToolBrain implements ToolBrain {
         // Tools, then system, are the same for every request: one breakpoint caches both. The top-level one caches the
         // conversation so far, so each later turn of a request reads it back.
         system: [{ type: "text", text: system?.role === "system" ? system.content : "", cache_control: { type: "ephemeral" } }],
-        tools: req.tools.map(toClaudeTool),
+        tools: toClaudeTools(req.tools),
         tool_choice: { type: "auto", disable_parallel_tool_use: true },
         output_config: { effort: EFFORT },
         cache_control: { type: "ephemeral" },
@@ -110,7 +151,7 @@ export class ClaudeToolBrain implements ToolBrain {
       try {
         reply = await this.deps.messages.create(body, { timeout: this.deps.timeoutMs, maxRetries: 0 });
       } catch (err) {
-        throw new CloudBrainError(failureOf(err));
+        throw new CloudBrainError(failureOf(err), apiErrorFields(err));
       }
       this.deps.spent(costUsd(this.deps.model, reply.usage));
       logNumbers(this.deps.log, this.deps.now() - started, reply.usage);
@@ -118,8 +159,9 @@ export class ClaudeToolBrain implements ToolBrain {
       return turn;
     } catch (err) {
       const failure: CloudFailure = err instanceof CloudBrainError ? err.failure : "bad_reply";
+      const api = err instanceof CloudBrainError ? err.api : {};
       this.convo = null;
-      this.deps.log.warn("brain_failed", { brain: "claude", code: failure, ms: this.deps.now() - started });
+      this.deps.log.warn("brain_failed", { brain: "claude", code: failure, ms: this.deps.now() - started, ...api });
       throw err instanceof CloudBrainError ? err : new CloudBrainError(failure);
     }
   }
@@ -215,8 +257,25 @@ function rebuild(messages: readonly AgentMessage[], userText: string): Anthropic
 /** The keywords strict tool schemas reject (the API answers 400): the loop's checkArgs enforces them instead. */
 const UNSUPPORTED = ["minLength", "maxLength", "minimum", "maximum", "multipleOf"] as const;
 
-/** One tool as the Messages API takes it: strict, so its input always fits the schema; limits said in words. */
-export function toClaudeTool(spec: ToolSpec): Anthropic.Tool {
+/**
+ * Strict tool use's limits per request (structured-outputs docs, "Schema complexity limits", read 2026-11-29): past
+ * one, the API answers 400 before the model runs. The router's groups add up past 20 tools for most long phrases, and
+ * all of them (40) are offered when it hears no group's words: 31 of 42 requests failed that way (2026-11-30 log).
+ */
+export const STRICT_LIMITS = { tools: 20, optionalParams: 24 } as const;
+
+/**
+ * A request's tools: strict when the whole set fits STRICT_LIMITS, otherwise all plain (same schemas, no `strict`).
+ * Either way the loop's checkArgs validates every call against the full schema and the confirm gate is unchanged.
+ */
+export function toClaudeTools(specs: readonly ToolSpec[]): Anthropic.Tool[] {
+  const optional = specs.reduce((n, s) => n + Object.keys(s.params.properties).filter((p) => !s.params.required.includes(p)).length, 0);
+  const strict = specs.length <= STRICT_LIMITS.tools && optional <= STRICT_LIMITS.optionalParams;
+  return specs.map((spec) => toClaudeTool(spec, strict));
+}
+
+/** One tool as the Messages API takes it: strict (by default), so its input always fits the schema; limits said in words. */
+export function toClaudeTool(spec: ToolSpec, strict = true): Anthropic.Tool {
   const properties: Record<string, unknown> = {};
   for (const [name, raw] of Object.entries(spec.params.properties)) {
     const prop = { ...(raw as Record<string, unknown>) };
@@ -230,7 +289,7 @@ export function toClaudeTool(spec: ToolSpec): Anthropic.Tool {
   return {
     name: spec.name,
     description: spec.description,
-    strict: true,
+    strict,
     input_schema: { type: "object", properties, required: [...spec.params.required], additionalProperties: false },
   };
 }
