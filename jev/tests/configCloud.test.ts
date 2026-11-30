@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { defaultConfig, loadConfig } from "../src/core/config";
+import { defaultConfig, loadConfig, setAgentBrain } from "../src/core/config";
 import type { Logger } from "../src/core/log";
 
 const tmp = () => mkdtempSync(path.join(os.tmpdir(), "jl-cfg-cloud-"));
@@ -17,6 +17,37 @@ const load = (settings: Record<string, unknown>) => {
   const { log, events } = recording();
   return { config: loadConfig(dir, log, "win32").config, events };
 };
+
+describe("the agent's brain follows the Claude key saved on PocketNotch's PC page", () => {
+  const withFile = (text: string) => {
+    const dir = tmp();
+    writeFileSync(path.join(dir, "config.json"), text);
+    const { log, events } = recording();
+    return { dir, log, events, config: loadConfig(dir, log, "win32").config };
+  };
+
+  it("saving a key chooses Claude, in memory and in config.json, keeping the rest of the file", () => {
+    const { dir, log, events, config } = withFile(JSON.stringify({ hotkey: "Control+Alt+O", voiceAgentBrain: "local" }, null, 2) + "\n");
+    setAgentBrain(config, "claude", dir, log);
+    expect(config.voiceAgentBrain).toBe("claude");
+    expect(JSON.parse(readFileSync(path.join(dir, "config.json"), "utf8"))).toEqual({ hotkey: "Control+Alt+O", voiceAgentBrain: "claude" });
+    expect(events).toEqual([]);
+  });
+
+  it("removing the key goes back to the local model", () => {
+    const { dir, log, config } = withFile(JSON.stringify({ voiceAgentBrain: "claude" }));
+    setAgentBrain(config, "local", dir, log);
+    expect(config.voiceAgentBrain).toBe("local");
+    expect(JSON.parse(readFileSync(path.join(dir, "config.json"), "utf8")).voiceAgentBrain).toBe("local");
+  });
+
+  it("leaves config.json untouched when the brain is already the one asked for", () => {
+    const text = '{ "voiceAgentBrain": "claude",   "hotkey": "Control+Alt+O" }';
+    const { dir, log, config } = withFile(text);
+    setAgentBrain(config, "claude", dir, log);
+    expect(readFileSync(path.join(dir, "config.json"), "utf8")).toBe(text);
+  });
+});
 
 describe("cloud brain settings", () => {
   it("default to the local model, Claude Haiku 5.5 if turned on, and one dollar a day", () => {

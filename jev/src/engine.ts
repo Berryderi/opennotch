@@ -12,7 +12,7 @@ import { spawn } from "node:child_process";
 import { buildCatalog } from "./core/catalog";
 import { findBrowser } from "./core/catalog/chrome";
 import { CatalogIndex, toWire } from "./core/catalogIndex";
-import { controlIdleMs, loadConfig, type Config } from "./core/config";
+import { controlIdleMs, loadConfig, setAgentBrain, type Config } from "./core/config";
 import { OllamaBrain } from "./core/control/brain";
 import { controlHelperScript } from "./core/control/helper";
 import type { OpenResult } from "./core/control/executor";
@@ -485,13 +485,17 @@ export async function startJevEngine(options: EngineOptions): Promise<JevEngine>
     hasClaudeKey: () => cloudKey.has(),
     saveClaudeKey: (pasted) => {
       const result = cloudKey.save(pasted);
-      if (result === "saved") cloudKeyVersion += 1;
+      if (result === "saved") {
+        cloudKeyVersion += 1;
+        setAgentBrain(config, "claude", dataDir, log);
+      }
       log.info("cloud_key_save", { result });
       return result;
     },
     removeClaudeKey: () => {
       const removed = cloudKey.remove();
       cloudKeyVersion += 1;
+      if (removed) setAgentBrain(config, "local", dataDir, log);
       return removed;
     },
     stop: async () => {

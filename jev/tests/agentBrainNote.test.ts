@@ -21,7 +21,7 @@ describe("resultPill with the brain's note", () => {
 
   it("says why the cloud failed instead of blaming the local AI", () => {
     const pill = resultPill({ outcome: "brain_failed", steps: [] }, { note: BRAIN_NOTES.auth });
-    expect(pill.text).toBe("Claude refused the API key: check it in the home window");
+    expect(pill.text).toBe("Claude refused the API key: check it on the PC page");
     expect(pill.tone).toBe("warn");
     expect(resultPill({ outcome: "brain_failed", steps: [] }).text).toBe("The local AI didn't answer");
   });

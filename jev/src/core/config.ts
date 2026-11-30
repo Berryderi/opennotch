@@ -80,8 +80,9 @@ export interface Config {
   /** The PC agent may offer run_command (always behind "confirm"). Off by default until the rest has been tried. */
   voiceAgentCommands: boolean;
   /**
-   * "claude": the agent's calls are picked by Claude through the API, only while a key is saved (home window);
-   * without one, the local model. "local" (the default): everything stays on this PC.
+   * "claude": the agent's calls are picked by Claude through the API, only while a key is saved (PocketNotch's PC
+   * page; saving one sets this, removing it sets "local"); without one, the local model. "local" (the default):
+   * everything stays on this PC.
    */
   voiceAgentBrain: AgentBrainSetting;
   /** The Claude model for the cloud brain: one of CLOUD_MODELS. */
@@ -348,6 +349,16 @@ export function saveConfigPatch(dir: string, patch: Partial<Config>, log: Logger
     log.error("config_save_failed", { file, error: String(err) });
     return false;
   }
+}
+
+/**
+ * Sets the PC agent's brain now and in config.json. In PocketNotch the Claude key saved on the PC page is the choice
+ * (Andrei, 2026-11-30: "switch the AI behind it to just claude"): saving one picks Claude, removing it picks local.
+ */
+export function setAgentBrain(config: Config, brain: AgentBrainSetting, dir: string, log: Logger): void {
+  if (config.voiceAgentBrain === brain) return;
+  config.voiceAgentBrain = brain;
+  saveConfigPatch(dir, { voiceAgentBrain: brain }, log);
 }
 
 /** Expands `%VAR%` (Windows), `$VAR` / `${VAR}` and a leading `~` (Linux). */

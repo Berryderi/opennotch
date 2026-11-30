@@ -13,7 +13,7 @@ export type CloudChoice = { brain: ToolBrain } | { off: "setting" | "no_key" };
 export const BRAIN_NOTES: Readonly<Record<"no_key" | "limit" | CloudFailure, string>> = {
   no_key: "No Claude API key is saved, so the local model answered",
   limit: "Today's cloud limit is used up; using the local model",
-  auth: "Claude refused the API key: check it in the home window",
+  auth: "Claude refused the API key: check it on the PC page",
   rate_limit: "Claude's rate limit was hit: try again in a minute",
   busy: "Claude is busy right now: try again in a minute",
   http: "Claude's service returned an error",
