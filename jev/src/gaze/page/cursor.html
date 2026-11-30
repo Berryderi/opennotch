@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!-- As overlay.html: 'wasm-unsafe-eval' because MediaPipe compiles its wasm; connect-src because the wasm and the face model come from gaze://. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; style-src 'self'"
+    />
+    <title>Gaze cursor</title>
+    <link rel="stylesheet" href="overlay.css" />
+  </head>
+  <body>
+    <div id="ring" class="snap" hidden></div>
+    <div id="cue" class="cue" hidden></div>
+    <div id="dot" class="dot" hidden></div>
+    <p id="pill" class="pill" role="status" hidden></p>
+    <video id="camera" class="camera" muted playsinline></video>
+    <script src="cursor.js"></script>
+  </body>
+</html>
