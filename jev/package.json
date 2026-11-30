@@ -1,0 +1,29 @@
+{
+  "name": "jev-launcher",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Hotkey launcher: type what you want open; an on-device model decides which apps you meant",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node build.mjs && electron .",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "eval": "node build.mjs && node dist/eval.js",
+    "eval:voice": "node build.mjs && node dist/evalVoice.js",
+    "seed:voice": "node build.mjs && node dist/seedVoice.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.14.0",
+    "@mediapipe/tasks-vision": "1.0.1",
+    "node-llama-cpp": "3.21.1",
+    "sherpa-onnx-node": "1.13.8"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.2",
+    "electron": "^44.4.5",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.11"
+  }
+}

@@ -862,7 +862,7 @@ export default function DeskHost() {
               <li data-on={jevUp === true}>
                 <span className="desk-dot" aria-hidden="true" />
                 <span data-jev={jevUp === null ? "unknown" : jevUp ? "connected" : "off"}>
-                  {jevUp === null ? "jev: checking…" : jevUp ? "jev connected (a phone command turns on jev's voice control, so this PC's mic listens too)" : "jev not reachable: turn on bridgeEnabled and restart jev"}
+                  {jevUp === null ? "Jev: checking…" : jevUp ? "Jev ready: it acts on phone commands only (this PC's mic stays off)" : "Jev isn't running: it starts with the PocketNotch app"}
                 </span>
               </li>
             ) : null}

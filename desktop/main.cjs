@@ -3,6 +3,8 @@
 // own window, gives that page every monitor (no Chrome picker) and lives in the tray, starting with Windows.
 //   npm run app:build   once (and after updates), then   npm run app
 // The phone side is unchanged: the /desk web page, reached through `tailscale serve` as before.
+// Jev runs inside it (Andrei, 2026-11-29: Jev is a function of PocketNotch, phone only): jev/dist/engine.js, built by
+// npm run app:build. No separate Jev app to open.
 "use strict";
 const { app, BrowserWindow, Menu, Tray, desktopCapturer, dialog, ipcMain, nativeImage, screen, session, shell } = require("electron");
 const { spawn } = require("node:child_process");
@@ -28,6 +30,41 @@ let win = null;
 let tray = null;
 let server = null;
 let quitting = false;
+let jev = null; // the Jev engine, once started
+let jevEnginePromise = null;
+
+// ---- Jev (phone only): its data lives in userData/jev; the bridge file tells PocketNotch's server where it listens
+function jevDataDir() {
+  return path.join(app.getPath("userData"), "jev");
+}
+/** Where Andrei's old jev-launcher setup is copied from, once. A test run (own POCKETNOTCH_USER_DATA) copies nothing. */
+function jevCopyFrom() {
+  if (process.env.POCKETNOTCH_USER_DATA) return process.env.POCKETNOTCH_JEV_COPY_FROM || null;
+  return path.join(app.getPath("appData"), "jev-launcher");
+}
+async function startJev() {
+  const file = path.join(ROOT, "jev", "dist", "engine.js");
+  if (!fs.existsSync(file)) {
+    log("jev_not_built");
+    return null;
+  }
+  try {
+    const { startJevEngine } = require(file);
+    const engine = await startJevEngine({
+      dataDir: jevDataDir(),
+      copyFrom: jevCopyFrom(),
+      jevRoot: path.join(ROOT, "jev"),
+      notify: (title, text) => {
+        if (tray) tray.displayBalloon({ title, content: text });
+      },
+    });
+    log("jev_started");
+    return engine;
+  } catch (err) {
+    log("jev_start_failed", { error: String(err && err.message ? err.message : err).slice(0, 200) });
+    return null;
+  }
+}
 
 // ---- structured log (userData/pocketnotch.log): events and counts, never page content or the pairing code
 function log(event, data = {}) {
@@ -94,7 +131,7 @@ async function startServer() {
   const out = fs.openSync(path.join(app.getPath("userData"), "server.log"), "a");
   server = spawn(process.execPath, [path.join(ROOT, "node_modules", "next", "dist", "bin", "next"), "start", "-p", String(PORT), "-H", "127.0.0.1"], {
     cwd: ROOT,
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", NODE_ENV: "production" },
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", NODE_ENV: "production", JEV_BRIDGE_FILE: path.join(jevDataDir(), "bridge.json") },
     stdio: ["ignore", out, out],
     windowsHide: true,
   });
@@ -222,9 +259,16 @@ if (!app.requestSingleInstanceLock()) {
   app.on("second-instance", showWindow);
   app.whenReady().then(async () => {
     log("app_start", { version: app.getVersion(), electron: process.versions.electron });
-    // The PC page in jev mode only captures screens (no microphone, no clip playback): allow capture for our page only.
-    session.defaultSession.setPermissionRequestHandler((wc, permission, done, details) => done(permission === "media" && fromOurPage(details.requestingUrl)));
-    session.defaultSession.setPermissionCheckHandler((wc, permission, origin) => permission === "media" && fromOurPage(origin));
+    // The PC page in jev mode only captures screens: video capture for our page only, never the microphone (phone only:
+    // the PC mic stays off even if a page asked for it, e.g. the VoiceOS audio mode opened in this window).
+    // Electron's desktop capture (chromeMediaSource "desktop") asks with an empty list: anything but audio is fine.
+    const videoOnly = (types) => Array.isArray(types) && types.every((t) => t === "video");
+    session.defaultSession.setPermissionRequestHandler((wc, permission, done, details) => {
+      const allowed = permission === "media" && fromOurPage(details.requestingUrl) && videoOnly(details.mediaTypes);
+      if (!allowed) log("permission_denied", { permission, mediaTypes: details.mediaTypes ?? null });
+      done(allowed);
+    });
+    session.defaultSession.setPermissionCheckHandler((wc, permission, origin, details) => permission === "media" && fromOurPage(origin) && details.mediaType !== "audio");
     ipcMain.handle("pocketnotch:screens", async (e) => {
       if (!fromOurPage(e.senderFrame?.url ?? "")) throw new Error("not allowed");
       const list = await listScreens();
@@ -236,6 +280,7 @@ if (!app.requestSingleInstanceLock()) {
     // Re-applied only when on (keeps the entry pointing here); "off" is changed only from the tray, so a second copy or a
     // test run with its own settings never removes the real entry.
     else if (startWithWindows === true) applyStartWithWindows(true);
+    jevEnginePromise = startJev().then((engine) => (jev = engine));
     if (!(await startServer())) return app.quit();
     buildTray();
     createWindow(process.argv.includes(HIDDEN_FLAG));
@@ -246,6 +291,9 @@ if (!app.requestSingleInstanceLock()) {
   app.on("before-quit", () => {
     quitting = true;
     if (server) server.kill();
+    // Jev's stop deletes bridge.json first thing; one still starting is stopped as soon as it is up.
+    if (jev) void jev.stop();
+    else if (jevEnginePromise) void jevEnginePromise.then((engine) => engine && engine.stop());
     log("app_quit");
   });
 }

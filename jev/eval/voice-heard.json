@@ -1,0 +1,1694 @@
+[
+ {
+  "said": "open chrome on screen two",
+  "heard": "Open chrome on screen too.",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "screen one open spotify",
+  "heard": "Screen one open spotify",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "open notepad on screen two",
+  "heard": "Open notepad on screen too.",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "open discord and spotify",
+  "heard": "Open Discord and Spotify",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "switch to discord",
+  "heard": "Switch to Discord,",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "screen two",
+  "heard": "Screen two.",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "click sign in",
+  "heard": "Click sign in.",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "double click downloads",
+  "heard": "Double-click downloads.",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "right click recycle bin",
+  "heard": "Right click recycle bin",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "show numbers",
+  "heard": "Show numbers,",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "hide numbers",
+  "heard": "I'd numbers.",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "twelve",
+  "heard": "Twelve.",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "click twelve",
+  "heard": "Click twelve.",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "seven",
+  "heard": "Seven.",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "type hello world",
+  "heard": "Type hello world.",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "type hello world and press enter",
+  "heard": "Type hello world and press enter",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "press enter",
+  "heard": "Press enter.",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "copy",
+  "heard": "Copy.",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "paste",
+  "heard": "Peace.",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "undo",
+  "heard": "Undo.",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "select all",
+  "heard": "Select all.",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "new tab",
+  "heard": "New tab,",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "close tab",
+  "heard": "Close tab.",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "go back",
+  "heard": "Go back.",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "refresh",
+  "heard": "Refresh.",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "escape",
+  "heard": "Escape.",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "scroll down",
+  "heard": "Scroll down,",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "scroll up a lot",
+  "heard": "Scroll up a lot.",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "page down",
+  "heard": "Page down.",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "scroll to top",
+  "heard": "Scroll to top",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "close window",
+  "heard": "Close window,",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "minimize",
+  "heard": "Minimize.",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "maximize",
+  "heard": "Maximize,",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "move this to screen two",
+  "heard": "Move this to screen 2",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "snap left",
+  "heard": "Snap left.",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "click it",
+  "heard": "Click it.",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "double click",
+  "heard": "Double click.",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "right click",
+  "heard": "Right-click.",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "stop",
+  "heard": "Stop.",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "cancel",
+  "heard": "Cancel.",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "confirm",
+  "heard": "Confirm,",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "stop listening",
+  "heard": "Stop listening.",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "help",
+  "heard": "Help!",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "what can I say",
+  "heard": "What can I say?",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "search youtube for lofi beats",
+  "heard": "Search youtube for low-fee beats.",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "click press me",
+  "heard": "Click press me.",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "open calculator on screen two",
+  "heard": "Open calculator on screen too",
+  "voice": "David",
+  "noise": 0
+ },
+ {
+  "said": "open chrome on screen two",
+  "heard": "Open chrome on screen too.",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "screen one open spotify",
+  "heard": "Screen one opens particular",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "open notepad on screen two",
+  "heard": "Open no pad on screen too.",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "open discord and spotify",
+  "heard": "Open discord and spatifi,",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "switch to discord",
+  "heard": "Switch to Discord,",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "screen two",
+  "heard": "Screen two.",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "click sign in",
+  "heard": "Click sign in.",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "double click downloads",
+  "heard": "Double-click down loads.",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "right click recycle bin",
+  "heard": "Right click recycle bin.",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "show numbers",
+  "heard": "Show numbers,",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "hide numbers",
+  "heard": "Hide numbers,",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "twelve",
+  "heard": "Twelve.",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "click twelve",
+  "heard": "Click twelve.",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "seven",
+  "heard": "Seven.",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "type hello world",
+  "heard": "Type hello world,",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "type hello world and press enter",
+  "heard": "Type hello world and press enter.",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "press enter",
+  "heard": "Press enter.",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "copy",
+  "heard": "Copy.",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "paste",
+  "heard": "Paste,",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "undo",
+  "heard": "Undo,",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "select all",
+  "heard": "Select all.",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "new tab",
+  "heard": "New tab,",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "close tab",
+  "heard": "Close tap.",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "go back",
+  "heard": "Go back,",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "refresh",
+  "heard": "Refresh,",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "escape",
+  "heard": "Escape,",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "scroll down",
+  "heard": "Scroll down,",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "scroll up a lot",
+  "heard": "Scroll up a lot,",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "page down",
+  "heard": "Page down,",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "scroll to top",
+  "heard": "Scroll to top",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "close window",
+  "heard": "Close window,",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "minimize",
+  "heard": "Minimize.",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "maximize",
+  "heard": "Maximize,",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "move this to screen two",
+  "heard": "Move this to screen 2.",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "snap left",
+  "heard": "Snap left,",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "click it",
+  "heard": "Click it.",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "double click",
+  "heard": "Double-click,",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "right click",
+  "heard": "Right-click,",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "stop",
+  "heard": "Stop.",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "cancel",
+  "heard": "Cancel,",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "confirm",
+  "heard": "Confirm,",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "stop listening",
+  "heard": "Stop listening.",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "help",
+  "heard": "Hell,",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "what can I say",
+  "heard": "What can I say?",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "search youtube for lofi beats",
+  "heard": "Search youtube for loafy beets.",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "click press me",
+  "heard": "Click, press me.",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "open calculator on screen two",
+  "heard": "Open Calculator on screen 2.",
+  "voice": "Zira",
+  "noise": 0
+ },
+ {
+  "said": "open chrome on screen two",
+  "heard": "Open chrome on screen too",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "screen one open spotify",
+  "heard": "Screen one open spotify",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "open notepad on screen two",
+  "heard": "Open notepad on screen too.",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "open discord and spotify",
+  "heard": "Open Discord and Spotify",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "switch to discord",
+  "heard": "Switch to Discord,",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "screen two",
+  "heard": "Screen two.",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "click sign in",
+  "heard": "Click sign in",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "double click downloads",
+  "heard": "Double click downloads",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "right click recycle bin",
+  "heard": "Right click recycle bin",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "show numbers",
+  "heard": "Show numbers,",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "hide numbers",
+  "heard": "I'd numbers.",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "twelve",
+  "heard": "Twelve.",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "click twelve",
+  "heard": "Click twelve.",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "seven",
+  "heard": "Seven,",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "type hello world",
+  "heard": "Type hello world",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "type hello world and press enter",
+  "heard": "Type hello world and press enter",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "press enter",
+  "heard": "Press enter",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "copy",
+  "heard": "Copy.",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "paste",
+  "heard": "Peace.",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "undo",
+  "heard": "Undo,",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "select all",
+  "heard": "Select all,",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "new tab",
+  "heard": "New tab",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "close tab",
+  "heard": "Close tab",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "go back",
+  "heard": "Go back.",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "refresh",
+  "heard": "Refresh, refresh,",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "escape",
+  "heard": "Escapes.",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "scroll down",
+  "heard": "Scroll down",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "scroll up a lot",
+  "heard": "Scroll up a lot,",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "page down",
+  "heard": "Page down,",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "scroll to top",
+  "heard": "Scroll to top",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "close window",
+  "heard": "Close window,",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "minimize",
+  "heard": "Minimize",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "maximize",
+  "heard": "Maximize.",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "move this to screen two",
+  "heard": "Move this to screen 2",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "snap left",
+  "heard": "Snap left.",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "click it",
+  "heard": "Click it,",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "double click",
+  "heard": "Double click, double click",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "right click",
+  "heard": "Right click",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "stop",
+  "heard": "Stop.",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "cancel",
+  "heard": "Cancel.",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "confirm",
+  "heard": "Confirm,",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "stop listening",
+  "heard": "Stop listening,",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "help",
+  "heard": "",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "what can I say",
+  "heard": "What can I say?",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "search youtube for lofi beats",
+  "heard": "Search youtube for low-fee beats.",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "click press me",
+  "heard": "Click press me.",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "open calculator on screen two",
+  "heard": "Open Calculator on screen too.",
+  "voice": "David",
+  "noise": 0.002
+ },
+ {
+  "said": "open chrome on screen two",
+  "heard": "Open chrome on screen too.",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "screen one open spotify",
+  "heard": "Screen one opens patchifa",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "open notepad on screen two",
+  "heard": "Open no pad on screen too.",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "open discord and spotify",
+  "heard": "Open Discord and Spatifi.",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "switch to discord",
+  "heard": "Switch to Discord,",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "screen two",
+  "heard": "Screen two.",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "click sign in",
+  "heard": "Click sign in.",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "double click downloads",
+  "heard": "Double-click down loads.",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "right click recycle bin",
+  "heard": "Right click recycle bin",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "show numbers",
+  "heard": "Show numbers,",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "hide numbers",
+  "heard": "Hide numbers,",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "twelve",
+  "heard": "Twelve.",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "click twelve",
+  "heard": "Click twelve.",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "seven",
+  "heard": "Seven.",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "type hello world",
+  "heard": "Type hello world",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "type hello world and press enter",
+  "heard": "Type hello world and press enter.",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "press enter",
+  "heard": "Press enter",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "copy",
+  "heard": "Copy",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "paste",
+  "heard": "Paste.",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "undo",
+  "heard": "Until.",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "select all",
+  "heard": "Select all.",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "new tab",
+  "heard": "Newtop.",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "close tab",
+  "heard": "Close tap.",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "go back",
+  "heard": "Go back.",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "refresh",
+  "heard": "Refresh.",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "escape",
+  "heard": "Escape, escape,",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "scroll down",
+  "heard": "Scroll down.",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "scroll up a lot",
+  "heard": "Scroll up a lot,",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "page down",
+  "heard": "Page down.",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "scroll to top",
+  "heard": "Scroll to top",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "close window",
+  "heard": "Close window,",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "minimize",
+  "heard": "Minimize,",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "maximize",
+  "heard": "Maximize,",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "move this to screen two",
+  "heard": "Move this to screen 2.",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "snap left",
+  "heard": "Snap left.",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "click it",
+  "heard": "Click it.",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "double click",
+  "heard": "Double click.",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "right click",
+  "heard": "Right click",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "stop",
+  "heard": "Stop, stop.",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "cancel",
+  "heard": "Kencil.",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "confirm",
+  "heard": "Confirm.",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "stop listening",
+  "heard": "Stop listening.",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "help",
+  "heard": "",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "what can I say",
+  "heard": "What can I say?",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "search youtube for lofi beats",
+  "heard": "Search YouTube for Lofi Beats.",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "click press me",
+  "heard": "Click press me",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "open calculator on screen two",
+  "heard": "Open calculator on screen 2.",
+  "voice": "Zira",
+  "noise": 0.002
+ },
+ {
+  "said": "open chrome on screen two",
+  "heard": "Open chrome on screen too",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "screen one open spotify",
+  "heard": "Screen one open spotify",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "open notepad on screen two",
+  "heard": "Open notepad on screen too.",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "open discord and spotify",
+  "heard": "Open Discord and Spotify",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "switch to discord",
+  "heard": "Switch to Discord",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "screen two",
+  "heard": "Screen two",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "click sign in",
+  "heard": "Click sign in",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "double click downloads",
+  "heard": "Double click downloads",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "right click recycle bin",
+  "heard": "Right click recycle bin",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "show numbers",
+  "heard": "Show numbers,",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "hide numbers",
+  "heard": "I'd numbers.",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "twelve",
+  "heard": "Twelve.",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "click twelve",
+  "heard": "Click twelve.",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "seven",
+  "heard": "Seven,",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "type hello world",
+  "heard": "Type hello world",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "type hello world and press enter",
+  "heard": "Type hello world and press enter",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "press enter",
+  "heard": "Press enter",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "copy",
+  "heard": "Copy",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "paste",
+  "heard": "Peace.",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "undo",
+  "heard": "Undo.",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "select all",
+  "heard": "Select all.",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "new tab",
+  "heard": "New tab",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "close tab",
+  "heard": "Close tab.",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "go back",
+  "heard": "Go back",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "refresh",
+  "heard": "Refresh, refresh,",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "escape",
+  "heard": "Escapes.",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "scroll down",
+  "heard": "Scroll down",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "scroll up a lot",
+  "heard": "Scroll up a lot.",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "page down",
+  "heard": "Page down.",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "scroll to top",
+  "heard": "Scroll to top",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "close window",
+  "heard": "Close window, close window",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "minimize",
+  "heard": "Minimize, minim",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "maximize",
+  "heard": "Maximize",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "move this to screen two",
+  "heard": "Move this to screen 2",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "snap left",
+  "heard": "Snap left.",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "click it",
+  "heard": "Click it.",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "double click",
+  "heard": "Double click",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "right click",
+  "heard": "Right click",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "stop",
+  "heard": "Stop.",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "cancel",
+  "heard": "Cancel.",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "confirm",
+  "heard": "Confirm,",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "stop listening",
+  "heard": "Stop listening.",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "help",
+  "heard": "Hell,",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "what can I say",
+  "heard": "What can I say?",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "search youtube for lofi beats",
+  "heard": "Search youtube for low-fee beats.",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "click press me",
+  "heard": "Click press me",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "open calculator on screen two",
+  "heard": "Open calculator on screen too.",
+  "voice": "David",
+  "noise": 0.006
+ },
+ {
+  "said": "open chrome on screen two",
+  "heard": "Open chrome on screen too",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "screen one open spotify",
+  "heard": "Screen 1 opens patchifi",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "open notepad on screen two",
+  "heard": "Open no pad on screen too.",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "open discord and spotify",
+  "heard": "Open Discord and spatifi.",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "switch to discord",
+  "heard": "Switch to Discord.",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "screen two",
+  "heard": "Screen two",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "click sign in",
+  "heard": "Click sign in.",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "double click downloads",
+  "heard": "Double-click down loads.",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "right click recycle bin",
+  "heard": "Right click recycle bin",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "show numbers",
+  "heard": "Show numbers,",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "hide numbers",
+  "heard": "Hide numbers,",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "twelve",
+  "heard": "Twelve.",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "click twelve",
+  "heard": "Click twelve.",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "seven",
+  "heard": "Seven.",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "type hello world",
+  "heard": "Type hello world.",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "type hello world and press enter",
+  "heard": "Type hello world and press enter",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "press enter",
+  "heard": "Press enter",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "copy",
+  "heard": "Copy",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "paste",
+  "heard": "Paste.",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "undo",
+  "heard": "Undo,",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "select all",
+  "heard": "Select all.",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "new tab",
+  "heard": "Newtop.",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "close tab",
+  "heard": "Close tap.",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "go back",
+  "heard": "Go back.",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "refresh",
+  "heard": "Refresh.",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "escape",
+  "heard": "A skave,",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "scroll down",
+  "heard": "Scroll down.",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "scroll up a lot",
+  "heard": "Scroll up a lot.",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "page down",
+  "heard": "Page down.",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "scroll to top",
+  "heard": "Scroll to top",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "close window",
+  "heard": "Close window.",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "minimize",
+  "heard": "Minimize.",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "maximize",
+  "heard": "Maximize,",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "move this to screen two",
+  "heard": "Move this to screen 2.",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "snap left",
+  "heard": "Snap left.",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "click it",
+  "heard": "Click it",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "double click",
+  "heard": "Double click.",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "right click",
+  "heard": "Right click",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "stop",
+  "heard": "Stop, stop,",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "cancel",
+  "heard": "Kenself.",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "confirm",
+  "heard": "Confirmed,",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "stop listening",
+  "heard": "Stop listening.",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "help",
+  "heard": "Help.",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "what can I say",
+  "heard": "What can I say?",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "search youtube for lofi beats",
+  "heard": "Search YouTube for Lofi Beats.",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "click press me",
+  "heard": "\"'Click, press me.'",
+  "voice": "Zira",
+  "noise": 0.006
+ },
+ {
+  "said": "open calculator on screen two",
+  "heard": "Open calculator on screen 2.",
+  "voice": "Zira",
+  "noise": 0.006
+ }
+]

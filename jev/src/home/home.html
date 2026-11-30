@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'" />
+    <title>Jev Launcher: control</title>
+    <link rel="stylesheet" href="home.css" />
+  </head>
+  <body data-mode="voice">
+    <main class="page">
+      <header class="head">
+        <h1>Control your PC</h1>
+        <p id="lead" class="muted">Pick how you want to control it, then turn it on.</p>
+      </header>
+
+      <p id="load-error" class="notice" role="alert" hidden>
+        This window couldn't reach the app. Close it and open it again from the tray icon.
+      </p>
+      <p id="platform" class="notice" role="status" hidden>
+        Voice control and the head pointer only work on Windows. You can look around here, but nothing can be turned on.
+      </p>
+
+      <fieldset class="modes">
+        <legend>How do you want to control it?</legend>
+        <label class="card" for="mode-voice">
+          <input id="mode-voice" class="radio" type="radio" name="mode" value="voice" />
+          <span class="card-title">Voice control</span>
+          <span class="card-body">
+            Say what you want: open apps, click things by name or number, type, press keys, scroll and move windows. Uses the
+            microphone.
+          </span>
+        </label>
+        <label class="card" for="mode-head">
+          <input id="mode-head" class="radio" type="radio" name="mode" value="head" />
+          <span class="card-title">Head pointer</span>
+          <span class="card-body">
+            Move your head to move the pointer and say "click it" to click. Everything in voice control works too. Uses the
+            camera and the microphone.
+          </span>
+        </label>
+      </fieldset>
+      <p id="choose-hint" class="muted small" hidden>Nothing picked yet: voice control is used until you pick one.</p>
+
+      <section class="power" aria-labelledby="power-title">
+        <h2 id="power-title" class="visually-hidden">Turn it on or off</h2>
+        <button id="toggle" class="primary" type="button" disabled>Turn on</button>
+        <p class="power-text">
+          <span id="power-state" role="status" aria-live="polite">Loading…</span>
+          <span class="muted small">Press <kbd id="hotkey">Ctrl+Alt+G</kbd> anywhere to turn it on or off.</span>
+        </p>
+      </section>
+
+      <section class="block" aria-labelledby="status-title">
+        <h2 id="status-title">Is everything ready?</h2>
+        <ul id="status" class="status-list" aria-live="polite"></ul>
+        <div class="switch-row">
+          <input id="ai-switch" class="switch" type="checkbox" role="switch" disabled />
+          <label for="ai-switch">
+            <span class="switch-title">Use the AI helper for other requests</span>
+            <span id="ai-privacy" class="muted small">It runs on this PC, so nothing you say or see leaves it.</span>
+          </label>
+        </div>
+        <p class="muted small">The microphone, and the camera in head mode, are on only while this is turned on.</p>
+      </section>
+
+      <section id="cloud" class="block" aria-labelledby="cloud-title">
+        <h2 id="cloud-title">Claude for the agent (optional)</h2>
+        <p class="muted">Off unless you save your own Claude API key and turn it on. The local AI stays the default.</p>
+        <p id="cloud-leaves" class="small"></p>
+        <div class="switch-row">
+          <input id="cloud-switch" class="switch" type="checkbox" role="switch" aria-describedby="cloud-switch-note" disabled />
+          <label for="cloud-switch">
+            <span class="switch-title">Use Claude for requests the agent handles</span>
+            <span id="cloud-switch-note" class="muted small">Loading…</span>
+          </label>
+        </div>
+        <form id="cloud-form" class="key-row" autocomplete="off">
+          <label for="cloud-key" class="key-label">Claude API key</label>
+          <input id="cloud-key" class="key-input" type="password" autocomplete="off" spellcheck="false" aria-describedby="cloud-status" />
+          <button id="cloud-save" class="link-button" type="submit">Save</button>
+          <button id="cloud-remove" class="link-button" type="button" disabled>Remove</button>
+        </form>
+        <p id="cloud-status" class="small" role="status" aria-live="polite"></p>
+        <p id="cloud-spend" class="muted small"></p>
+      </section>
+
+      <section id="help" class="block" aria-labelledby="help-title" tabindex="-1">
+        <h2 id="help-title">What you can say</h2>
+        <p class="muted">
+          Short one-word commands are easy to miss. Two-word forms like "stop that" are heard more reliably, so they are what
+          you see here. Say them after a short pause, one command at a time.
+        </p>
+
+        <h3>Open and switch</h3>
+        <dl class="say">
+          <div><dt>"open chrome" · "open spotify and discord"</dt><dd>Opens them, the same way the launcher bar would.</dd></div>
+          <div><dt>"open notepad on screen two" · "screen one, open youtube" · "open spotify on the left screen"</dt><dd>Opens it and puts its window on that screen.</dd></div>
+          <div><dt>"switch to discord"</dt><dd>Brings an open window to the front.</dd></div>
+          <div><dt>"screen two"</dt><dd>Makes the front window on that screen the active one. Screen 1 is your main display.</dd></div>
+        </dl>
+
+        <h3>Click</h3>
+        <dl class="say">
+          <div><dt>"click sign in" · "double click downloads" · "right click recycle bin"</dt><dd>Finds that name in the active window and clicks it. A ring shows first.</dd></div>
+          <div><dt>"show numbers", then "twelve" or "click 12"</dt><dd>Numbers everything clickable. Say a number to click it.</dd></div>
+          <div><dt>"hide the numbers"</dt><dd>Takes the numbers away.</dd></div>
+          <div><dt>"click it" · "double click" · "right click"</dt><dd>Clicks where the mouse pointer is.</dd></div>
+          <div><dt>"confirm"</dt><dd>Goes ahead with a risky click that is waiting (delete, send, pay and similar). It asks first, and waits 10 seconds.</dd></div>
+        </dl>
+
+        <div class="head-only" data-head-only hidden>
+          <h3>Head pointer</h3>
+          <dl class="say">
+            <div data-head-only><dt>Move your head</dt><dd>The pointer follows where you look.</dd></div>
+            <div data-head-only><dt>"click it" · "double click" · "right click"</dt><dd>Clicks where you were looking just before you spoke, not where the pointer is now.</dd></div>
+          </dl>
+        </div>
+
+        <h3>Type and press keys</h3>
+        <dl class="say">
+          <div><dt>"type hello world" · "type hello and press enter"</dt><dd>Types the words you said. Never into a password box.</dd></div>
+          <div><dt>"press enter" · "copy that" · "paste that" · "undo that"</dt><dd>Presses that key or shortcut.</dd></div>
+          <div><dt>"select all" · "new tab" · "close tab" · "go back" · "refresh" · "escape"</dt><dd>More shortcuts, named the way you would say them.</dd></div>
+        </dl>
+
+        <h3>Scroll</h3>
+        <dl class="say">
+          <div><dt>"scroll down" · "scroll up a lot" · "page down" · "scroll to top"</dt><dd>Scrolls the active window.</dd></div>
+        </dl>
+
+        <h3>Windows</h3>
+        <dl class="say">
+          <div><dt>"close window" · "minimize" · "maximize"</dt><dd>Does that to the active window.</dd></div>
+          <div><dt>"move this to screen two" · "move this to the other screen" · "snap left"</dt><dd>Moves the active window.</dd></div>
+        </dl>
+
+        <h3>Stop, help and anything else</h3>
+        <dl class="say">
+          <div><dt>"stop that" · "cancel that"</dt><dd>Stops whatever is running or waiting.</dd></div>
+          <div><dt>"stop listening" · "turn off"</dt><dd>Turns this off. It also turns itself off after a few minutes of quiet.</dd></div>
+          <div><dt>"what can I say" · "help"</dt><dd>Opens this list.</dd></div>
+          <div><dt>Anything else, like "search youtube for lofi beats"</dt><dd>The AI helper turns it into steps from the lists above and shows the plan before it runs. Needs the AI helper to be ready.</dd></div>
+        </dl>
+      </section>
+    </main>
+    <script src="home.js"></script>
+  </body>
+</html>

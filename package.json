@@ -4,21 +4,26 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "next build && npm run jev:build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --test tests/*.test.mjs",
+    "test": "node --test tests/*.test.mjs && npm run jev:test",
     "desk:test": "node scripts/desk-test.mjs",
     "desk:jev-test": "node scripts/desk-jev-test.mjs",
     "desk:e2e": "node scripts/desk-e2e.mjs",
     "demo": "npm run build && next start -p 3000 -H 127.0.0.1",
     "voice:get": "node scripts/get-voice.mjs",
-    "app:build": "next build",
-    "app": "electron ."
+    "app:build": "next build && npm run jev:build",
+    "app": "electron .",
+    "jev:test": "vitest run --root jev",
+    "jev:typecheck": "tsc -p jev/tsconfig.json",
+    "jev:build": "node jev/build-engine.mjs"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.14.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "next": "16.4.6",
+    "node-llama-cpp": "3.22.4",
     "posthog-js": "^1.455.4",
     "posthog-node": "^6.2.0",
     "qrcode": "^1.5.4",
@@ -28,14 +33,17 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^20",
+    "@mediapipe/tasks-vision": "1.0.1",
+    "@types/node": "^26.6.11",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19",
     "@types/react-dom": "^19",
-    "electron": "44.4.5",
+    "electron": "44.9.1",
+    "esbuild": "0.28.2",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "4.1.12"
   },
   "main": "desktop/main.cjs"
 }

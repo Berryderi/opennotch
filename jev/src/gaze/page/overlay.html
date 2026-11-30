@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!-- 'wasm-unsafe-eval': MediaPipe compiles its wasm. connect-src: the wasm and the face model are fetched from gaze://. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; style-src 'self'"
+    />
+    <title>Gaze mode</title>
+    <link rel="stylesheet" href="overlay.css" />
+  </head>
+  <body>
+    <!-- Aim test only: a box around each desktop icon (the target's is orange) and the instruction line. -->
+    <div id="icons"></div>
+    <div id="ring" class="ring" hidden></div>
+    <div id="dot" class="dot" hidden></div>
+    <p id="hint" class="hint" role="status" hidden></p>
+    <p id="pill" class="pill" role="status" hidden></p>
+    <video id="camera" class="camera" muted playsinline></video>
+    <script src="overlay.js"></script>
+  </body>
+</html>
