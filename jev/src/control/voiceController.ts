@@ -145,6 +145,12 @@ export interface VoiceControllerDeps {
    * such a phrase is "I didn't understand that". Read at each turn-on.
    */
   agent?: VoiceAgentDeps | null;
+  /**
+   * Claude answers now (a key saved, under today's cap, reachable): every phrase goes straight to the agent, skipping
+   * the grammar and the local planner. Answers to what is going on stay local (stop, confirm, a number for a choice on
+   * screen, "say that again"). Absent or false: today's routing. Asked for each phrase.
+   */
+  agentFirst?: () => boolean;
 }
 
 interface Overlay {
@@ -700,6 +706,11 @@ export class VoiceController {
       this.onMeta(s, parsed.meta, text);
       return;
     }
+    const repeat = parsed === null && isRepeatRequest(text);
+    if (s.agent && !repeat && !this.answersNumbers(s, parsed) && this.deps.agentFirst?.()) {
+      this.startAgent(s, s.agent, text, true);
+      return;
+    }
     if (parsed?.kind === "steps") {
       if (parsed.steps.some((step) => step.op === "type" && typedPlaceholder(step.text))) {
         // "type my name": the words stand for text the user did not say, and only said words are ever typed.
@@ -715,7 +726,7 @@ export class VoiceController {
       this.runGrammar(s, parsed.steps, heardAt);
       return;
     }
-    if (parsed === null && isRepeatRequest(text)) {
+    if (repeat) {
       // "say that again": the last answer comes back for its reading time; the AI is not asked.
       this.touch(s);
       this.deps.log.info("control_understood", { via: "grammar", meta: "repeat" });
@@ -725,6 +736,12 @@ export class VoiceController {
       return;
     }
     this.askBrain(s, text, seq, heardAt);
+  }
+
+  /** A bare number while numbers are on screen (badges, or an unsure open's choices): the executor's to answer. */
+  private answersNumbers(s: Session, parsed: Parsed | null): boolean {
+    const only = parsed?.kind === "steps" && parsed.steps.length === 1 ? parsed.steps[0]! : null;
+    return only?.op === "clickNumber" && (s.executor.awaitingNumber || s.executor.numbersShown);
   }
 
   private runGrammar(s: Session, steps: Step[], heardAt: number): void {
@@ -844,14 +861,17 @@ export class VoiceController {
     );
   }
 
-  /** The planner found no steps: the agent takes the phrase. It needs the helper (the PC's windows) like a run does. */
-  private startAgent(s: Session, agent: AgentDriver, text: string): void {
+  /**
+   * The agent takes the phrase: the planner found no steps, it is about files, or Claude goes first (`first`). It needs
+   * the helper (the PC's windows) like a run does.
+   */
+  private startAgent(s: Session, agent: AgentDriver, text: string, first = false): void {
     if (!s.helperReady) {
       this.say(s, STARTING_PILL, "info");
       return;
     }
     this.touch(s);
-    this.deps.log.info("control_understood", { via: "agent" });
+    this.deps.log.info("control_understood", first ? { via: "agent", first } : { via: "agent" });
     agent.start(text);
   }
 

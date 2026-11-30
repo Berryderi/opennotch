@@ -178,6 +178,8 @@ interface RigOptions {
   agent?: { turns: (BrainTurn | Promise<BrainTurn>)[]; slots?: RunnerSlots | ((helper: ControlHelper, executor: Executor) => AgentSlots) };
   /** What the fake helper's scan finds in the front window (and its hit test reports at a point). */
   scan?: UiElement[];
+  /** Claude takes every command first (a key saved, under the daily cap, reachable). */
+  agentFirst?: () => boolean;
 }
 
 function rig(options: RigOptions = {}) {
@@ -278,6 +280,7 @@ function rig(options: RigOptions = {}) {
     onChange: (on) => void changes.push(on),
     notify: (text) => void notices.push(text),
     wakeWord: options.wakeWord ?? null,
+    ...(options.agentFirst ? { agentFirst: options.agentFirst } : {}),
     ...(options.agent
       ? {
           agent: {
@@ -1037,6 +1040,65 @@ describe("the PC agent (setting on)", () => {
       await settle();
       expect(clicks(r)).toEqual([]);
       expect(r.overlays[0]!.pill()).toBe("Nothing is waiting for a yes");
+    });
+  });
+
+  describe("Claude first (a key saved, under the cap, reachable)", () => {
+    const closes = { status: { ok: true, model: "qwen3:8b" } as BrainStatus, answer: { steps: [{ op: "window", action: "close" }] } };
+
+    it("a phrase the grammar or the planner would take goes straight to the agent", async () => {
+      const r = rig({ brain: closes, agent: { turns: [answer("x")] }, agentFirst: () => true });
+      await r.start();
+      await r.say("open spotify");
+      await settle();
+      await r.say("get rid of this window for me");
+      await settle();
+      expect(r.opened).toEqual([]);
+      expect(r.brainCalls.ask).toEqual([]);
+      expect(r.written().some((l) => / winop /.test(l))).toBe(false);
+      expect(r.agentCalls.said[0]).toContain("Request: open spotify");
+      const first = r.events.filter((e) => e.event === "control_understood" && e.data?.first === true);
+      expect(first).toEqual([{ level: "info", event: "control_understood", data: { via: "agent", first: true } }, expect.anything()]);
+    });
+
+    it("'stop' and 'confirm' stay the grammar's, and 'say that again' never asks Claude", async () => {
+      const r = rig({ brain: closes, agent: { turns: [answer(LONG_ANSWER)] }, agentFirst: () => true });
+      await r.start();
+      await r.say("stop");
+      expect(r.overlays[0]!.pill()).toBe("Stopped");
+      await r.say("confirm");
+      expect(r.overlays[0]!.pill()).toBe("Nothing is waiting for a yes");
+      expect(r.agentCalls.next).toBe(0);
+      await r.say(QUESTION);
+      await settle();
+      r.timers.advance(readingMs(LONG_ANSWER) + 1000);
+      const turns = r.agentCalls.next;
+      await r.say("can you say that again");
+      await settle();
+      expect(r.overlays[0]!.draws().at(-1)!.pill).toEqual({ text: LONG_ANSWER, tone: "ok", long: true });
+      expect(r.agentCalls.next).toBe(turns);
+    });
+
+    it("a number answering an unsure open stays local", async () => {
+      let first = false;
+      const r = rig({ agent: { turns: [answer("x")] }, agentFirst: () => first });
+      await r.start();
+      await r.say("open note");
+      await settle();
+      first = true;
+      await r.say("two");
+      await settle();
+      expect(r.opened).toEqual(["note#1"]);
+      expect(r.agentCalls.next).toBe(0);
+    });
+
+    it("off (no key, over the cap, or Claude unreachable): today's routing, grammar and planner first", async () => {
+      const r = rig({ brain: closes, agent: { turns: [answer("x")] }, agentFirst: () => false });
+      await r.start();
+      await r.say("open spotify");
+      await settle();
+      expect(r.opened).toEqual(["spotify"]);
+      expect(r.agentCalls.next).toBe(0);
     });
   });
 });

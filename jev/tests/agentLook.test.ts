@@ -156,7 +156,7 @@ describe("look_at_screen: the picture reaches Claude and only Claude", () => {
     const brain = (who: "local" | "cloud"): ToolBrain => ({ next: async ({ tools }) => ((shown[who] = tools.map((t) => t.name)), { text: "ok" }) });
     const req = { messages: [{ role: "user" as const, content: "x" }], tools: TOOLS };
     let on = false;
-    const sw = new SwitchingBrain({ local: brain("local"), cloud: () => (on ? { brain: brain("cloud") } : { off: "setting" }), spend: { today: () => 0, day: () => "d" }, dailyUsd: () => 1, log: { info() {}, warn() {}, error() {} } });
+    const sw = new SwitchingBrain({ local: brain("local"), cloud: () => (on ? { brain: brain("cloud") } : { off: "setting" }), spend: { today: () => 0, day: () => "d" }, dailyUsd: () => 1, now: () => 0, log: { info() {}, warn() {}, error() {} } });
     await sw.next(req);
     expect(sw.onCloud).toBe(false);
     expect(shown.local).not.toContain("look_at_screen");

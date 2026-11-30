@@ -318,6 +318,7 @@ export async function startJevEngine(options: EngineOptions): Promise<JevEngine>
     cloud: cloudChoice,
     spend: cloudSpend,
     dailyUsd: () => config.voiceAgentCloudDailyUsd,
+    now: Date.now,
     log,
   });
   const voiceAgent = (): VoiceAgentDeps | null => {
@@ -438,6 +439,7 @@ export async function startJevEngine(options: EngineOptions): Promise<JevEngine>
     get agent() {
       return voiceAgent();
     },
+    agentFirst: () => agentBrainSwitch.cloudFirst(),
   };
   const voiceForBridge = (): VoiceController => (controller ??= new VoiceController(deps));
   powerMonitor.on("lock-screen", () => controller?.locked());

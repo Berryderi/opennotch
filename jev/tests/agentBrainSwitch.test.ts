@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { BRAIN_NOTES, SwitchingBrain, type CloudChoice } from "../src/core/agent/brainSwitch";
+import { BRAIN_NOTES, CLOUD_DOWN_MS, SwitchingBrain, type CloudChoice } from "../src/core/agent/brainSwitch";
 import { CloudBrainError } from "../src/core/agent/claudeToolBrain";
 import { CloudSpend } from "../src/core/agent/cloudSpend";
 import type { AgentMessage, BrainTurn, ToolBrain } from "../src/core/agent/loop";
@@ -87,14 +87,16 @@ function rig(opts: { choice?: () => CloudChoice; spent?: () => number; cap?: num
   const local = fakeBrain("local", opts.localTurns ?? [{ text: "l1" }, { text: "l2" }, { text: "l3" }], seen);
   const { log, events } = recording();
   let day = "2026-11-25";
+  let now = 1_000_000;
   const brain = new SwitchingBrain({
     local,
     cloud: opts.choice ?? (() => ({ brain: cloud })),
     spend: { today: opts.spent ?? (() => 0), day: () => day },
     dailyUsd: () => opts.cap ?? 1,
+    now: () => now,
     log,
   });
-  return { brain, seen, events, setDay: (d: string) => (day = d) };
+  return { brain, seen, events, setDay: (d: string) => (day = d), advance: (ms: number) => (now += ms) };
 }
 const ask = (brain: ToolBrain, messages: AgentMessage[] = [SYSTEM, USER]) => brain.next({ messages, tools: TOOLS });
 
@@ -183,5 +185,38 @@ describe("SwitchingBrain", () => {
     await ask(brain);
     await ask(brain);
     expect(brain.takeNote()).toBeNull();
+  });
+
+  it("cloudFirst: true only when the cloud brain would answer a new request now", () => {
+    expect(rig().brain.cloudFirst()).toBe(true);
+    expect(rig({ choice: () => ({ off: "setting" }) }).brain.cloudFirst()).toBe(false);
+    expect(rig({ choice: () => ({ off: "no_key" }) }).brain.cloudFirst()).toBe(false);
+    expect(rig({ spent: () => 1 }).brain.cloudFirst()).toBe(false);
+    expect(rig({ cap: 0 }).brain.cloudFirst()).toBe(false);
+  });
+
+  for (const failure of ["connection", "timeout"] as const) {
+    it(`a ${failure} failure marks Claude unreachable for a while: new requests go local with a note once, then the cloud again`, async () => {
+      const { brain, seen, events, advance } = rig({ cloudTurns: [new CloudBrainError(failure), { text: "c" }] });
+      await expect(ask(brain)).rejects.toBeInstanceOf(CloudBrainError);
+      expect(brain.takeNote()).toBe(BRAIN_NOTES[failure]);
+      expect(brain.cloudFirst()).toBe(false);
+      expect(events).toContain("cloud_brain_down");
+      await ask(brain);
+      expect(brain.takeNote()).toBe(BRAIN_NOTES.down);
+      await ask(brain);
+      expect(brain.takeNote()).toBeNull();
+      advance(CLOUD_DOWN_MS);
+      expect(brain.cloudFirst()).toBe(true);
+      expect(await ask(brain)).toEqual({ text: "c" });
+      expect(seen).toEqual(["cloud", "local", "local", "cloud"]);
+    });
+  }
+
+  it("other cloud failures (a refused key, a busy service) do not mark Claude unreachable", async () => {
+    const { brain } = rig({ cloudTurns: [new CloudBrainError("auth"), new CloudBrainError("busy")] });
+    await expect(ask(brain)).rejects.toBeInstanceOf(CloudBrainError);
+    await expect(ask(brain)).rejects.toBeInstanceOf(CloudBrainError);
+    expect(brain.cloudFirst()).toBe(true);
   });
 });
