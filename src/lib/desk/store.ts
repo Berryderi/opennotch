@@ -67,11 +67,17 @@ export function newSession(engine: Engine = "mac"): string {
 }
 
 export type CodeCheck = "ok" | "bad" | "locked";
-export function checkCode(given: string | null, now = Date.now()): CodeCheck {
-  if (now < desk.lockedUntil) return "locked";
+/**
+ * `fromPc`: the request came from this computer itself (fromThisMac). Its wrong codes never count and it is never
+ * locked out: the lockout stops tailnet guessing, and anyone at the PC can make a new code anyway. Without this, a
+ * stale OpenNotch window still polling with a replaced code locked the phone and the PC out over and over.
+ */
+export function checkCode(given: string | null, now = Date.now(), fromPc = false): CodeCheck {
+  if (!fromPc && now < desk.lockedUntil) return "locked";
   const want = desk.code;
   const ok = !!want && !!given && given.length === want.length && timingSafeEqual(Buffer.from(given), Buffer.from(want));
   if (ok) return "ok";
+  if (fromPc) return "bad";
   desk.badCodes = [...desk.badCodes.filter((t) => now - t < BAD_CODE_WINDOW_MS), now];
   if (desk.badCodes.length >= MAX_BAD_CODES) {
     desk.lockedUntil = now + LOCKOUT_MS;

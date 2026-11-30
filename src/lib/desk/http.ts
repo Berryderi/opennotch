@@ -9,7 +9,7 @@ export const fail = (status: number, error: string) => json({ error }, status);
 /** null when the pairing code (header x-desk-code or ?code=) is right; otherwise the 401/429 to return. */
 export function requireCode(request: Request): Response | null {
   const given = request.headers.get(DESK_CODE_HEADER) ?? new URL(request.url).searchParams.get("code");
-  const result = checkCode(given);
+  const result = checkCode(given, Date.now(), fromThisMac(request));
   if (result === "locked") return fail(429, "Too many wrong codes. Wait a minute.");
   return result === "ok" ? null : fail(401, "Wrong or expired pairing code.");
 }

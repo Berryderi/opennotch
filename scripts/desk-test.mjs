@@ -88,14 +88,21 @@ for (let i = 0; i < 4; i++) await req("/api/desk/frame", { code: code2, method: 
 const fps = (await (await req("/api/desk/status", { code: code2 })).json()).fps;
 assert(fps >= 1.5, `4 quick frames -> fps ${fps}`);
 
-// Lockout: 5 wrong codes in a minute -> 429 for everyone (even the right code) for 60 s. A fresh session starts the
-// count at zero (the old-code check above was already one wrong code).
+// Lockout: 5 wrong codes in a minute from the tailnet -> 429 for every tailnet request (even the right code) for 60 s.
+// A fresh session starts the count at zero. Wrong codes from the PC itself (a stale OpenNotch window still polling
+// with a replaced code) never count and the PC is never locked out: anyone at the PC can make a new code anyway.
+const tailnet = { "x-forwarded-for": "100.64.0.9" };
 const { code: code2b } = await (await req("/api/desk/session", { method: "POST" })).json();
 const wrong = code2b === "000000" ? "111111" : "000000";
+const local = [];
+for (let i = 0; i < 12; i++) local.push((await req("/api/desk/status", { code: wrong })).status);
+assert(local.every((s) => s === 401), `12 wrong codes from the PC -> ${local.join(",")} (never 429)`);
+assert((await req("/api/desk/status", { code: code2b, headers: tailnet })).status === 200, "after the PC's wrong codes, the phone's right code still works");
 const codes = [];
-for (let i = 0; i < 5; i++) codes.push((await req("/api/desk/status", { code: wrong })).status);
-assert(codes.slice(0, 4).every((s) => s === 401) && codes[4] === 429, `5 wrong codes -> ${codes.join(",")}`);
-assert((await req("/api/desk/status", { code: code2b })).status === 429, "locked: even the right code -> 429");
+for (let i = 0; i < 5; i++) codes.push((await req("/api/desk/status", { code: wrong, headers: tailnet })).status);
+assert(codes.slice(0, 4).every((s) => s === 401) && codes[4] === 429, `5 wrong codes from the tailnet -> ${codes.join(",")}`);
+assert((await req("/api/desk/status", { code: code2b, headers: tailnet })).status === 429, "locked: even the right code from the tailnet -> 429");
+assert((await req("/api/desk/status", { code: code2b })).status === 200, "locked by a tailnet guesser: the PC's own right code still works");
 const { code: code3 } = await (await req("/api/desk/session", { method: "POST" })).json();
-assert((await req("/api/desk/status", { code: code3 })).status === 200, "a new session on the Mac clears the lockout");
+assert((await req("/api/desk/status", { code: code3, headers: tailnet })).status === 200, "a new session on the Mac clears the lockout");
 console.log("ALL OK");
