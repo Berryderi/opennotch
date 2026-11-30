@@ -259,9 +259,16 @@ if (!app.requestSingleInstanceLock()) {
   app.on("second-instance", showWindow);
   app.whenReady().then(async () => {
     log("app_start", { version: app.getVersion(), electron: process.versions.electron });
-    // The PC page in jev mode only captures screens (no microphone, no clip playback): allow capture for our page only.
-    session.defaultSession.setPermissionRequestHandler((wc, permission, done, details) => done(permission === "media" && fromOurPage(details.requestingUrl)));
-    session.defaultSession.setPermissionCheckHandler((wc, permission, origin) => permission === "media" && fromOurPage(origin));
+    // The PC page in jev mode only captures screens: video capture for our page only, never the microphone (phone only:
+    // the PC mic stays off even if a page asked for it, e.g. the VoiceOS audio mode opened in this window).
+    // Electron's desktop capture (chromeMediaSource "desktop") asks with an empty list: anything but audio is fine.
+    const videoOnly = (types) => Array.isArray(types) && types.every((t) => t === "video");
+    session.defaultSession.setPermissionRequestHandler((wc, permission, done, details) => {
+      const allowed = permission === "media" && fromOurPage(details.requestingUrl) && videoOnly(details.mediaTypes);
+      if (!allowed) log("permission_denied", { permission, mediaTypes: details.mediaTypes ?? null });
+      done(allowed);
+    });
+    session.defaultSession.setPermissionCheckHandler((wc, permission, origin, details) => permission === "media" && fromOurPage(origin) && details.mediaType !== "audio");
     // The Claude key for Jev's cloud brain: pasted on the PC page, straight to this process (never through the server),
     // encrypted by Windows for this app. The page only ever learns whether one is saved.
     ipcMain.handle("pocketnotch:claude-key", async (e, action, pasted) => {
@@ -295,7 +302,9 @@ if (!app.requestSingleInstanceLock()) {
   app.on("before-quit", () => {
     quitting = true;
     if (server) server.kill();
+    // Jev's stop deletes bridge.json first thing; one still starting is stopped as soon as it is up.
     if (jev) void jev.stop();
+    else if (jevEnginePromise) void jevEnginePromise.then((engine) => engine && engine.stop());
     log("app_quit");
   });
 }
