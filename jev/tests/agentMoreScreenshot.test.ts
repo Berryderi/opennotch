@@ -9,6 +9,10 @@ import type { ScreenInfo } from "../src/core/control/screens";
 import { MAX_SAME_NAME, screenshotName } from "../src/control/agentMoreTools";
 import { moreSetup } from "./agentMoreSetup";
 
+// Jev's file tools take only full Windows paths (C:\...) into the Windows user folders, and these tests make junctions
+// and Zone.Identifier marks: the ones that touch those folders on disk run on Windows only (the Windows run before each merge covers them).
+const notWindows = process.platform !== "win32";
+
 // Real folders under the repo's ignored out/ folder (the system temp folder is inside AppData, which is refused).
 const OUT = path.join(__dirname, "..", "out");
 let base = "";
@@ -58,7 +62,7 @@ describe("save_screenshot (undoable)", () => {
     expect(screenshotName(AT, 2)).toBe("Screenshot 2026-11-25 22-41-07 screen 2.png");
   });
 
-  it("saves one screen into Pictures\\Screenshots, making the folder", async () => {
+  it.skipIf(notWindows)("saves one screen into Pictures\\Screenshots, making the folder", async () => {
     const { run, captured, dir } = shots();
     expect(existsSync(dir())).toBe(false);
     expect(await run("save_screenshot", { screen: 2 })).toEqual({ ok: true, text: "Saved a screenshot of screen 2 in Pictures\\Screenshots: Screenshot 2026-11-25 22-41-07.png." });
@@ -66,14 +70,14 @@ describe("save_screenshot (undoable)", () => {
     expect(readFileSync(path.join(dir(), "Screenshot 2026-11-25 22-41-07.png")).toString()).toBe("png-of-202");
   });
 
-  it("every screen: one file each, named by screen", async () => {
+  it.skipIf(notWindows)("every screen: one file each, named by screen", async () => {
     const { run, dir } = shots();
     const got = await run("save_screenshot", {});
     expect(got.ok).toBe(true);
     expect(readdirSync(dir()).sort()).toEqual(["Screenshot 2026-11-25 22-41-07 screen 1.png", "Screenshot 2026-11-25 22-41-07 screen 2.png"]);
   });
 
-  it("never overwrites: a name taken gets (2), (3)…, and gives up after a few", async () => {
+  it.skipIf(notWindows)("never overwrites: a name taken gets (2), (3)…, and gives up after a few", async () => {
     const { run, dir } = shots();
     mkdirSync(dir());
     writeFileSync(path.join(dir(), "Screenshot 2026-11-25 22-41-07.png"), "older");
@@ -90,7 +94,7 @@ describe("save_screenshot (undoable)", () => {
     expect(existsSync(dir())).toBe(false);
   });
 
-  it("refuses when Screenshots is a link or a file, and writes nothing through it", async () => {
+  it.skipIf(notWindows)("refuses when Screenshots is a link or a file, and writes nothing through it", async () => {
     mkdirSync(path.join(base, "elsewhere"));
     symlinkSync(path.join(base, "elsewhere"), path.join(folders.pictures, "Screenshots"), "junction");
     const { run } = shots();

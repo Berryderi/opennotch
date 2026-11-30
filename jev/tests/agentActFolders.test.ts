@@ -7,6 +7,10 @@ import type { Logger } from "../src/core/log";
 import { ACT_READ_TOOLS, ACT_UNDOABLE_TOOLS, agentActTools } from "../src/control/agentActTools";
 import { toolByName } from "../src/core/agent/tools";
 
+// Jev's file tools take only full Windows paths (C:\...) into the Windows user folders, and these tests make junctions
+// and Zone.Identifier marks: the ones that touch those folders on disk run on Windows only (the Windows run before each merge covers them).
+const notWindows = process.platform !== "win32";
+
 // Real folders under the repo's ignored out/ folder (the system temp folder is inside AppData, which is refused).
 const OUT = path.join(__dirname, "..", "out");
 let base = "";
@@ -61,7 +65,7 @@ describe("the act runner's tool lists match tools.ts' risk classes", () => {
 });
 
 describe("list_folder: names in one of the user's folders (folders.ts wording)", () => {
-  it("lists a known folder by its word, newest first, folders marked, links not followed", async () => {
+  it.skipIf(notWindows)("lists a known folder by its word, newest first, folders marked, links not followed", async () => {
     const { run } = setup();
     for (const folder of ["documents", "My Documents"]) {
       const r = await run("list_folder", { folder });
@@ -76,12 +80,12 @@ describe("list_folder: names in one of the user's folders (folders.ts wording)",
     }
   });
 
-  it("lists a full path below a user folder, and an empty folder", async () => {
+  it.skipIf(notWindows)("lists a full path below a user folder, and an empty folder", async () => {
     const { run } = setup();
     expect(await run("list_folder", { folder: path.join(docs, "Projects") })).toEqual({ ok: true, text: `${path.join(docs, "Projects")} is empty.` });
   });
 
-  it("stops at the fixed number of names and says how many more", async () => {
+  it.skipIf(notWindows)("stops at the fixed number of names and says how many more", async () => {
     const { run } = setup();
     const r = await run("list_folder", { folder: path.join(folders.downloads, "Many") });
     expect(r.ok && r.text.split("\n")).toHaveLength(MAX_FOLDER_ITEMS + 2);
@@ -98,8 +102,10 @@ describe("list_folder: names in one of the user's folders (folders.ts wording)",
     ["a drive root", () => "C:\\", "inside your"],
     ["an unknown word", () => "secrets", "find_files"],
   ];
+  // These rows build their paths from the on-disk folders, so they need Windows (see notWindows).
+  const WINDOWS_ONLY_ROWS = new Set(["a path outside the user's folders", "a junction", "a file", "a missing folder"]);
   for (const [what, p, word] of refusals) {
-    it(`refuses ${what}`, async () => {
+    it.skipIf(notWindows && WINDOWS_ONLY_ROWS.has(what))(`refuses ${what}`, async () => {
       const { run } = setup();
       const r = await run("list_folder", { folder: p() });
       expect(r.ok).toBe(false);
@@ -109,13 +115,13 @@ describe("list_folder: names in one of the user's folders (folders.ts wording)",
 });
 
 describe("make_folder { name, place }: one new folder in one of the user's folders", () => {
-  it("makes it, reads it back and says so in the agreed words", async () => {
+  it.skipIf(notWindows)("makes it, reads it back and says so in the agreed words", async () => {
     const { run } = setup();
     expect(await run("make_folder", { name: "Trip photos", place: "documents" })).toEqual({ ok: true, text: 'Made the folder "Trip photos" in Documents.' });
     expect(statSync(path.join(docs, "Trip photos")).isDirectory()).toBe(true);
   });
 
-  it("refuses a name that is already there, file or folder, and changes nothing", async () => {
+  it.skipIf(notWindows)("refuses a name that is already there, file or folder, and changes nothing", async () => {
     const { run } = setup();
     for (const name of ["Projects", "projects", "b notes.txt"]) {
       const r = await run("make_folder", { name, place: "documents" });

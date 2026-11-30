@@ -8,6 +8,10 @@ import { toolByName } from "../src/core/agent/tools";
 import { MAX_NOTE_CHARS, noteFileName } from "../src/core/agent/notes";
 import { moreSetup, tryCall } from "./agentMoreSetup";
 
+// Jev's file tools take only full Windows paths (C:\...) into the Windows user folders, and these tests make junctions
+// and Zone.Identifier marks: the ones that touch those folders on disk run on Windows only (the Windows run before each merge covers them).
+const notWindows = process.platform !== "win32";
+
 const OUT = path.join(__dirname, "..", "out");
 let base = "";
 let folders: UserFolders;
@@ -71,13 +75,13 @@ describe("write_note (undoable)", () => {
     for (const say of ["summarize this page", "remember the milk"]) expect(await tryCall(say, call), say).toMatchObject({ ran: 0, invalid: 1 });
   });
 
-  it("makes Documents\\Notes and the file, with a dated line", async () => {
+  it.skipIf(notWindows)("makes Documents\\Notes and the file, with a dated line", async () => {
     const { run } = notes();
     expect(await run("write_note", { text: "buy milk", title: "shopping" })).toEqual({ ok: true, text: "Made the note Documents\\Notes\\shopping.txt." });
     expect(readFileSync(path.join(notesDir(), "shopping.txt"), "utf8")).toBe("2026-11-25 22:41  buy milk\r\n");
   });
 
-  it("appends to an existing note and never truncates it", async () => {
+  it.skipIf(notWindows)("appends to an existing note and never truncates it", async () => {
     mkdirSync(notesDir());
     writeFileSync(path.join(notesDir(), "shopping.txt"), "older line\r\n");
     const { run } = notes();
@@ -85,13 +89,13 @@ describe("write_note (undoable)", () => {
     expect(readFileSync(path.join(notesDir(), "shopping.txt"), "utf8")).toBe("older line\r\n2026-11-25 22:41  eggs\r\n");
   });
 
-  it("with no title, names the file from the note's first words", async () => {
+  it.skipIf(notWindows)("with no title, names the file from the note's first words", async () => {
     const { run } = notes();
     await run("write_note", { text: "call the dentist about friday" });
     expect(readdirSync(notesDir())).toEqual(["call the dentist about friday.txt"]);
   });
 
-  it("keeps line breaks as Windows line breaks and refuses other control characters", async () => {
+  it.skipIf(notWindows)("keeps line breaks as Windows line breaks and refuses other control characters", async () => {
     const { run } = notes();
     await run("write_note", { text: "milk\neggs", title: "list" });
     expect(readFileSync(path.join(notesDir(), "list.txt"), "utf8")).toBe("2026-11-25 22:41  milk\r\neggs\r\n");
@@ -99,7 +103,7 @@ describe("write_note (undoable)", () => {
     expect((await run("write_note", { text: "x".repeat(MAX_NOTE_CHARS + 1), title: "list" })).ok).toBe(false);
   });
 
-  it("refuses when the note is a folder, a link, or Notes is a link; writes nothing through it", async () => {
+  it.skipIf(notWindows)("refuses when the note is a folder, a link, or Notes is a link; writes nothing through it", async () => {
     mkdirSync(notesDir());
     mkdirSync(path.join(notesDir(), "list.txt"));
     const { run } = notes();
@@ -113,7 +117,7 @@ describe("write_note (undoable)", () => {
     expect(readdirSync(path.join(base, "elsewhere"))).toEqual([]);
   });
 
-  it("never logs the note, its name or the path", async () => {
+  it.skipIf(notWindows)("never logs the note, its name or the path", async () => {
     const { run, logged } = notes();
     await run("write_note", { text: "secret plans", title: "private" });
     expect(JSON.stringify(logged)).not.toMatch(/secret|private|Notes|agent-notes/);

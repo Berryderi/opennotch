@@ -8,6 +8,10 @@ import { isFileRequest, routeTools } from "../src/core/agent/router";
 import { toolByName } from "../src/core/agent/tools";
 import { moreSetup, tryCall } from "./agentMoreSetup";
 
+// Jev's file tools take only full Windows paths (C:\...) into the Windows user folders, and these tests make junctions
+// and Zone.Identifier marks: the ones that touch those folders on disk run on Windows only (the Windows run before each merge covers them).
+const notWindows = process.platform !== "win32";
+
 const OUT = path.join(__dirname, "..", "out");
 let base = "";
 let folders: UserFolders;
@@ -82,7 +86,7 @@ describe("copy_file (undoable)", () => {
     expect(await tryCall("summarize my essay", call)).toMatchObject({ ran: 0, invalid: 1 });
   });
 
-  it("copies a file to a new path, or into a folder under its own name", async () => {
+  it.skipIf(notWindows)("copies a file to a new path, or into a folder under its own name", async () => {
     const { run } = files();
     expect(await run("copy_file", { path: inDocs("essay.docx"), to: inDocs("essay backup.docx") })).toEqual({ ok: true, text: `Copied ${inDocs("essay.docx")} to ${inDocs("essay backup.docx")}.` });
     expect(await run("copy_file", { path: inDocs("essay.docx"), to: folders.desktop })).toEqual({ ok: true, text: `Copied ${inDocs("essay.docx")} to ${path.join(folders.desktop, "essay.docx")}.` });
@@ -90,7 +94,7 @@ describe("copy_file (undoable)", () => {
     expect(readFileSync(inDocs("essay.docx"), "utf8")).toBe("the essay");
   });
 
-  it("keeps a downloaded file's Mark of the Web on the copy, so Windows still warns before running it", async () => {
+  it.skipIf(notWindows)("keeps a downloaded file's Mark of the Web on the copy, so Windows still warns before running it", async () => {
     const mark = "[ZoneTransfer]\r\nZoneId=3\r\n";
     writeFileSync(inDocs("setup.exe"), "MZ");
     writeFileSync(`${inDocs("setup.exe")}:Zone.Identifier`, mark);
@@ -99,7 +103,7 @@ describe("copy_file (undoable)", () => {
     expect(readFileSync(`${path.join(folders.desktop, "setup.exe")}:Zone.Identifier`, "utf8")).toBe(mark);
   });
 
-  it("never overwrites", async () => {
+  it.skipIf(notWindows)("never overwrites", async () => {
     const { run } = files();
     expect(await run("copy_file", { path: inDocs("essay.docx"), to: inDocs("list.docx") })).toMatchObject({ ok: true });
     writeFileSync(inDocs("list.docx"), "keep me");
@@ -108,7 +112,7 @@ describe("copy_file (undoable)", () => {
     expect(readFileSync(inDocs("list.docx"), "utf8")).toBe("keep me");
   });
 
-  it("stays inside the user's folders, follows no link, copies files only, keeps the type", async () => {
+  it.skipIf(notWindows)("stays inside the user's folders, follows no link, copies files only, keeps the type", async () => {
     const { run } = files();
     expect((await run("copy_file", { path: path.join(base, "elsewhere", "secret.txt"), to: inDocs("s.txt") })).ok).toBe(false);
     expect(await run("copy_file", { path: inDocs("Linked", "secret.txt"), to: inDocs("s.txt") })).toEqual({ ok: false, reason: "The path goes through a link or junction: links are not followed." });
@@ -120,14 +124,14 @@ describe("copy_file (undoable)", () => {
     expect(existsSync(inDocs("list.bat"))).toBe(false);
   });
 
-  it("never replaces a file that appears between the check and the copy", async () => {
+  it.skipIf(notWindows)("never replaces a file that appears between the check and the copy", async () => {
     // fileSize runs last, just before the copy: the file appears there, as another app could make it.
     const { run } = files({ fileSize: async () => (writeFileSync(inDocs("late.docx"), "made meanwhile"), 10) });
     expect(await run("copy_file", { path: inDocs("essay.docx"), to: inDocs("late.docx") })).toEqual({ ok: false, reason: "Something with that name is already there: nothing is ever replaced." });
     expect(readFileSync(inDocs("late.docx"), "utf8")).toBe("made meanwhile");
   });
 
-  it("refuses a file too big to copy while the agent waits", async () => {
+  it.skipIf(notWindows)("refuses a file too big to copy while the agent waits", async () => {
     const { run } = files({ fileSize: async () => 5 * 1024 ** 3 });
     expect(await run("copy_file", { path: inDocs("essay.docx"), to: inDocs("big.docx") })).toEqual({ ok: false, reason: "That file is over 1 GB: copy it in File Explorer, where you can see the progress." });
   });
@@ -149,7 +153,7 @@ describe("rename_file (undoable)", () => {
     expect(await tryCall("open my essay", call)).toMatchObject({ ran: 0, invalid: 1 });
   });
 
-  it("renames in the same folder through the helper's move, keeping the type", async () => {
+  it.skipIf(notWindows)("renames in the same folder through the helper's move, keeping the type", async () => {
     const { run, moves } = files();
     expect(await run("rename_file", { path: inDocs("essay.docx"), name: "final essay" })).toEqual({ ok: true, text: `Renamed ${inDocs("essay.docx")} to “final essay.docx”.` });
     expect(moves).toEqual([[inDocs("essay.docx"), inDocs("final essay.docx")]]);
@@ -158,7 +162,7 @@ describe("rename_file (undoable)", () => {
     expect(existsSync(inDocs("Old school"))).toBe(true);
   });
 
-  it("never overwrites, never moves, never renames a user folder or a link", async () => {
+  it.skipIf(notWindows)("never overwrites, never moves, never renames a user folder or a link", async () => {
     const { run, moves } = files();
     expect(await run("rename_file", { path: inDocs("essay.docx"), name: "list.docx" })).toMatchObject({ ok: true });
     writeFileSync(inDocs("taken.txt"), "keep");
@@ -172,7 +176,7 @@ describe("rename_file (undoable)", () => {
     expect(moves).toHaveLength(1);
   });
 
-  it("never renames a folder that holds one of the user's folders (Music inside Documents\Media)", async () => {
+  it.skipIf(notWindows)("never renames a folder that holds one of the user's folders (Music inside Documents\Media)", async () => {
     mkdirSync(inDocs("Media", "Music"), { recursive: true });
     folders = { ...folders, music: inDocs("Media", "Music") };
     const { run, moves } = files();
@@ -180,14 +184,14 @@ describe("rename_file (undoable)", () => {
     expect(moves).toEqual([]);
   });
 
-  it("passes on the helper's refusal, and checks the new name is there", async () => {
+  it.skipIf(notWindows)("passes on the helper's refusal, and checks the new name is there", async () => {
     const refused = files({ helper: { windows: async () => [], media: async () => ({ ok: true }), power: async () => ({ ok: true }), move: async () => ({ ok: false, reason: "blocked" }) } });
     expect(await refused.run("rename_file", { path: inDocs("list.txt"), name: "x" })).toEqual({ ok: false, reason: "Windows refused: the item may be open in an app, or be a link." });
     const lying = files({ helper: { windows: async () => [], media: async () => ({ ok: true }), power: async () => ({ ok: true }), move: async () => ({ ok: true }) } });
     expect(await lying.run("rename_file", { path: inDocs("list.txt"), name: "x" })).toEqual({ ok: false, reason: "Windows said it was done, but nothing has the new name." });
   });
 
-  it("a case-only rename is allowed", async () => {
+  it.skipIf(notWindows)("a case-only rename is allowed", async () => {
     const { run } = files();
     expect(await run("rename_file", { path: inDocs("list.txt"), name: "List" })).toMatchObject({ ok: true });
     expect(readdirSync(docs)).toContain("List.txt");

@@ -11,6 +11,10 @@ import { entryParts, MAX_ZIP_BYTES, MAX_ZIP_ENTRIES } from "../src/core/agent/zi
 import { moreSetup } from "./agentMoreSetup";
 import { unzipInto, writeZip } from "../src/control/agentZip";
 
+// Jev's file tools take only full Windows paths (C:\...) into the Windows user folders, and these tests make junctions
+// and Zone.Identifier marks: the ones that touch those folders on disk run on Windows only (the Windows run before each merge covers them).
+const notWindows = process.platform !== "win32";
+
 const OUT = path.join(__dirname, "..", "out");
 let base = "";
 let folders: UserFolders;
@@ -123,7 +127,7 @@ describe("zip and unzip in the tool list", () => {
   });
 });
 
-describe("zip then unzip: a folder comes back the same", () => {
+describe.skipIf(notWindows)("zip then unzip: a folder comes back the same", () => {
   it("zips a folder next to itself, and unzips into a new folder next to the zip", async () => {
     mkdirSync(inDl("School", "math"), { recursive: true });
     writeFileSync(inDl("School", "essay.txt"), "the essay ".repeat(500));
@@ -162,7 +166,7 @@ describe("zip then unzip: a folder comes back the same", () => {
   });
 });
 
-describe("unzip refuses a hostile archive before writing anything", () => {
+describe.skipIf(notWindows)("unzip refuses a hostile archive before writing anything", () => {
   const refuses = async (zip: Buffer, reason: RegExp) => {
     writeFileSync(inDl("bad.zip"), zip);
     const { run } = zips();
@@ -213,7 +217,7 @@ describe("unzip refuses a hostile archive before writing anything", () => {
 });
 
 describe("zip and unzip stay inside the user's folders and follow no link", () => {
-  it("refuses to zip a folder holding a junction, and leaves no half-made zip", async () => {
+  it.skipIf(notWindows)("refuses to zip a folder holding a junction, and leaves no half-made zip", async () => {
     mkdirSync(inDl("Box"));
     writeFileSync(inDl("Box", "a.txt"), "a");
     mkdirSync(path.join(base, "elsewhere"));
@@ -223,7 +227,7 @@ describe("zip and unzip stay inside the user's folders and follow no link", () =
     expect(existsSync(inDl("Box.zip"))).toBe(false);
   });
 
-  it("refuses paths outside the user's folders, a folder to unzip, and a file that is not a .zip", async () => {
+  it.skipIf(notWindows)("refuses paths outside the user's folders, a folder to unzip, and a file that is not a .zip", async () => {
     mkdirSync(path.join(base, "elsewhere"));
     writeFileSync(path.join(base, "elsewhere", "x.zip"), rawZip([{ name: "a.txt", data: Buffer.from("x") }]));
     writeFileSync(inDl("notes.txt"), "x");
@@ -243,7 +247,7 @@ describe("zip and unzip stay inside the user's folders and follow no link", () =
   });
 });
 
-describe("unzip keeps the Mark of the Web (security review of 436763c)", () => {
+describe.skipIf(notWindows)("unzip keeps the Mark of the Web (security review of 436763c)", () => {
   const MARK = "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://example.com/x.zip\r\n";
 
   it("a downloaded zip's mark goes on every file it unpacks, as File Explorer does, so Windows still warns", async () => {
@@ -284,7 +288,7 @@ describe("the archive's own structure (mutation follow-ups)", () => {
     return out;
   };
 
-  it("a fake end record inside the comment is not taken for the real one", async () => {
+  it.skipIf(notWindows)("a fake end record inside the comment is not taken for the real one", async () => {
     const fake = Buffer.alloc(22);
     fake.writeUInt32LE(0x06054b50, 0); // count 0, directory at 0: an empty archive, if believed
     writeFileSync(inDl("comment.zip"), withComment(rawZip([{ name: "a.txt", data: Buffer.from("real") }]), fake));
@@ -293,13 +297,13 @@ describe("the archive's own structure (mutation follow-ups)", () => {
     expect(readFileSync(inDl("comment", "a.txt"), "utf8")).toBe("real");
   });
 
-  it("bytes hidden after the end record make it no zip", async () => {
+  it.skipIf(notWindows)("bytes hidden after the end record make it no zip", async () => {
     writeFileSync(inDl("tail.zip"), withComment(rawZip([{ name: "a.txt", data: Buffer.from("x") }]), Buffer.from("hidden"), 0));
     const { run } = zips();
     expect(await run("unzip", { path: inDl("tail.zip") })).toMatchObject({ ok: false, reason: expect.stringMatching(/damaged or not a zip/) });
   });
 
-  it("an entry whose data runs into the central directory is damage (overlapping entries)", async () => {
+  it.skipIf(notWindows)("an entry whose data runs into the central directory is damage (overlapping entries)", async () => {
     // A stored entry A, then B; the directory lists B first, so A's data can be stretched over B's header without
     // touching A's own header, with a CRC that matches the stretched bytes.
     const zip = rawZip([{ name: "a.txt", data: Buffer.from("AAAA"), method: 0 }, { name: "b.txt", data: Buffer.from("BBBB"), method: 0 }]);
@@ -321,7 +325,7 @@ describe("the archive's own structure (mutation follow-ups)", () => {
     expect(await run("unzip", { path: inDl("overlap.zip") })).toEqual({ ok: false, reason: "That zip is damaged: what was unpacked before the problem is in the new folder." });
   });
 
-  it("a link where the new zip's name would go is refused, not stepped past", async () => {
+  it.skipIf(notWindows)("a link where the new zip's name would go is refused, not stepped past", async () => {
     mkdirSync(inDl("Box"));
     writeFileSync(inDl("Box", "a.txt"), "a");
     mkdirSync(path.join(base, "elsewhere"));

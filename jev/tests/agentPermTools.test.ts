@@ -7,6 +7,10 @@ import type { FileOpReply, InputReply, WindowInfo } from "../src/core/control/he
 import type { Logger } from "../src/core/log";
 import { agentPermTools, COMMAND_TIMEOUT_MS, type AgentPermHelper, type CommandRun } from "../src/control/agentPermTools";
 
+// Jev's file tools take only full Windows paths (C:\...) into the Windows user folders, and these tests make junctions
+// and Zone.Identifier marks: the ones that touch those folders on disk run on Windows only (the Windows run before each merge covers them).
+const notWindows = process.platform !== "win32";
+
 // Real folders under the repo's ignored out/ folder (the system temp folder is inside AppData, which is refused).
 const OUT = path.join(__dirname, "..", "out");
 let base = "";
@@ -159,7 +163,7 @@ describe("close_window: only the window the owner was shown (follow-up 5.3)", ()
 });
 
 describe("delete_to_recycle_bin", () => {
-  it("sends one file inside the user's folders to the Recycle Bin and checks it is gone", async () => {
+  it.skipIf(notWindows)("sends one file inside the user's folders to the Recycle Bin and checks it is gone", async () => {
     const { helper, run } = setup();
     const p = path.join(docs, "notes.txt");
     expect(await run("delete_to_recycle_bin", { path: p })).toEqual({ ok: true, text: `Moved ${p} to the Recycle Bin: it can be restored from there.` });
@@ -180,8 +184,10 @@ describe("delete_to_recycle_bin", () => {
     ["a UNC path", () => "\\\\localhost\\C$\\x.txt", "Network"],
     ["a drive root", () => "C:\\", "inside your"],
   ];
+  // These rows build their paths from the on-disk folders, so they need Windows (see notWindows).
+  const WINDOWS_ONLY_ROWS = new Set(["a path outside the user's folders", "a path through a junction", "the junction itself", "the Documents folder itself", "a folder that holds another of the user's folders", "a missing file", "a parent step", "an 8.3 name"]);
   for (const [what, p, word] of refusals) {
-    it(`refuses ${what}, sending nothing`, async () => {
+    it.skipIf(notWindows && WINDOWS_ONLY_ROWS.has(what))(`refuses ${what}, sending nothing`, async () => {
       const { helper, run } = setup();
       const r = await run("delete_to_recycle_bin", { path: p() });
       expect(r.ok).toBe(false);
@@ -190,7 +196,7 @@ describe("delete_to_recycle_bin", () => {
     });
   }
 
-  it("refuses rather than deletes when the drive's Recycle Bin can't take it", async () => {
+  it.skipIf(notWindows)("refuses rather than deletes when the drive's Recycle Bin can't take it", async () => {
     const { helper, run } = setup();
     helper.recycleReply = { ok: false, reason: "nobin" };
     const r = await run("delete_to_recycle_bin", { path: path.join(docs, "keep.txt") });
@@ -202,7 +208,7 @@ describe("delete_to_recycle_bin", () => {
   });
 });
 
-describe("move_file", () => {
+describe.skipIf(notWindows)("move_file", () => {
   it("moves inside the user's folders and reads back where it is", async () => {
     const { helper, run } = setup();
     writeFileSync(path.join(docs, "move-me.txt"), "m");
