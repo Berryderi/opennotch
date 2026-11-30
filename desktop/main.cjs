@@ -3,6 +3,8 @@
 // own window, gives that page every monitor (no Chrome picker) and lives in the tray, starting with Windows.
 //   npm run app:build   once (and after updates), then   npm run app
 // The phone side is unchanged: the /desk web page, reached through `tailscale serve` as before.
+// Jev runs inside it (Andrei, 2026-11-29: Jev is a function of PocketNotch, phone only): jev/dist/engine.js, built by
+// npm run app:build. No separate Jev app to open.
 "use strict";
 const { app, BrowserWindow, Menu, Tray, desktopCapturer, dialog, ipcMain, nativeImage, screen, session, shell } = require("electron");
 const { spawn } = require("node:child_process");
@@ -28,6 +30,41 @@ let win = null;
 let tray = null;
 let server = null;
 let quitting = false;
+let jev = null; // the Jev engine, once started
+let jevEnginePromise = null;
+
+// ---- Jev (phone only): its data lives in userData/jev; the bridge file tells PocketNotch's server where it listens
+function jevDataDir() {
+  return path.join(app.getPath("userData"), "jev");
+}
+/** Where Andrei's old jev-launcher setup is copied from, once. A test run (own POCKETNOTCH_USER_DATA) copies nothing. */
+function jevCopyFrom() {
+  if (process.env.POCKETNOTCH_USER_DATA) return process.env.POCKETNOTCH_JEV_COPY_FROM || null;
+  return path.join(app.getPath("appData"), "jev-launcher");
+}
+async function startJev() {
+  const file = path.join(ROOT, "jev", "dist", "engine.js");
+  if (!fs.existsSync(file)) {
+    log("jev_not_built");
+    return null;
+  }
+  try {
+    const { startJevEngine } = require(file);
+    const engine = await startJevEngine({
+      dataDir: jevDataDir(),
+      copyFrom: jevCopyFrom(),
+      jevRoot: path.join(ROOT, "jev"),
+      notify: (title, text) => {
+        if (tray) tray.displayBalloon({ title, content: text });
+      },
+    });
+    log("jev_started");
+    return engine;
+  } catch (err) {
+    log("jev_start_failed", { error: String(err && err.message ? err.message : err).slice(0, 200) });
+    return null;
+  }
+}
 
 // ---- structured log (userData/pocketnotch.log): events and counts, never page content or the pairing code
 function log(event, data = {}) {
@@ -94,7 +131,7 @@ async function startServer() {
   const out = fs.openSync(path.join(app.getPath("userData"), "server.log"), "a");
   server = spawn(process.execPath, [path.join(ROOT, "node_modules", "next", "dist", "bin", "next"), "start", "-p", String(PORT), "-H", "127.0.0.1"], {
     cwd: ROOT,
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", NODE_ENV: "production" },
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", NODE_ENV: "production", JEV_BRIDGE_FILE: path.join(jevDataDir(), "bridge.json") },
     stdio: ["ignore", out, out],
     windowsHide: true,
   });
@@ -225,6 +262,17 @@ if (!app.requestSingleInstanceLock()) {
     // The PC page in jev mode only captures screens (no microphone, no clip playback): allow capture for our page only.
     session.defaultSession.setPermissionRequestHandler((wc, permission, done, details) => done(permission === "media" && fromOurPage(details.requestingUrl)));
     session.defaultSession.setPermissionCheckHandler((wc, permission, origin) => permission === "media" && fromOurPage(origin));
+    // The Claude key for Jev's cloud brain: pasted on the PC page, straight to this process (never through the server),
+    // encrypted by Windows for this app. The page only ever learns whether one is saved.
+    ipcMain.handle("pocketnotch:claude-key", async (e, action, pasted) => {
+      if (!fromOurPage(e.senderFrame?.url ?? "")) throw new Error("not allowed");
+      const engine = await jevEnginePromise;
+      if (!engine) return { jev: false, saved: false, result: "unavailable" };
+      let result = null;
+      if (action === "save" && typeof pasted === "string") result = engine.saveClaudeKey(pasted);
+      else if (action === "remove") result = engine.removeClaudeKey() ? "removed" : "failed";
+      return { jev: true, saved: engine.hasClaudeKey(), result };
+    });
     ipcMain.handle("pocketnotch:screens", async (e) => {
       if (!fromOurPage(e.senderFrame?.url ?? "")) throw new Error("not allowed");
       const list = await listScreens();
@@ -236,6 +284,7 @@ if (!app.requestSingleInstanceLock()) {
     // Re-applied only when on (keeps the entry pointing here); "off" is changed only from the tray, so a second copy or a
     // test run with its own settings never removes the real entry.
     else if (startWithWindows === true) applyStartWithWindows(true);
+    jevEnginePromise = startJev().then((engine) => (jev = engine));
     if (!(await startServer())) return app.quit();
     buildTray();
     createWindow(process.argv.includes(HIDDEN_FLAG));
@@ -246,6 +295,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on("before-quit", () => {
     quitting = true;
     if (server) server.kill();
+    if (jev) void jev.stop();
     log("app_quit");
   });
 }

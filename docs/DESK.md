@@ -95,11 +95,11 @@ The PC side as its own app: it runs the PocketNotch server, shares the screen by
 monitor left to right, and the phone swipes between them (or taps 1 2 3). It lives in the tray and starts with Windows
 (tray menu: Start with Windows). The phone side is the same /desk page.
 
-1. Once, and after each update: `npm ci`, `node node_modules/electron/install.js` (Electron 44.4.5's program files, checked against its own checksums), `npm run app:build`.
+1. Once, and after each update: `npm ci`, `node node_modules/electron/install.js` (Electron 44.9.1's program files, checked against its own checksums), `npm run app:build`.
 2. `npm run app`. The window shows the code; closing it keeps PocketNotch in the tray (Quit is in the tray menu).
 3. Phone: as in steps 3 and 5 below (`tailscale serve --bg --https=8443 3000`, then the :8443/desk link).
 
-Jev must have its bridge on (step 1 below). Settings and logs: %APPDATA%\pocketnotch (`POCKETNOTCH_USER_DATA` for another folder, `POCKETNOTCH_PORT` for another port).
+Jev runs inside the app, phone only (no Jev hotkey, windows or PC microphone); no separate Jev to start. On first start it copies your old Jev setup from %APPDATA%\jev-launcher (the originals stay). For the Claude brain, paste your Claude API key once on the PC page (Windows ties the old saved key to the old app, so it can't be copied). Settings and logs: %APPDATA%\pocketnotch (`POCKETNOTCH_USER_DATA` for another folder, `POCKETNOTCH_PORT` for another port).
 
 ## PC + jev-launcher (instead of Mac + VoiceOS)
 The same phone and screen, but the PC runs jev-launcher: each clip goes to jev's local bridge, and jev's text answer comes
@@ -111,7 +111,7 @@ back to the phone as a caption that the phone speaks. No BlackHole, no mic recor
 2. `npm run demo` (serves http://127.0.0.1:3000).
 3. `tailscale serve --bg --https=8443 3000` (port 8443, so an existing `tailscale serve` on 443 keeps working; the phone opens `https://<pc>.<tailnet>.ts.net:8443/desk`). Never `tailscale funnel`.
 4. On the PC open **http://localhost:3000/desk/host?engine=jev**, press Start, share the screen.
-   **Check:** the page says "jev connected". If it says "jev not reachable", step 1 is not done.
+   **Check:** the page says "Jev ready". If it says "Jev isn't running", step 1 is not done.
 5. On the phone open `https://<pc-name>.<tailnet>.ts.net:8443/desk`, enter the code, hold the button and speak.
    **Check:** the phone shows jev's answer as text, says it aloud in the friendly voice (after the first tap, tab in front), and shows "Done on your PC".
 

@@ -14,6 +14,7 @@ import { JEV_WORKING_TEXT, fitReplyText, jevReplyText } from "@/lib/desk/jev";
 import { clipToWav16k } from "@/lib/desk/jevAudio";
 import { clampScreen } from "@/lib/desk/screens";
 import { captureAppScreen, desktopApi, type DesktopApi } from "./desktopCapture";
+import { ClaudeKeyRow } from "./ClaudeKeyRow";
 import { autoOutput, parseHostParams, parsePredelay, playsAudio, showsScreen } from "./hostParams";
 import { dbToAmplitude, noiseWav, parseNoiseDb } from "./noise";
 import type { HostRole } from "./hostParams";
@@ -862,10 +863,11 @@ export default function DeskHost() {
               <li data-on={jevUp === true}>
                 <span className="desk-dot" aria-hidden="true" />
                 <span data-jev={jevUp === null ? "unknown" : jevUp ? "connected" : "off"}>
-                  {jevUp === null ? "jev: checking…" : jevUp ? "jev connected (a phone command turns on jev's voice control, so this PC's mic listens too)" : "jev not reachable: turn on bridgeEnabled and restart jev"}
+                  {jevUp === null ? "Jev: checking…" : jevUp ? "Jev ready: it acts on phone commands only (this PC's mic stays off)" : "Jev isn't running: it starts with the PocketNotch app"}
                 </span>
               </li>
             ) : null}
+            {jev ? <DesktopKeyRow /> : null}
             <li data-on={!!stat?.phoneOnline}>
               <span className="desk-dot" aria-hidden="true" />
               <span>{stat?.phoneOnline ? "Phone: connected" : "Phone: waiting for the code"}</span>
@@ -990,4 +992,12 @@ export default function DeskHost() {
       </div>
     </Stage>
   );
+}
+
+/** The Claude key row, only inside the desktop app (a normal browser has no way to reach Jev's key store). */
+function DesktopKeyRow() {
+  const api = desktopApi();
+  const claudeKey = api?.claudeKey;
+  if (!api || !claudeKey) return null;
+  return <ClaudeKeyRow api={{ claudeKey: claudeKey.bind(api) }} />;
 }

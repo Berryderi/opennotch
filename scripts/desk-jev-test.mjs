@@ -104,7 +104,7 @@ try {
   assert((await req("/api/desk/jev", { method: "POST", headers: { "content-type": "audio/webm" }, body: clip })).status === 415, "not audio/wav -> 415");
 
   // bridge off
-  const off = "jev-launcher's bridge is off: turn on bridgeEnabled and restart jev.";
+  const off = "Jev isn't running on the PC: restart the PocketNotch app.";
   writeFileSync(bridgeFile, JSON.stringify({ port: 1, token }));
   const refused = await req("/api/desk/jev", { method: "POST", headers: { "content-type": "audio/wav" }, body: clip });
   assert(refused.status === 503 && (await refused.json()).error === off, "connection refused -> 503 with the bridge-off message");
