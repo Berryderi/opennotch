@@ -6,8 +6,8 @@
 export const TOOL_GROUPS = {
   facts: ["system_info", "list_windows"],
   settings: ["set_volume", "set_brightness", "set_theme", "system_info"],
-  files: ["find_files", "read_file", "list_folder", "open", "make_folder", "delete_to_recycle_bin", "move_file", "copy_file", "rename_file", "zip", "unzip"],
-  windows: ["list_windows", "focus_window", "window_action", "close_window", "press_keys", "open", "find_apps"],
+  files: ["find_files", "read_file", "list_folder", "open", "open_with", "make_folder", "delete_to_recycle_bin", "move_file", "copy_file", "rename_file", "zip", "unzip"],
+  windows: ["list_windows", "focus_window", "window_action", "close_window", "press_keys", "open", "open_with", "find_apps"],
   typing: ["open", "focus_window", "click", "type_text", "press_keys", "read_screen", "scroll", "find_apps"],
   // look_at_screen reaches only the cloud brain (SwitchingBrain): offering it here costs the local model nothing.
   screen: ["read_screen", "look_at_screen", "list_windows", "scroll", "focus_window"],
@@ -24,7 +24,7 @@ export const TOOL_GROUPS = {
 export type ToolGroup = keyof typeof TOOL_GROUPS;
 
 const WORDS: readonly [ToolGroup, RegExp][] = [
-  ["files", /\b(files?|essays?|notes|documents?|docs?|receipts?|folders?|downloads?|downloaded|desktop|pictures?|photos?|music|videos?|pdfs?|installers?|rename|delete|get rid of|wrote|duplicate|zips?|unzip|compress|extract|unpack)\b/],
+  ["files", /\b(projects?|repos?|files?|essays?|notes|documents?|docs?|receipts?|folders?|downloads?|downloaded|desktop|pictures?|photos?|music|videos?|pdfs?|installers?|rename|delete|get rid of|wrote|duplicate|zips?|unzip|compress|extract|unpack)\b/],
   // "find my investor update", "read me my cover letter": something of the owner's, named without a file word.
   ["files", /\b(find|look for|locate|where's|where is|where are|read|summari[sz]e) (me )?my\b|\bread me\b|\bsummar(y|ies|i[sz]e)\b/],
   ["settings", /\b(volume|sound|mute|unmute|louder|quieter|bright(er|ness)?|dim(mer)?|dark mode|light mode|dark|theme)\b/],

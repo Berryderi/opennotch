@@ -30,8 +30,12 @@ const int = (description: string, minimum: number, maximum: number): object => (
 const oneOf = (description: string, values: readonly string[]): object => ({ type: "string", description, enum: values });
 /** power's actions; lock is its own tool (lock_pc), which runs at once. */
 export const POWER_ACTIONS = ["sleep", "restart", "shut_down"] as const;
-/** Tools only the cloud brain is shown (SwitchingBrain leaves them out for the local model, which can't see pictures). */
-export const CLOUD_ONLY_TOOLS: readonly string[] = ["look_at_screen"];
+/**
+ * Tools only the cloud brain is shown (SwitchingBrain leaves them out for the local model): look_at_screen (it can't see
+ * pictures), and open_with (issue #22), which would take the local model's context below MIN_HISTORY_CHARS beside
+ * every tool.
+ */
+export const CLOUD_ONLY_TOOLS: readonly string[] = ["look_at_screen", "open_with"];
 
 export const TOOLS: readonly ToolSpec[] = [
   // ---- read ----
@@ -69,6 +73,7 @@ export const TOOLS: readonly ToolSpec[] = [
   { name: "set_timer", risk: "undoable", description: "Set a timer or reminder (up to 24 hours) that pops up when it is due.", params: obj({ minutes: int("minutes from now", 0, 1440), seconds: int("seconds on top", 0, 59), about: str("what to remind about, in the owner's words; leave out for a plain timer") }) },
   { name: "cancel_timer", risk: "undoable", description: "Cancel a timer by its number from list_timers, or all of them.", params: obj({ id: int("timer number", 1, 9999), all: { type: "boolean" } }) },
   { name: "lock_pc", risk: "undoable", description: "Lock the PC (the sign-in screen; nothing closes).", params: obj({}) },
+  { name: "open_with", risk: "undoable", description: "Open a folder or file found by find_files or list_folder in a named app, like VS Code.", params: obj({ path: named("full path from find_files or list_folder"), app: named("the app's name as find_apps gives it") }, ["path", "app"]) },
   { name: "search_web", risk: "undoable", description: "Search Google for words, or go to a website by its address, in Chrome. Give both to search that site (search youtube for cats: query cats, site youtube.com).", params: obj({ query: str("the words to search for, as the owner said them"), site: str("a bare web address like youtube.com"), profile: str("Chrome profile name, only if the owner named one") }) },
   // ---- permanent (always "confirm") ----
   { name: "close_window", risk: "permanent", description: "Close one window named by its app or title words (it may have unsaved work). Not for \"close this window\" (a voice command does that) or a browser tab (press ctrl+w).", params: obj({ window: named("app name or title words") }, ["window"]) },

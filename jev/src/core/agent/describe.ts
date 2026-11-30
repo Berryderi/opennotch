@@ -114,6 +114,8 @@ export function describeCall(call: ToolCall): string {
     }
     case "media_key":
       return MEDIA_WORDS[text(a.key)] ?? "Press a media key";
+    case "open_with":
+      return `Open ${text(a.path)} in ${quoted(a.app)}`;
     case "zip":
       return `Zip ${text(a.path)}`;
     case "unzip":
@@ -284,6 +286,7 @@ const WORKING: Record<string, string> = {
   read_file: "Reading a file…",
   read_screen: "Reading the screen…",
   open: "Opening…",
+  open_with: "Opening it in the app…",
   focus_window: "Switching windows…",
   click: "Clicking…",
   type_text: "Typing…",

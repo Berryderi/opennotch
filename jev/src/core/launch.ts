@@ -63,6 +63,27 @@ export function spawnDetached(cmd: Command, onError: (err: Error) => void): void
   child.unref();
 }
 
+/**
+ * Starts the process like spawnDetached, and resolves once Windows has started it (true) or refused it (false): a
+ * missing or broken program is reported, not claimed done (open_with, review round 1). Argument array, no shell.
+ */
+export function startDetached(cmd: Command): Promise<boolean> {
+  return new Promise((resolve) => {
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(cmd.file, cmd.args, { detached: true, stdio: "ignore" });
+    } catch {
+      resolve(false);
+      return;
+    }
+    child.once("spawn", () => {
+      child.unref();
+      resolve(true);
+    });
+    child.once("error", () => resolve(false));
+  });
+}
+
 export function launchAll(
   targets: Target[],
   chromeExe: string | null,

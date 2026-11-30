@@ -1,11 +1,11 @@
 // The PC agent's added tools (brief more-tools, 2026-11-25): web searches and sites in Chrome, the clipboard,
-// screenshots, notes, copying, renaming and zipping files, media keys, Settings pages, timers, power and (Claude
-// brain only) looking at the screen. One runner
+// screenshots, notes, copying, renaming and zipping files, media keys, Settings pages, timers, power, opening a
+// folder or file in a named app (open_with, issue #22) and (Claude brain only) looking at the screen. One runner
 // for all of them, filed by risk class in agentRunner.ts like the others; the loop's confirm gate and send rule
 // (sends.ts) apply before a call gets here, and each tool still enforces its own limits here.
 // Logs: the tool's name, whether it worked and how long it took; never an argument, a path, the clipboard or a note.
 import { constants as fsConstants } from "node:fs";
-import { appendFile, copyFile, lstat, mkdir, stat, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, lstat, mkdir, realpath, stat, writeFile } from "node:fs/promises";
 import { firstWords, noteFileName, noteLine } from "../core/agent/notes";
 import { keptType, newName, typeOf } from "../core/agent/fileNames";
 import { unzipInto, zipInto, ZipRefusal } from "./agentZip";
@@ -23,6 +23,10 @@ import { toolByName } from "../core/agent/tools";
 import { searchDoneText, searchTarget } from "../core/agent/web";
 import type { Logger } from "../core/log";
 import { checkOnDisk, errorKind, relativeRefusal } from "./agentActTools";
+import { openablePath } from "../core/control/files";
+import { KIND_PREFIX } from "../core/fuzzy";
+import type { Command } from "../core/launch";
+import type { Entry } from "../core/types";
 
 /** What the clipboard holds: text (maybe empty), or something else (an image, files). */
 export type ClipboardNow = { kind: "text"; text: string } | { kind: "other" };
@@ -58,6 +62,19 @@ export interface AgentMoreDeps {
   openSettings(uri: string): Promise<boolean>;
   /** A file's size in bytes; tests replace it. Default: fs.stat. */
   fileSize?: (path: string) => Promise<number>;
+  /** The launcher's catalog (what find_apps reads): open_with's apps come from here only. Absent: open_with refuses. */
+  apps?: () => Promise<readonly Entry[]>;
+  /**
+   * Starts one program with these arguments, detached, without a shell (launch.ts startDetached), resolving once
+   * Windows has started it (true) or refused (false). Absent: open_with refuses.
+   */
+  launch?: (cmd: Command) => Promise<boolean>;
+  /** What is at a path, without following a link (fs.lstat); tests replace it. */
+  pathKind?: (path: string) => Promise<PathKind>;
+  /** Where a path really is, every link and junction on the way followed (fs.realpath); null when it can't be read. */
+  realPath?: (path: string) => Promise<string | null>;
+  /** The folders a Start-menu app ID can name (appFoldersFrom(process.env) by default); tests replace them. */
+  appFolders?: AppFolders;
   log: Logger;
   nowMs?: () => number;
 }
@@ -93,16 +110,203 @@ export function screenshotName(at: Date, screen: number | null): string {
 export const MAX_CLIPBOARD_SET = 4000;
 
 export const MORE_READ_TOOLS = ["read_clipboard", "list_timers", "look_at_screen"] as const;
-export const MORE_UNDOABLE_TOOLS = ["search_web", "set_clipboard", "save_screenshot", "write_note", "copy_file", "rename_file", "zip", "unzip", "media_key", "open_settings", "set_timer", "cancel_timer", "lock_pc"] as const;
+export const MORE_UNDOABLE_TOOLS = ["open_with", "search_web", "set_clipboard", "save_screenshot", "write_note", "copy_file", "rename_file", "zip", "unzip", "media_key", "open_settings", "set_timer", "cancel_timer", "lock_pc"] as const;
 export const MORE_PERM_TOOLS = ["power"] as const;
 const MORE_TOOL_NAMES: readonly string[] = [...MORE_READ_TOOLS, ...MORE_UNDOABLE_TOOLS, ...MORE_PERM_TOOLS];
 
 /** A refusal the model can act on. */
 class Refusal extends Error {}
 
+// ---------- open_with (issue #22) ----------
+
+/** What lstat finds at a path: a link is never followed or opened. null: nothing there (or it can't be read). */
+export type PathKind = "folder" | "file" | "link" | null;
+
+/** Where the known folders a Start-menu app ID may start with are on this PC; null when not set. */
+export interface AppFolders {
+  programFiles: string | null;
+  programFilesX86: string | null;
+  localAppData: string | null;
+  appData: string | null;
+}
+
+export function appFoldersFrom(env: Readonly<Record<string, string | undefined>>): AppFolders {
+  const get = (k: string): string | null => (env[k] && /^[A-Za-z]:\\/.test(env[k]!) ? env[k]!.replace(/\\+$/, "") : null);
+  return { programFiles: get("ProgramFiles"), programFilesX86: get("ProgramFiles(x86)"), localAppData: get("LOCALAPPDATA"), appData: get("APPDATA") };
+}
+
+/**
+ * Windows' known-folder IDs that Get-StartApps puts in front of an unpackaged app's path ("{6D80…}\Notepad++\notepad++.exe").
+ * Only the folders programs are installed in: never System32 or Windows, where the shells live.
+ */
+const KNOWN_FOLDER_IDS: Readonly<Record<string, (f: AppFolders) => string | null>> = {
+  "{6D809377-6AF0-444B-8957-A3773F02200E}": (f) => f.programFiles, // ProgramFilesX64
+  "{905E63B6-C1BF-494E-B29C-65B732D3D21A}": (f) => f.programFiles, // ProgramFiles
+  "{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}": (f) => f.programFilesX86, // ProgramFilesX86
+  "{5CD7AEE2-2219-4A67-B85D-6C9CE15660CB}": (f) => (f.localAppData ? `${f.localAppData}\\Programs` : null), // UserProgramFiles
+  "{F1B32785-6FBA-4FCF-9D55-7B8E7F157091}": (f) => f.localAppData, // LocalAppData
+  "{3EB685DB-65F9-4CF6-A03A-E3EF65729F3D}": (f) => f.appData, // RoamingAppData
+};
+
+/**
+ * Apps whose Start-menu ID is a name, not a path (an AppUserModelID set by their installer): where their own program
+ * is. VS Code's is Microsoft.VisualStudioCode (its product.json), installed per user or for everyone; Code.exe, not
+ * the bin\code.cmd launcher, which would need cmd.
+ */
+const NAMED_APP_IDS: Readonly<Record<string, (f: AppFolders) => (string | null)[]>> = {
+  "microsoft.visualstudiocode": (f) => [
+    f.localAppData ? `${f.localAppData}\\Programs\\Microsoft VS Code\\Code.exe` : null,
+    f.programFiles ? `${f.programFiles}\\Microsoft VS Code\\Code.exe` : null,
+  ],
+};
+
+/**
+ * The only programs open_with starts (security review of #37): editors and viewers that just open a folder or a
+ * document they are given, each as its install folder and its exe, so a renamed program elsewhere never matches.
+ * Notepad and File Explorer are left out: they live in Windows' own folders, which are never resolved here.
+ */
+const ALLOWED_PROGRAMS: readonly { app: string; folder: string; exe: string }[] = [
+  { app: "Visual Studio Code", folder: "microsoft vs code", exe: "code.exe" },
+  { app: "VS Code Insiders", folder: "microsoft vs code insiders", exe: "code - insiders.exe" },
+  { app: "Cursor", folder: "cursor", exe: "cursor.exe" },
+  { app: "Notepad++", folder: "notepad++", exe: "notepad++.exe" },
+  { app: "Sublime Text", folder: "sublime text", exe: "sublime_text.exe" },
+  { app: "Sublime Text", folder: "sublime text 3", exe: "sublime_text.exe" },
+];
+export const OPEN_WITH_APPS: readonly string[] = [...new Set(ALLOWED_PROGRAMS.map((p) => p.app))];
+const NOT_ALLOWED = `open_with opens folders and files only in ${OPEN_WITH_APPS.slice(0, -1).join(", ")} or ${OPEN_WITH_APPS.at(-1)}.`;
+
+/** Where programs are installed: Program Files, Program Files (x86) and the user's own Programs folder. */
+function installRoots(folders: AppFolders): string[] {
+  const roots = [folders.programFiles, folders.programFilesX86, folders.localAppData ? `${folders.localAppData}\\Programs` : null];
+  return roots.filter((r): r is string => r !== null).map((r) => r.toLowerCase());
+}
+
+/**
+ * Whether this program is on the allow list: exactly <install root>\<its own folder>\<its exe>, so a Code.exe in a
+ * "Microsoft VS Code" folder under Downloads (or anywhere else) never matches (review round 1).
+ */
+export function allowedProgram(exe: string, folders: AppFolders): boolean {
+  const wanted = exe.toLowerCase();
+  return installRoots(folders).some((root) => ALLOWED_PROGRAMS.some((p) => wanted === `${root}\\${p.folder}\\${p.exe}`));
+}
+
+/** A second guard behind the allow list: programs that run what they are given, or are a command line. */
+const NEVER_STARTED = new Set([
+  "cmd", "powershell", "powershell_ise", "pwsh", "wt", "windowsterminal", "conhost", "openconsole", "wsl", "bash", "sh", "git-bash",
+  "wscript", "cscript", "mshta", "rundll32", "regsvr32", "msiexec", "python", "pythonw", "py", "node", "java", "javaw", "reg", "regedit",
+]);
+
+/** A local program path open_with may start: absolute, an .exe, no "." or ".." parts, not a shell, on the allow list. */
+export function startableExe(exe: string, folders: AppFolders): boolean {
+  if (!/^[A-Za-z]:\\/.test(exe) || exe.indexOf(":", 2) !== -1 || /[. ]$/.test(exe)) return false;
+  const parts = exe.split("\\");
+  if (parts.some((p) => p === "" || p === "." || p === "..")) return false;
+  const name = parts.at(-1)!.toLowerCase();
+  if (!name.endsWith(".exe")) return false;
+  if (NEVER_STARTED.has(name.slice(0, -".exe".length))) return false;
+  return allowedProgram(exe, folders);
+}
+
+/** The program files a Start-menu app ID can stand for, best first; [] when it names none (a Store app, an unknown name). */
+export function exeCandidates(appId: string, folders: AppFolders): string[] {
+  const id = appId.trim();
+  let found: (string | null)[];
+  const known = /^(\{[0-9A-Fa-f-]{36}\})\\(.+)$/.exec(id);
+  if (known) {
+    const base = KNOWN_FOLDER_IDS[known[1]!.toUpperCase()]?.(folders) ?? null;
+    found = [base ? `${base}\\${known[2]}` : null];
+  } else if (/^[A-Za-z]:\\/.test(id)) {
+    found = [id];
+  } else {
+    found = NAMED_APP_IDS[id.toLowerCase()]?.(folders) ?? [];
+  }
+  return found.filter((p): p is string => p !== null && startableExe(p, folders));
+}
+
+/** The app's name as find_apps shows it, for matching: no kind prefix, one space, lower case. */
+const appKey = (label: string): string => label.replace(KIND_PREFIX, "").replace(/\s+/g, " ").trim().toLowerCase();
+
+export type AppPick = { ok: true; label: string; exes: string[] } | { ok: false; reason: string };
+
+/**
+ * The catalog app `app` names, and where its program may be. The model gives a name only: a path or a program file is
+ * refused, never started. Matching is by the whole name (find_apps gives it), not a guess.
+ */
+export function pickAppForOpenWith(app: string, entries: readonly Entry[], folders: AppFolders): AppPick {
+  const wanted = app.trim();
+  if (/[\\/:]/.test(wanted) || /\.(exe|cmd|bat|com|lnk|ps1)$/i.test(wanted)) {
+    return { ok: false, reason: "Give the app's name as find_apps shows it (like Visual Studio Code), never a program's path." };
+  }
+  const key = appKey(wanted);
+  const entry = entries.find((e) => e.kind === "app" && appKey(e.label) === key);
+  if (!entry) return { ok: false, reason: "The launcher knows no app by that name: use find_apps for its exact name." };
+  const label = entry.label.replace(KIND_PREFIX, "").trim();
+  if (entry.launch.type !== "appsFolder") return { ok: false, reason: `${label} can't open a file or folder.` };
+  const exes = exeCandidates(entry.launch.appId, folders);
+  if (exes.length === 0) return { ok: false, reason: `${label} can't be given a file or folder to open. ${NOT_ALLOWED}` };
+  return { ok: true, label, exes };
+}
+
+/** The path checks before the disk is read: a full local path, nothing a network or a trick could turn into another. */
+export function openWithPathRefusal(path: string): string | null {
+  if (!/^[A-Za-z]:\\/.test(path)) return "Give the full local path that find_files or list_folder gave (like C:\\Users\\…), not a relative or network path.";
+  if (!openablePath(path, true)) return "That path can't be opened.";
+  return null;
+}
+
+/** A path as Windows' realpath gives it, for comparing: no \\?\ prefix, no trailing backslash, lower case. */
+const pathKey = (p: string): string => p.replace(/^\\\\\?\\/, "").replace(/\\+$/, "").toLowerCase();
+
+/** True when `real` is `path` itself: no junction, symlink or subst drive anywhere on the way. */
+export function sameRealPath(path: string, real: string | null): boolean {
+  return real !== null && pathKey(real) === pathKey(path);
+}
+
+const lstatKind = async (path: string): Promise<PathKind> => {
+  const st = await lstat(path).catch(() => null);
+  if (!st) return null;
+  if (st.isSymbolicLink()) return "link";
+  return st.isDirectory() ? "folder" : st.isFile() ? "file" : null;
+};
+
 export function agentMoreTools(deps: AgentMoreDeps): ToolRunner {
   const nowMs = deps.nowMs ?? Date.now;
   const fileSize = deps.fileSize ?? (async (p: string) => (await stat(p)).size);
+  const pathKind = deps.pathKind ?? lstatKind;
+  const realPath = deps.realPath ?? ((p: string) => realpath(p).catch(() => null));
+
+  /**
+   * open_with { path, app }: one folder or file in one catalog app, as `<the app's own exe> <path>`: the path is the one
+   * argument, no shell, no cmd /c. The path is checked as the Explorer open is (openablePath, then lstat: it exists, is
+   * the right kind, is not a link); the app is a catalog name resolved to its program here, never a path from the model.
+   */
+  const openWith = async (args: Record<string, unknown>): Promise<string> => {
+    const path = String(args.path).trim();
+    if (!deps.apps || !deps.launch) throw new Refusal("open_with is not available here.");
+    const refused = openWithPathRefusal(path);
+    if (refused !== null) throw new Refusal(refused);
+    const picked = pickAppForOpenWith(String(args.app), await deps.apps(), deps.appFolders ?? appFoldersFrom(process.env));
+    if (!picked.ok) throw new Refusal(picked.reason);
+    const kind = await pathKind(path);
+    if (kind === null) throw new Refusal("No such file or folder.");
+    if (kind === "link") throw new Refusal("That is a link (a shortcut to somewhere else): links are never opened.");
+    // A path written as a folder ("…\\demo-app\\") must be one.
+    if (/\\$/.test(path) && kind !== "folder") throw new Refusal("That is a file, not a folder.");
+    if (!openablePath(path, kind === "folder")) throw new Refusal("Only documents, pictures, music, videos and text files open this way, not that type of file.");
+    // lstat sees the last part only: a junction in a parent folder would send the app somewhere else (review round 1).
+    if (!sameRealPath(path, await realPath(path))) throw new Refusal("That path goes through a link (a junction or shortcut folder): links are never opened.");
+    let exe: string | null = null;
+    for (const candidate of picked.exes) {
+      if ((await pathKind(candidate)) === "file" && sameRealPath(candidate, await realPath(candidate))) {
+        exe = candidate;
+        break;
+      }
+    }
+    if (exe === null) throw new Refusal(`${picked.label}'s program can't be found on this PC.`);
+    if (!(await deps.launch({ file: exe, args: [path] }))) throw new Refusal(`Windows could not start ${picked.label}.`);
+    return `Opened ${path} in ${picked.label}.`;
+  };
 
   /** The profile the owner named, by its label, a nickname or its folder; null for Chrome's default. */
   const profileFor = async (name: unknown): Promise<ChromeProfile | null> => {
@@ -421,6 +625,7 @@ export function agentMoreTools(deps: AgentMoreDeps): ToolRunner {
   };
 
   const handlers: Record<string, (args: Record<string, unknown>) => Promise<string | { text: string; image: ToolImage }>> = {
+    open_with: openWith,
     look_at_screen: lookAtScreen,
     lock_pc: lockPc,
     power: powerAction,

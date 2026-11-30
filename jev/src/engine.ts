@@ -31,7 +31,7 @@ import type { ToolImage } from "./core/agent/readTools";
 import { CloudSpend } from "./core/agent/cloudSpend";
 import { AGENT_LIMITS } from "./core/agent/loop";
 import { toRect, type Rect } from "./core/screen/displays";
-import { browserCommand, launchAll, spawnDetached } from "./core/launch";
+import { browserCommand, launchAll, spawnDetached, startDetached } from "./core/launch";
 import { createLogger, type Logger } from "./core/log";
 import { MemoryStore } from "./core/memory";
 import { currentPlatform } from "./core/platform";
@@ -340,6 +340,13 @@ export async function startJevEngine(options: EngineOptions): Promise<JevEngine>
               }
             },
             profiles: async () => (await index.current()).catalog.profiles,
+            // open_with (issue #22): its apps from the catalog, started as <exe> <path>, detached, no shell.
+            apps: async () => (await index.current()).catalog.entries,
+            launch: async (cmd) => {
+              const started = await startDetached(cmd);
+              if (!started) log.error("control_spawn_failed", {});
+              return started;
+            },
             clipboard: {
               read: async () => {
                 const text = await clipboard.readText();
