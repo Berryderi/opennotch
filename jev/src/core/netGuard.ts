@@ -1,12 +1,11 @@
 import { ollamaUrlAllowed } from "./control/brain";
-import { FACE_MODEL, KWS_MODEL } from "./gaze/models";
 import type { Logger } from "./log";
 import { MATCH_MODEL } from "./matchModel";
 import { fileUrl, VOICE_MODEL, type VoiceModel } from "./voiceModel";
 
 /** Schemes the bar's own page may load: its files, and DevTools. None of them leaves the device. */
 const LOCAL_SCHEMES = new Set(["file:", "devtools:", "blob:", "data:"]);
-const PINNED_MODELS: VoiceModel[] = [VOICE_MODEL, MATCH_MODEL, FACE_MODEL, KWS_MODEL];
+const PINNED_MODELS: VoiceModel[] = [VOICE_MODEL, MATCH_MODEL];
 
 export function localPageUrl(url: string): boolean {
   try {

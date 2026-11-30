@@ -13,7 +13,6 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.14.0",
-    "@mediapipe/tasks-vision": "1.0.1",
     "node-llama-cpp": "3.21.1",
     "sherpa-onnx-node": "1.13.8"
   },

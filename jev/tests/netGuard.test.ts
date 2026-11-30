@@ -1,12 +1,30 @@
 import { describe, expect, it } from "vitest";
 import { guardedFetch, localPageUrl, pinnedModelUrl, urlIsPinned } from "../src/core/netGuard";
 import type { Logger } from "../src/core/log";
-import { FACE_MODEL, KWS_MODEL } from "../src/core/gaze/models";
 import { MATCH_MODEL } from "../src/core/matchModel";
 import { VOICE_MODEL, type VoiceModel } from "../src/core/voiceModel";
 
 /** A model with a file that has neither its own `url` nor a repo/revision to fall back to: `fileUrl` throws on it. */
 const malformedModel: VoiceModel = { id: "broken", files: [{ name: "x.bin", bytes: 1, sha256: "a".repeat(64) }] };
+
+/** A model pinned by its file's own URL (not repo/revision), to test exact-URL pins without a real one in the app. */
+const urlPinnedModel: VoiceModel = {
+  id: "url-pinned",
+  files: [{ name: "m.task", bytes: 1, sha256: "b".repeat(64), url: "https://storage.example/models/m.task?generation=1683136941916318" }],
+};
+const URL_PIN = urlPinnedModel.files[0]!.url!;
+
+/** The head pointer's old downloads (face landmarker, "open" keyword model): removed with it, so refused now. */
+const FORMER_FACE_URL =
+  "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task?generation=1683136941916318";
+const FORMER_KWS_BASE =
+  "https://huggingface.co/mobilebytesensei/sherpa-onnx-kws-zipformer-gigaspeech-3.3M/resolve/e8ca74a794ce66e38a100e7c60c0214189ff4100/";
+const FORMER_KWS_FILES = [
+  "encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx",
+  "decoder-epoch-12-avg-2-chunk-16-left-64.onnx",
+  "joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx",
+  "tokens.txt",
+];
 
 function recordingLog(lines: { event: string; data?: Record<string, unknown> }[]): Logger {
   const push = (event: string, data?: Record<string, unknown>) => void lines.push({ event, data });
@@ -34,31 +52,8 @@ describe("pinnedModelUrl", () => {
     expect(pinnedModelUrl("https://evil.example/huggingface.co/")).toBe(false);
   });
 
-  it("allows the exact pinned FACE_MODEL url (Google Storage, generation-pinned)", () => {
-    expect(pinnedModelUrl(FACE_MODEL.files[0]!.url!)).toBe(true);
-  });
-
-  it("refuses the face model's path without its generation query", () => {
-    const withoutQuery = FACE_MODEL.files[0]!.url!.split("?")[0]!;
-    expect(pinnedModelUrl(withoutQuery)).toBe(false);
-  });
-
-  it("refuses the face model's path at another generation", () => {
-    const otherGeneration = FACE_MODEL.files[0]!.url!.replace(/generation=\d+/, "generation=1");
-    expect(pinnedModelUrl(otherGeneration)).toBe(false);
-  });
-
-  it("refuses the face model's url with an extra query parameter", () => {
-    expect(pinnedModelUrl(`${FACE_MODEL.files[0]!.url!}&extra=1`)).toBe(false);
-  });
-
-  it("refuses another path on storage.googleapis.com", () => {
-    const otherPath = FACE_MODEL.files[0]!.url!.replace("face_landmarker.task", "other.task");
-    expect(pinnedModelUrl(otherPath)).toBe(false);
-  });
-
-  it("refuses http:// instead of https:// for the face model", () => {
-    expect(pinnedModelUrl(FACE_MODEL.files[0]!.url!.replace("https://", "http://"))).toBe(false);
+  it("refuses the removed head pointer's face model url", () => {
+    expect(pinnedModelUrl(FORMER_FACE_URL)).toBe(false);
   });
 
   it("allows each Parakeet file at its pinned revision, and nothing of the old Moonshine pin", () => {
@@ -74,18 +69,8 @@ describe("pinnedModelUrl", () => {
     ).toBe(false);
   });
 
-  it("allows each pinned KWS_MODEL file at its pinned revision", () => {
-    for (const f of KWS_MODEL.files) {
-      expect(pinnedModelUrl(`https://huggingface.co/${KWS_MODEL.repo}/resolve/${KWS_MODEL.revision}/${f.name}`)).toBe(true);
-    }
-  });
-
-  it("refuses a KWS_MODEL file at main or another revision", () => {
-    const f = KWS_MODEL.files[0]!;
-    expect(pinnedModelUrl(`https://huggingface.co/${KWS_MODEL.repo}/resolve/main/${f.name}`)).toBe(false);
-    expect(pinnedModelUrl(`https://huggingface.co/${KWS_MODEL.repo}/resolve/deadbeefdeadbeefdeadbeefdeadbeefdeadbeef/${f.name}`)).toBe(
-      false,
-    );
+  it("refuses each file of the removed head pointer's keyword model", () => {
+    for (const name of FORMER_KWS_FILES) expect(pinnedModelUrl(`${FORMER_KWS_BASE}${name}`)).toBe(false);
   });
 });
 
@@ -96,7 +81,16 @@ describe("urlIsPinned", () => {
   });
 
   it("still matches a good entry alongside a malformed one", () => {
-    expect(urlIsPinned(FACE_MODEL.files[0]!.url!, [malformedModel, FACE_MODEL])).toBe(true);
+    expect(urlIsPinned(URL_PIN, [malformedModel, urlPinnedModel])).toBe(true);
+  });
+
+  it("matches a url-pinned file only by its exact url", () => {
+    expect(urlIsPinned(URL_PIN, [urlPinnedModel])).toBe(true);
+    expect(urlIsPinned(URL_PIN.split("?")[0]!, [urlPinnedModel])).toBe(false);
+    expect(urlIsPinned(URL_PIN.replace(/generation=\d+/, "generation=1"), [urlPinnedModel])).toBe(false);
+    expect(urlIsPinned(`${URL_PIN}&extra=1`, [urlPinnedModel])).toBe(false);
+    expect(urlIsPinned(URL_PIN.replace("m.task", "other.task"), [urlPinnedModel])).toBe(false);
+    expect(urlIsPinned(URL_PIN.replace("https://", "http://"), [urlPinnedModel])).toBe(false);
   });
 });
 

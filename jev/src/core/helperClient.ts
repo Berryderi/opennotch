@@ -1,4 +1,4 @@
-// The machinery both PowerShell helpers share (the gaze pointer helper and the voice control helper): one request
+// The machinery of the PowerShell helper client (the voice control helper; the gaze pointer helper is gone): one request
 // per line on the helper's stdin, one JSON reply per line on its stdout, matched by id, with a timeout per request
 // and a start timeout for the C# compile. Replies are untrusted input; nothing a helper returns is logged beyond
 // lengths and counts, because it can carry text read from other apps.
@@ -19,7 +19,7 @@ export type HelperLine =
   | { kind: "reply"; id: number; ok: true; body: Record<string, unknown> }
   | { kind: "reply"; id: number; ok: false; reason: HelperFailure; error: string | null };
 
-/** The helper process as the client sees it: a PowerShell child in the app (src/gaze/helperProcess.ts), a fake in tests. */
+/** The helper process as the client sees it: a PowerShell child in the app (src/core/screen/helperProcess.ts), a fake in tests. */
 export interface HelperProcess {
   write(line: string): void;
   onLine(callback: (line: string) => void): void;

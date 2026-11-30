@@ -29,7 +29,7 @@
 #                                      plays, so no window is checked); nothing else goes by this command
 #   <id> power lock|sleep              lock the session (LockWorkStation), or sleep (SetSuspendState, never hibernate)
 #                                      half a second after answering; restart and shut down are not this helper's
-# Coordinates are physical pixels on the virtual desktop. Unlike gaze-cursor.ps1 this helper returns element names,
+# Coordinates are physical pixels on the virtual desktop. Unlike the old gaze-cursor.ps1 (removed), this helper returns element names,
 # window titles and process names (each cut to 80 characters) so the launcher can find what the user named. They
 # stay in the launcher's memory. Every string in a reply is escaped to ASCII (\uXXXX outside 0x20-0x7E).
 # Input goes only through SetCursorPos, SendInput, SetForegroundWindow, ShowWindow, SetWindowPos and

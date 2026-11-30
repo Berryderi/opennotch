@@ -23,7 +23,6 @@ import type { Point } from "../core/screen/point";
 import { scrubError } from "../core/screen/scrub";
 import type { Logger } from "../core/log";
 import { modelBytes } from "../core/voiceModel";
-import type { OverlayPort } from "../gaze/controller";
 import { AgentDriver, type VoiceAgentDeps } from "./agentVoice";
 import { isFileRequest } from "../core/agent/router";
 import { readingMs } from "../core/agent/describe";
@@ -74,7 +73,14 @@ const AGENT_DECLINE: ReadonlySet<string> = new Set(["no", "nope", "no thanks", "
 export type VoiceOverlayRole = "audio" | "draw";
 
 /** One overlay window. `scale`: physical px per DIP on its display (the page draws in DIP); 1 when absent. */
-export type VoiceOverlayPort = OverlayPort<ControlMainToPage, ControlPageToMain> & { readonly scale?: number };
+export interface VoiceOverlayPort {
+  send<K extends keyof ControlMainToPage>(channel: K, payload: ControlMainToPage[K]): void;
+  /** Messages from this overlay's own page only. The payload is untrusted until validated. */
+  on(channel: keyof ControlPageToMain, listener: (raw: unknown) => void): void;
+  /** Destroys the window. */
+  close(): void;
+  readonly scale?: number;
+}
 
 /** What inject() hands back: what was heard, every text shown to the user for it, and whether it went through. */
 export interface InjectResult {
