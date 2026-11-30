@@ -8,7 +8,7 @@ import type { HelperProcess } from "../src/core/helperClient";
 import { nullLogger } from "../src/core/log";
 import type { Entry } from "../src/core/types";
 import { agentReadTools } from "../src/control/agentReadTools";
-import { spawnHelperProcess } from "../src/gaze/helperProcess";
+import { spawnHelperProcess } from "../src/core/screen/helperProcess";
 
 const SCRIPT = path.join(__dirname, "..", "resources", "control-helper.ps1");
 const timers = {

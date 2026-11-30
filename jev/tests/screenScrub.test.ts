@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { scrubError } from "../src/core/gaze/scrub";
+import { scrubError } from "../src/core/screen/scrub";
 
 const PROFILE = "C:\\Users\\casey";
 

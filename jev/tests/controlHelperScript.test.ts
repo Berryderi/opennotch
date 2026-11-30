@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { ControlHelper, CONTROL_HELPER_START_TIMEOUT_MS, CONTROL_SCAN_TIMEOUT_MS, MAX_ELEMENTS, MAX_NAME_CHARS, type WindowInfo } from "../src/core/control/helper";
 import type { HelperProcess } from "../src/core/helperClient";
 import { nullLogger } from "../src/core/log";
-import { spawnHelperProcess } from "../src/gaze/helperProcess";
+import { spawnHelperProcess } from "../src/core/screen/helperProcess";
 
 const SCRIPT = path.join(__dirname, "..", "resources", "control-helper.ps1");
 const QUICK_TIMEOUT_MS = 10_000;

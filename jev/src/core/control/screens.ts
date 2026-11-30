@@ -1,6 +1,6 @@
 // Screen numbering ("screen 1 is the main display") and reading "screen two" / "the left screen" out of a command.
 // Pure: no node, electron or DOM imports.
-import type { Rect } from "../gaze/displays";
+import type { Rect } from "../screen/displays";
 import { normalise, numberFromWords } from "./text";
 
 export interface ScreenInfo {

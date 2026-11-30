@@ -3,7 +3,7 @@
 // placing, so the page never needs to know the display layout. Text is set with textContent only. Browser only: talks
 // to main through window.voiceControl (src/control/preload.ts), never node or electron.
 import { parseControlDraw, parseControlInit, type ControlBridge, type ControlDrawPayload } from "../../core/control/pageProtocol";
-import type { Rect } from "../../core/gaze/displays";
+import type { Rect } from "../../core/screen/displays";
 import { startMic } from "../../gaze/page/mic";
 
 declare global {

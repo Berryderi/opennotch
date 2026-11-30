@@ -12,7 +12,7 @@ import {
   saveCursorCalibration,
   type CursorCalibration,
 } from "../src/core/gaze/cursorCalibration";
-import { layoutFrom, type Rectangle } from "../src/core/gaze/displays";
+import { layoutFrom, type Rectangle } from "../src/core/screen/displays";
 import { cursorFeatures, FEATURE_COUNT } from "../src/core/gaze/features";
 import { nullLogger, type Logger } from "../src/core/log";
 

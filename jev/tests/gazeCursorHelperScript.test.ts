@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { CursorHelper, type HelperProcess } from "../src/core/gaze/cursorHelper";
 import { HELPER_START_TIMEOUT_MS, HELPER_TIMEOUT_MS } from "../src/core/gaze/cursorTuning";
 import { nullLogger } from "../src/core/log";
-import { spawnHelperProcess } from "../src/gaze/helperProcess";
+import { spawnHelperProcess } from "../src/core/screen/helperProcess";
 
 const SCRIPT = path.join(__dirname, "..", "resources", "gaze-cursor.ps1");
 const timers = {

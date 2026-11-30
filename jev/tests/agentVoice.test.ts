@@ -8,7 +8,7 @@ import type { ToolResult } from "../src/core/agent/readTools";
 import { ANSWER_WAIT_MS } from "../src/core/control/executor";
 import type { WindowInfo } from "../src/core/control/helper";
 import { numberScreens } from "../src/core/control/screens";
-import type { Point } from "../src/core/gaze/pointer";
+import type { Point } from "../src/core/screen/point";
 import type { Logger } from "../src/core/log";
 
 const SCREENS = numberScreens([

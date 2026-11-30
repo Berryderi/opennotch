@@ -16,7 +16,7 @@ import { ControlHelper, CONTROL_HELPER_START_TIMEOUT_MS, CONTROL_SCAN_TIMEOUT_MS
 import type { HelperProcess } from "../src/core/helperClient";
 import { spawnDetached } from "../src/core/launch";
 import { nullLogger } from "../src/core/log";
-import { spawnHelperProcess } from "../src/gaze/helperProcess";
+import { spawnHelperProcess } from "../src/core/screen/helperProcess";
 
 const SCRIPT = path.join(__dirname, "..", "resources", "control-helper.ps1");
 const POWERSHELL = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");

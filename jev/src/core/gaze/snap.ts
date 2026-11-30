@@ -1,6 +1,6 @@
 // Snapping: the pointer goes to the clickable item nearest the gaze point, so small targets are easy to hit.
 // Pure; the items come from the pointer helper's UI Automation lookups. Browser-safe.
-import { centre, type Rect } from "./displays";
+import { centre, type Rect } from "../screen/displays";
 import type { Point } from "./pointer";
 
 /** One item the helper found: its UI Automation control type (e.g. "Button") and its rectangle. Nothing else is ever sent. */

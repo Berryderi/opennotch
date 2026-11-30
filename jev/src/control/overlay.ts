@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { BrowserWindow, session, type Rectangle, type Session, type WebContents } from "electron";
 import { controlFileFor, controlMediaAllowed, gazeContentType, gazeRequestAllowed, GAZE_HOST, GAZE_SCHEME } from "../core/gaze/overlayRules";
-import { scrubError } from "../core/gaze/scrub";
+import { scrubError } from "../core/screen/scrub";
 import type { ControlMainToPage, ControlPageToMain } from "../core/control/pageProtocol";
 import type { Logger } from "../core/log";
 import { hostOf } from "../core/netGuard";

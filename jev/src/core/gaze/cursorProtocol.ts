@@ -7,7 +7,7 @@
  * which uses node:fs.
  */
 import { isValidFit } from "./calibration";
-import type { Rect } from "./displays";
+import type { Rect } from "../screen/displays";
 import type { HeadFit, Point } from "./pointer";
 import type { BlockedPayload, CalibrateFailedPayload, EmptyPayload, GazeErrorPayload, RecentredPayload } from "./protocol";
 

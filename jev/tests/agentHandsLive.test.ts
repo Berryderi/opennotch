@@ -7,7 +7,7 @@ import type { UserFolders } from "../src/core/agent/actPaths";
 import { ControlHelper, CONTROL_HELPER_START_TIMEOUT_MS, CONTROL_SCAN_TIMEOUT_MS } from "../src/core/control/helper";
 import type { HelperProcess } from "../src/core/helperClient";
 import { nullLogger } from "../src/core/log";
-import { spawnHelperProcess } from "../src/gaze/helperProcess";
+import { spawnHelperProcess } from "../src/core/screen/helperProcess";
 import { agentActTools } from "../src/control/agentActTools";
 import { agentPermTools, runPowerShell } from "../src/control/agentPermTools";
 

@@ -5,7 +5,7 @@
  *
  * Browser-safe (no node or electron imports), so the page bundle may use the validators too.
  */
-import type { Rect } from "../gaze/displays";
+import type { Rect } from "../screen/displays";
 import { SAMPLE_RATE } from "../voice";
 
 /** Far beyond any real virtual desktop: a rectangle past this is malformed. */

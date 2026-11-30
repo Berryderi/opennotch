@@ -1,6 +1,6 @@
 // The "clicking…" cue: a click waits a moment on an anchor, and moving the pointer off the anchor cancels it.
 // Pure; the timing is the state machine's (cursorState.ts). Browser-safe.
-import type { Rect } from "./displays";
+import type { Rect } from "../screen/displays";
 import type { Point } from "./pointer";
 import { distanceToRect } from "./snap";
 

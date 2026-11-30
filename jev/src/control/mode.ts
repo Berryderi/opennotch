@@ -5,7 +5,7 @@
 //   head, icons      -> v1's icon highlight, unchanged
 // No electron or DOM imports: main builds the real parts, tests pass fakes.
 import type { ControlModeSetting, GazeModeSetting } from "../core/config";
-import type { CursorCommand } from "../core/gaze/commands";
+import type { CursorCommand } from "../core/screen/commands";
 import type { Logger } from "../core/log";
 
 /** What the coordinator needs from any part. */

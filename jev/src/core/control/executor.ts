@@ -3,10 +3,9 @@
 // is moved, typing and keys go only to the window the command targeted, and every failure is a fixed code.
 // Everything that touches time, the desktop or the launcher comes in through `ExecutorPorts`, so this file has no
 // node, electron or DOM imports. Nothing read from the screen (names, titles) is ever logged or put in the pill.
-import type { Rect } from "../gaze/displays";
-import type { CursorCommand } from "../gaze/commands";
-import type { Point } from "../gaze/pointer";
-import { SCROLL_NOTCHES } from "../gaze/cursorTuning";
+import type { Rect } from "../screen/displays";
+import { SCROLL_NOTCHES, type CursorCommand } from "../screen/commands";
+import type { Point } from "../screen/point";
 import type { Logger } from "../log";
 import { fileLabel, fileQueryWords, openablePath } from "./files";
 import type { GroundResult } from "./ground";

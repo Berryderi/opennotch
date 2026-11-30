@@ -3,9 +3,9 @@
 // the "clicking…" cue (which moving the pointer off the target cancels), and the session locking or the screens
 // changing turn it off. No electron or node imports and no timers: the controller (src/gaze/cursorController.ts)
 // drives it with events and `now`, and performs the effects it returns.
-import { isClickCommand, type ClickCommand, type CursorCommand } from "./commands";
+import { isClickCommand, type ClickCommand, type CursorCommand } from "../screen/commands";
 import { cueHolds } from "./cue";
-import type { Rect } from "./displays";
+import type { Rect } from "../screen/displays";
 import type { Point } from "./pointer";
 
 export type CursorMode = "off" | "calibrating" | "recentring" | "on";

@@ -3,7 +3,7 @@ import path from "node:path";
 import { BrowserWindow, protocol, screen, session, type Rectangle, type Session } from "electron";
 import { FACE_MODEL } from "../core/gaze/models";
 import { parseBlocked } from "../core/gaze/protocol";
-import { scrubError } from "../core/gaze/scrub";
+import { scrubError } from "../core/screen/scrub";
 import { GAZE_HOST, GAZE_SCHEME, gazeContentType, gazeFileFor, gazeMediaAllowed, gazeRequestAllowed, type GazeRoots } from "../core/gaze/overlayRules";
 import type { Logger } from "../core/log";
 import { hostOf } from "../core/netGuard";

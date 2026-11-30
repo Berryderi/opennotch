@@ -4,11 +4,11 @@ import { CURSOR_CALIBRATION_VERSION, type CursorCalibration } from "../src/core/
 import type { HelperProcess } from "../src/core/gaze/cursorHelper";
 import type { CursorMainToPage, CursorPageToMain, DrawPayload, OverlayRole } from "../src/core/gaze/cursorProtocol";
 import { CUE_ESCAPE_PX, FIT_TERMS, PRE_SPEECH_MS, SCROLL_NOTCHES } from "../src/core/gaze/cursorTuning";
-import { layoutFrom, type Layout, type LayoutDisplay, type Rectangle } from "../src/core/gaze/displays";
+import { layoutFrom, type Layout, type LayoutDisplay, type Rectangle } from "../src/core/screen/displays";
 import { FEATURE_COUNT } from "../src/core/gaze/features";
 import type { KwsReply, KwsRequest, KwsWorkerHandle } from "../src/core/gaze/keyword";
 import { KWS_MODEL } from "../src/core/gaze/models";
-import type { Point } from "../src/core/gaze/pointer";
+import type { Point } from "../src/core/screen/point";
 import type { Logger } from "../src/core/log";
 import type { Aim2Record, AimWindowPort } from "../src/gaze/cursorAim";
 import { CursorController, type CursorControllerDeps, type CursorOverlayPort } from "../src/gaze/cursorController";

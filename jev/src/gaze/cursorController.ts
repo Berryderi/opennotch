@@ -2,7 +2,7 @@
 // the pointer helper finds, and voice commands click, double-click, right-click and scroll. Feeds cursorState.ts its
 // events and performs the effects it returns. Everything with a side effect is injected (main.ts builds the real
 // ones), so this file imports neither electron nor the network.
-import type { CursorCommand } from "../core/gaze/commands";
+import type { CursorCommand } from "../core/screen/commands";
 import { cueAnchor } from "../core/gaze/cue";
 import { calibrationDots, CURSOR_CALIBRATION_VERSION, fitsLayout, type CursorCalibration } from "../core/gaze/cursorCalibration";
 import { CursorHelper, HelperError, type HelperAction, type HelperProcess } from "../core/gaze/cursorHelper";
@@ -28,7 +28,7 @@ import {
   SNAP_RADIUS_PX,
   UIA_RATE_HZ,
 } from "../core/gaze/cursorTuning";
-import { centre, clampToLayout, displayAt, primaryOf, rectToLocal, roundPoint, sameRects, toLocal, type Layout, type LayoutDisplay, type Rect } from "../core/gaze/displays";
+import { centre, clampToLayout, displayAt, primaryOf, rectToLocal, roundPoint, sameRects, toLocal, type Layout, type LayoutDisplay, type Rect } from "../core/screen/displays";
 import { FEATURE_COUNT } from "../core/gaze/features";
 import { HandGuard, type HandStep, type PointerReply } from "../core/gaze/hand";
 import { CURSOR_KEYWORDS, KeywordWorker, KWS_LOAD_FAILED, type KeywordName, type KwsWorkerHandle } from "../core/gaze/keyword";
@@ -36,7 +36,7 @@ import { prettyHotkey } from "../core/gaze/menu";
 import { FACE_MODEL, KWS_MODEL } from "../core/gaze/models";
 import type { Point } from "../core/gaze/pointer";
 import { parseAudio, parseCalibrateFailed, parseGazeError, parseRecentred, type GazeErrorStage } from "../core/gaze/protocol";
-import { scrubError } from "../core/gaze/scrub";
+import { scrubError } from "../core/screen/scrub";
 import { pointerTarget, SnapDwell, type Clickable } from "../core/gaze/snap";
 import type { OverlayPort } from "./controller";
 import { CursorAim, type Aim2Record, type AimWindowPort } from "./cursorAim";

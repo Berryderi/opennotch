@@ -7,13 +7,13 @@
 // needs Electron, so it is not imported. Everything is seeded: the same numbers every run.
 import { afterAll, describe, expect, it } from "vitest";
 import { GAZE_IDLE_DEFAULT_MS } from "../src/core/config";
-import type { CursorCommand } from "../src/core/gaze/commands";
+import type { CursorCommand } from "../src/core/screen/commands";
 import { calibrationDots, fitsLayout, parseCursorCalibration, type CursorCalibration } from "../src/core/gaze/cursorCalibration";
 import { cursorStep, initialCursorState, type CursorEffect, type CursorEvent, type CursorState, type CursorStepOpts } from "../src/core/gaze/cursorState";
 import { CursorPointer } from "../src/core/gaze/cursorPointer";
 import { CLICK_CUE_MS, CUE_BOX_PX, CUE_ESCAPE_PX, CUE_MARGIN_PX, FIT_TERMS, HAND_RELEASE_MS, LOOKUP_REFRESH_MS, NEAR_MOVE_PX, POINTER_HISTORY_MS, PRE_SPEECH_MS, SNAP_DWELL_MS, SNAP_HOLD_PX, SNAP_HYSTERESIS, SNAP_RADIUS_PX, UIA_RATE_HZ } from "../src/core/gaze/cursorTuning";
 import { cueAnchor } from "../src/core/gaze/cue";
-import { centre, clampToLayout, contains, displayAt, layoutFrom, roundPoint, type Layout, type Rect } from "../src/core/gaze/displays";
+import { centre, clampToLayout, contains, displayAt, layoutFrom, roundPoint, type Layout, type Rect } from "../src/core/screen/displays";
 import { cursorFeatures } from "../src/core/gaze/features";
 import { HandGuard, type HandStep, type PointerReply } from "../src/core/gaze/hand";
 import { NO_FACE_MS } from "../src/core/gaze/pageLogic";

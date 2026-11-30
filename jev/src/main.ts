@@ -32,7 +32,7 @@ import { calibrationFile, loadCalibration, saveCalibration } from "./core/gaze/c
 import { cursorCalibrationFile, loadCursorCalibration, saveCursorCalibration } from "./core/gaze/cursorCalibration";
 import { cursorHelperScript } from "./core/gaze/cursorHelper";
 import type { CursorMainToPage, CursorPageToMain } from "./core/gaze/cursorProtocol";
-import { layoutFrom, toRect, type Layout, type Rect } from "./core/gaze/displays";
+import { layoutFrom, toRect, type Layout, type Rect } from "./core/screen/displays";
 import { desktopIconsScript, readDesktopIcons, toPrimaryWindow } from "./core/gaze/icons";
 import type { KeywordSet, KwsWorkerHandle } from "./core/gaze/keyword";
 import { gazeMenuItems, type ControlKind } from "./core/gaze/menu";
@@ -60,14 +60,14 @@ import { appSlots } from "./control/agentRunner";
 import type { VoiceAgentDeps } from "./control/agentVoice";
 import { Bridge } from "./control/bridge";
 import { ControlMode, type VoiceWiring } from "./control/mode";
-import { scrubError } from "./core/gaze/scrub";
+import { scrubError } from "./core/screen/scrub";
 import { AGENT_CONTEXT_TOKENS, OllamaToolBrain } from "./core/agent/ollamaToolBrain";
 import { controlOverlayPort } from "./control/overlay";
 import { VoiceController, type VoiceControllerDeps } from "./control/voiceController";
 import { GazeController, type GazeControllerDeps } from "./gaze/controller";
 import { CursorController, type CursorControllerDeps } from "./gaze/cursorController";
 import { aimWindowPort } from "./gaze/aimWindow";
-import { spawnHelperProcess } from "./gaze/helperProcess";
+import { spawnHelperProcess } from "./core/screen/helperProcess";
 import { overlayPort, registerGazeScheme } from "./gaze/overlay";
 import { createHomeWindow } from "./home/window";
 

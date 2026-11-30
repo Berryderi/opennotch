@@ -13,8 +13,8 @@ import {
   type HelperProcess,
   type HelperTimers,
 } from "../helperClient";
-import type { Rect } from "../gaze/displays";
-import type { Point } from "../gaze/pointer";
+import type { Rect } from "../screen/displays";
+import type { Point } from "../screen/point";
 import type { Logger } from "../log";
 import { isKeyChord, MAX_TYPE_CHARS, type KeyChord, type MouseButton } from "./steps";
 

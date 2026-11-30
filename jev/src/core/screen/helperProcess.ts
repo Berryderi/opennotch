@@ -3,9 +3,9 @@
 import { spawn } from "node:child_process";
 import path from "node:path";
 import readline from "node:readline";
-import type { HelperProcess } from "../core/helperClient";
-import { scrubError } from "../core/gaze/scrub";
-import type { Logger } from "../core/log";
+import type { HelperProcess } from "../helperClient";
+import { scrubError } from "./scrub";
+import type { Logger } from "../log";
 
 /**
  * PowerShell by its full path: a bare "powershell.exe" is looked up in the app's folder and the current folder

@@ -20,7 +20,7 @@ import type { PillTone } from "../core/control/pageProtocol";
 import { REFUSALS } from "../core/control/safety";
 import { CLEAR_KEY, escClearsLine, isTerminal, RUN_KEY, runLineAsk } from "../core/control/terminals";
 import type { ScreenInfo } from "../core/control/screens";
-import type { Point } from "../core/gaze/pointer";
+import type { Point } from "../core/screen/point";
 import type { Logger } from "../core/log";
 import { pickWindowToClose } from "../core/agent/permRules";
 import { type AgentSlots, composeRunner, type RunnerSlot } from "./agentRunner";

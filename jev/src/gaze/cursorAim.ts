@@ -19,8 +19,8 @@ import {
   type AimMainToPage,
   type AimPageToMain,
 } from "../core/gaze/aim2";
-import { primaryOf, type Layout, type LayoutDisplay, type Rect } from "../core/gaze/displays";
-import { scrubError } from "../core/gaze/scrub";
+import { primaryOf, type Layout, type LayoutDisplay, type Rect } from "../core/screen/displays";
+import { scrubError } from "../core/screen/scrub";
 import type { Logger } from "../core/log";
 import type { OverlayPort } from "./controller";
 

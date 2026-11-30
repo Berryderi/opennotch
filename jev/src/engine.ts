@@ -30,7 +30,7 @@ import { fitLongEdge } from "./core/agent/look";
 import type { ToolImage } from "./core/agent/readTools";
 import { CloudSpend } from "./core/agent/cloudSpend";
 import { AGENT_LIMITS } from "./core/agent/loop";
-import { toRect, type Rect } from "./core/gaze/displays";
+import { toRect, type Rect } from "./core/screen/displays";
 import { browserCommand, launchAll, spawnDetached } from "./core/launch";
 import { createLogger, type Logger } from "./core/log";
 import { MemoryStore } from "./core/memory";
@@ -50,10 +50,10 @@ import { AgentTimers, timerDueText } from "./core/agent/timers";
 import { appSlots } from "./control/agentRunner";
 import type { VoiceAgentDeps } from "./control/agentVoice";
 import { Bridge, BRIDGE_FILE } from "./control/bridge";
-import { scrubError } from "./core/gaze/scrub";
+import { scrubError } from "./core/screen/scrub";
 import { AGENT_CONTEXT_TOKENS, OllamaToolBrain } from "./core/agent/ollamaToolBrain";
 import { VoiceController, type VoiceControllerDeps, type VoiceOverlayPort } from "./control/voiceController";
-import { spawnHelperProcess } from "./gaze/helperProcess";
+import { spawnHelperProcess } from "./core/screen/helperProcess";
 
 /** Same limits as main.ts (see there for why). */
 const CATALOG_MAX_AGE_MS = 15 * 60_000;

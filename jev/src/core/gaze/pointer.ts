@@ -2,6 +2,7 @@
 // Runs in the overlay page (bundled by esbuild into a browser page): no node or electron imports,
 // a type-only import of DesktopIcon is fine since it is erased at compile time.
 import type { DesktopIcon } from "./icons";
+import type { Point } from "../screen/point";
 
 // ---------- probe constants (unchanged; "no new tuning in v1") ----------
 
@@ -30,10 +31,8 @@ const SINGULARITY_EPS = 1e-9;
 
 // ---------- shared types ----------
 
-export interface Point {
-  x: number;
-  y: number;
-}
+/** Lives in core/screen/point (the click/move engine shares it); re-exported for the gaze code. */
+export type { Point };
 
 // ---------- head angles ----------
 

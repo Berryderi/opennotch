@@ -6,7 +6,7 @@ import path from "node:path";
 import type { Logger } from "../log";
 import { isValidFit } from "./calibration";
 import { FIT_TERMS, SECONDARY_CAL, type FitTerms } from "./cursorTuning";
-import { primaryOf, roundPoint, sameRects, type Layout, type Rect } from "./displays";
+import { primaryOf, roundPoint, sameRects, type Layout, type Rect } from "../screen/displays";
 import { FEATURE_COUNT } from "./features";
 import { HEAD_CAL, type HeadFit, type Point } from "./pointer";
 

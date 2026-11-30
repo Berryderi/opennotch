@@ -1,7 +1,7 @@
 // The virtual desktop across every display, in physical pixels (what the pointer helper, UI Automation and
 // Windows' cursor use), and the conversion to each overlay window's own pixels (Electron DIP).
 // Browser-safe: no node or electron imports.
-import type { Point } from "./pointer";
+import type { Point } from "./point";
 
 export interface Rect {
   x: number;

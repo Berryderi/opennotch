@@ -5,10 +5,10 @@
  */
 import path from "node:path";
 import type { Logger } from "../log";
-import type { CursorCommand } from "./commands";
+import type { CursorCommand } from "../screen/commands";
 import { SAMPLE_RATE } from "../voice";
 import { KWS_MODEL } from "./models";
-import { scrubError } from "./scrub";
+import { scrubError } from "../screen/scrub";
 
 /**
  * What the user says. Two words, not "open": on the user's real microphone (2026-09-28) a lone "open"

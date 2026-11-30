@@ -3,7 +3,7 @@
 // exists for spoken commands applies to the agent unchanged: risky clicks ask, typed text and keys are checked, no
 // admin windows, no password boxes, clicks bound to the scanned window. Refusals come back in fixed words built from
 // the executor's refusal codes, never from screen text. The glue is src/control/agentActTools.ts.
-import { centre } from "../gaze/displays";
+import { centre } from "../screen/displays";
 import type { WindowInfo } from "../control/helper";
 import { REFUSALS, isRefusalCode, type RefusalCode } from "../control/safety";
 import type { ScreenInfo } from "../control/screens";

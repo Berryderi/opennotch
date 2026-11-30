@@ -20,7 +20,7 @@ import {
   type MainToPage,
   type PageToMain,
 } from "../core/gaze/protocol";
-import { scrubError } from "../core/gaze/scrub";
+import { scrubError } from "../core/screen/scrub";
 import { initialGazeState, step, type GazeEffect, type GazeEvent, type GazeState } from "../core/gaze/state";
 import type { Logger } from "../core/log";
 import type { VoiceModel } from "../core/voiceModel";

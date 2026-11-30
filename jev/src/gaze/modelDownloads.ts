@@ -1,7 +1,7 @@
 // Gaze mode's models (face landmarker, keyword spotter): downloaded once if missing, with a download shared by every
 // session that waits on the same model, and damaged files dropped so the next start downloads them again. Used by
 // icon mode's controller and cursor mode's.
-import { scrubError } from "../core/gaze/scrub";
+import { scrubError } from "../core/screen/scrub";
 import type { Logger } from "../core/log";
 import type { VoiceModel } from "../core/voiceModel";
 

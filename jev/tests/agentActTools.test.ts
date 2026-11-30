@@ -4,7 +4,7 @@ import type { ControlHelperPort, FindReply, HitReply, InputReply, ScanReply, The
 import { REFUSALS } from "../src/core/control/safety";
 import type { ScreenInfo } from "../src/core/control/screens";
 import type { Step } from "../src/core/control/steps";
-import type { Point } from "../src/core/gaze/pointer";
+import type { Point } from "../src/core/screen/point";
 import { HelperError } from "../src/core/helperClient";
 import type { Logger } from "../src/core/log";
 import { agentActTools, type AgentActHelper } from "../src/control/agentActTools";

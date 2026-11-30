@@ -3,7 +3,7 @@
 // to fit its context. The glue that asks Windows is src/control/agentReadTools.ts. Everything here is text for the
 // model only: none of it is ever logged.
 import { fuzzyScore, KIND_PREFIX } from "../fuzzy";
-import { centre } from "../gaze/displays";
+import { centre } from "../screen/displays";
 import { isRecord } from "../helperClient";
 import { FUZZY_MIN } from "../resolver";
 import type { Entry, EntryKind } from "../types";

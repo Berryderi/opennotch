@@ -1,6 +1,6 @@
 // look_at_screen's pure rules (more-tools item 12): the size a picture is sent at, and which part of which screen the
 // active window covers. The capture itself is Electron's (main.ts); the runner is agentMoreTools.ts.
-import type { Rect } from "../gaze/displays";
+import type { Rect } from "../screen/displays";
 import type { ScreenInfo } from "../control/screens";
 
 /**

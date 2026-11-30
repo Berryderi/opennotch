@@ -1,7 +1,7 @@
 import path from "node:path";
 import type { KeywordSpotter } from "sherpa-onnx-node";
 import { describe, expect, it, vi } from "vitest";
-import { isClickCommand } from "../src/core/gaze/commands";
+import { isClickCommand } from "../src/core/screen/commands";
 import {
   CURSOR_KEYWORDS,
   isKeywordName,

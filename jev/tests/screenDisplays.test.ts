@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { centre, clampToLayout, contains, displayAt, layoutFrom, primaryOf, rectToLocal, roundPoint, sameRects, toLocal, type DisplayLike, type LayoutDisplay, type Rectangle } from "../src/core/gaze/displays";
+import { centre, clampToLayout, contains, displayAt, layoutFrom, primaryOf, rectToLocal, roundPoint, sameRects, toLocal, type DisplayLike, type LayoutDisplay, type Rectangle } from "../src/core/screen/displays";
 
 /** This PC (2026-09-29): the secondary monitor sits left of the primary and 3 px lower, both 1920×1080 at 100 %. */
 const THIS_PC: DisplayLike[] = [

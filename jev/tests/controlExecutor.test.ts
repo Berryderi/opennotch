@@ -17,9 +17,9 @@ import type { ControlHelperPort, FindReply, HitReply, InputReply, ScanReply, UiE
 import { REFUSALS } from "../src/core/control/safety";
 import type { ScreenInfo } from "../src/core/control/screens";
 import type { KeyChord, Step } from "../src/core/control/steps";
-import type { CursorCommand } from "../src/core/gaze/commands";
-import type { Rect } from "../src/core/gaze/displays";
-import type { Point } from "../src/core/gaze/pointer";
+import type { CursorCommand } from "../src/core/screen/commands";
+import type { Rect } from "../src/core/screen/displays";
+import type { Point } from "../src/core/screen/point";
 import type { Logger } from "../src/core/log";
 
 const OK: InputReply = { ok: true };

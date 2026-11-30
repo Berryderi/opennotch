@@ -6,7 +6,7 @@
 import type { CursorBridge, DrawPayload } from "../../core/gaze/cursorProtocol";
 import { CursorPointer } from "../../core/gaze/cursorPointer";
 import { FIT_TERMS } from "../../core/gaze/cursorTuning";
-import type { Rect } from "../../core/gaze/displays";
+import type { Rect } from "../../core/screen/displays";
 import { cursorFeatures } from "../../core/gaze/features";
 import { blockedHost } from "../../core/gaze/pageLogic";
 import { fitHead, MIN_SAMPLES, predict, RECENTRE_MS, recentreOffset, SAMPLE_MS, type HeadFit, type HeadSample, type Point } from "../../core/gaze/pointer";

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AIM2_PAUSE_MS, AIM2_TARGETS, AIM2_TIMEOUT_MS, type AimMainToPage, type AimPageToMain, type AimShowPayload } from "../src/core/gaze/aim2";
-import { layoutFrom, type LayoutDisplay, type Rectangle } from "../src/core/gaze/displays";
+import { layoutFrom, type LayoutDisplay, type Rectangle } from "../src/core/screen/displays";
 import type { Logger } from "../src/core/log";
 import { CursorAim, type Aim2Record, type AimWindowPort, type CursorAimDeps } from "../src/gaze/cursorAim";
 

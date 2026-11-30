@@ -14,7 +14,7 @@ import { type AgentTimers, clockTime, durationWords } from "../core/agent/timers
 import { folderWord, insideOrSame, USER_FOLDER_NAMES, userPath, type InsidePath, type UserFolderName, type UserFolders } from "../core/agent/actPaths";
 import type { ControlHelper, MediaKey } from "../core/control/helper";
 import { FILE_REFUSALS } from "./agentPermTools";
-import type { Rect } from "../core/gaze/displays";
+import type { Rect } from "../core/screen/displays";
 import { overlaps, windowShot } from "../core/agent/look";
 import type { ScreenInfo } from "../core/control/screens";
 import type { ChromeProfile } from "../core/types";

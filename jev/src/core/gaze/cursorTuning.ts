@@ -1,6 +1,6 @@
 // Every tunable number for gaze cursor mode, in one place. Start values come from the spec
 // (docs/superpowers/specs/2026-09-29-gaze-cursor-design.md); Phase 0 measured or confirmed each tagged one
-// (docs/superpowers/specs/2026-09-29-gaze-cursor-TODO.md). Browser-safe: no imports.
+// (docs/superpowers/specs/2026-09-29-gaze-cursor-TODO.md). Browser-safe: no node or electron imports.
 
 /** Snap to a clickable whose rectangle is this close to the gaze point (physical px): one desktop-icon spacing. [[SNAP_RADIUS_PX]] */
 export const SNAP_RADIUS_PX = 76;
@@ -24,8 +24,8 @@ export const CLICK_CUE_MS = 500;
 export const CUE_BOX_PX = 48;
 /** The pointer may stray this far off the cue's anchor before the click is cancelled (physical px). */
 export const CUE_MARGIN_PX = 8;
-/** Wheel notches for "scroll down" / "scroll up", about one screen (start value; Phase 0 measured it). [[SCROLL_NOTCHES]] */
-export const SCROLL_NOTCHES = 10;
+/** Wheel notches for "scroll down" / "scroll up": shared with the click/move engine, so it lives in core/screen/commands. */
+export { SCROLL_NOTCHES } from "../screen/commands";
 /**
  * While a cue shows, the pointer is held on its anchor and the click is cancelled only when the gaze point is farther
  * than this from the anchor's rectangle (physical px): a deliberate move away, not the wobble of speaking. (A moved mouse
