@@ -1,4 +1,4 @@
-# Try PocketNotch
+# Try OpenNotch
 
 `<your-tunnel-url>` below is the `https://….trycloudflare.com` address that `cloudflared` prints on the Mac (step 4 of the second section). It changes every time the tunnel starts.
 
@@ -16,7 +16,7 @@
 
 ## Use it with your own Mac
 
-1. You need: a Mac with VoiceOS, Chrome and Homebrew. In Terminal, in this repo: `bash scripts/pocketnotch-mac-setup.sh` (add `--dry-run` to only see what it checks). It installs BlackHole 2ch only if you answer **y**; restart the Mac after that install.
+1. You need: a Mac with VoiceOS, Chrome and Homebrew. In Terminal, in this repo: `bash scripts/opennotch-mac-setup.sh` (add `--dry-run` to only see what it checks). It installs BlackHole 2ch only if you answer **y**; restart the Mac after that install.
 2. VoiceOS settings: microphone (input) = **BlackHole 2ch**.
 3. Start the app on the Mac: `npm run build && npx next start -p 3001 -H 127.0.0.1`.
 4. In a second Terminal: `brew install cloudflared`, then `cloudflared tunnel --url http://127.0.0.1:3001`. It prints `<your-tunnel-url>`.

@@ -1214,7 +1214,7 @@ describe("a waiting question stays (follow-up 2, item 1)", () => {
   });
 });
 
-describe("inject: a command that arrives as audio from outside (the PocketNotch bridge)", () => {
+describe("inject: a command that arrives as audio from outside (the OpenNotch bridge)", () => {
   const AUDIO = new Float32Array(SAMPLE_RATE);
   /** Starts inject() and moves the fake clock until it answers (or `maxMs` pass). `pagesLoad`: the new overlay pages come up, as r.start() does. */
   async function inject(r: ReturnType<typeof rig>, text: string | Error, maxMs = 30_000, pagesLoad = false) {

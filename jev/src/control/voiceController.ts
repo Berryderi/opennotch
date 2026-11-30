@@ -37,7 +37,7 @@ const BANNER_MS = 2000;
 const HEARD_CHARS = 100;
 
 const LISTENING_PILL = "Listening · say help";
-/** Voice control started by a phone command (PocketNotch): the PC microphone stays off. */
+/** Voice control started by a phone command (OpenNotch): the PC microphone stays off. */
 const PHONE_ONLY_PILL = "Phone commands · PC mic off";
 const BYTES_PER_MB = 1_000_000;
 const DOWNLOADING_PILL = `Downloading the speech model (${Math.round(modelBytes() / BYTES_PER_MB)} MB)…`;
@@ -52,7 +52,7 @@ const OVERLAY_FAILED = "The voice control overlay stopped.";
 const HELPER_FAILED = "The control helper stopped.";
 const MIC_FAILED = "Couldn't start the microphone.";
 const AGENT_BUSY = "Still working on that · say stop to cancel";
-/** inject(): the PocketNotch bridge's hard limit for one command, and how often a running one is checked. */
+/** inject(): the OpenNotch bridge's hard limit for one command, and how often a running one is checked. */
 const INJECT_LIMIT_MS = 20_000;
 const INJECT_POLL_MS = 100;
 const INJECT_NOT_ON = "Voice control couldn't start.";
@@ -243,7 +243,7 @@ export class VoiceController {
   }
 
   /**
-   * A command that arrives as audio from outside (the PocketNotch bridge) instead of the PC's microphone: turns voice
+   * A command that arrives as audio from outside (the OpenNotch bridge) instead of the PC's microphone: turns voice
    * control on if it is off, transcribes, and runs the text through onUtterance, the path a microphone phrase takes
    * (grammar, then the AI, then the agent). Collects every text shown to the user until the command is finished (no
    * planning, run or agent pending, or one waiting for "confirm" or a number) or INJECT_LIMIT_MS passes. One at a time.

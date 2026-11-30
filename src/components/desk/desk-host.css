@@ -47,7 +47,7 @@
 .desk-reply[data-state="silent"] { border-left-color: var(--color-border-strong); color: var(--color-text-muted); }
 .desk-reply[data-state="error"] { border-left-color: var(--color-danger); color: var(--color-danger); }
 
-/* ==== PocketNotch host polish (#79 stage 5): same warm, light palette as the phone page.
+/* ==== OpenNotch host polish (#79 stage 5): same warm, light palette as the phone page.
    Scoped to this route only (body:has(.desk-host)); shared tokens in globals.css are untouched. ==== */
 body:has(.desk-host) {
   --color-bg: #F3F0E8;

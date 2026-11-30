@@ -18,22 +18,20 @@ type Env = Record<string, string | undefined>;
 
 /** "off" turns the voice off (the phone then uses its own). */
 export function voiceDisabled(env: Env): boolean {
-  return env.POCKETNOTCH_VOICE?.trim().toLowerCase() === "off";
+  return env.OPENNOTCH_VOICE?.trim().toLowerCase() === "off";
 }
 
 /**
- * The folders the model may be in, in the order they are tried: POCKETNOTCH_VOICE_DIR alone when set, else each model
- * name under %LOCALAPPDATA%\pocketnotch\tts (Windows) or ~/.local/share/pocketnotch/tts.
+ * The folders the model may be in, in the order they are tried: OPENNOTCH_VOICE_DIR alone when set, else each model
+ * name under %LOCALAPPDATA%\opennotch\tts (Windows) or ~/.local/share/opennotch/tts, then the same under the old
+ * name (pocketnotch, until 2026-11-30), so a model downloaded before the rename is still found.
  */
 export function voiceDirCandidates(env: Env, platform: string, home: string): string[] {
-  const set = env.POCKETNOTCH_VOICE_DIR?.trim();
+  const set = env.OPENNOTCH_VOICE_DIR?.trim();
   if (set) return [set];
   const sep = platform === "win32" ? "\\" : "/";
-  const base =
-    platform === "win32"
-      ? [env.LOCALAPPDATA || [home, "AppData", "Local"].join(sep), "pocketnotch", "tts"].join(sep)
-      : [env.XDG_DATA_HOME || [home, ".local", "share"].join(sep), "pocketnotch", "tts"].join(sep);
-  return VOICE_MODEL_NAMES.map((name) => [base, name].join(sep));
+  const root = platform === "win32" ? env.LOCALAPPDATA || [home, "AppData", "Local"].join(sep) : env.XDG_DATA_HOME || [home, ".local", "share"].join(sep);
+  return ["opennotch", "pocketnotch"].flatMap((app) => VOICE_MODEL_NAMES.map((name) => [root, app, "tts", name].join(sep)));
 }
 
 /** The text as it is read aloud: trimmed, spaces collapsed, cut at a word near MAX_VOICE_CHARS. */

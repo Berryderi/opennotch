@@ -1,4 +1,4 @@
-// The PocketNotch bridge: a tiny HTTP server on 127.0.0.1 that takes one spoken command as a WAV and runs it as if it
+// The OpenNotch bridge: a tiny HTTP server on 127.0.0.1 that takes one spoken command as a WAV and runs it as if it
 // had been said into the PC's microphone. Contract: pocketnotch-jev-contract.md ("jev-launcher side"). Off unless the
 // config has bridgeEnabled. Every request needs the bearer token written to <appDataDir>/bridge.json at start (deleted at
 // stop), so another program on this PC can't drive the launcher. No CORS headers at all: a web page can't call it.

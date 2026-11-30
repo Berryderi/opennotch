@@ -91,15 +91,15 @@ Turn-based, about 2 s behind. No system-audio capture.
 Automated check (this laptop, no Mac needed): `node scripts/desk-e2e.mjs` (see the top of that file).
 
 ## Desktop app (Windows): every monitor, no browser tab
-The PC side as its own app: it runs the PocketNotch server, shares the screen by itself (no Chrome picker), lists every
+The PC side as its own app: it runs the OpenNotch server, shares the screen by itself (no Chrome picker), lists every
 monitor left to right, and the phone swipes between them (or taps 1 2 3). It lives in the tray and starts with Windows
 (tray menu: Start with Windows). The phone side is the same /desk page.
 
 1. Once, and after each update: `npm ci`, `node node_modules/electron/install.js` (Electron 44.9.1's program files, checked against its own checksums), `npm run app:build`.
-2. `npm run app`. The window shows the code; closing it keeps PocketNotch in the tray (Quit is in the tray menu).
+2. `npm run app`. The window shows the code; closing it keeps OpenNotch in the tray (Quit is in the tray menu).
 3. Phone: as in steps 3 and 5 below (`tailscale serve --bg --https=8443 3000`, then the :8443/desk link).
 
-Jev runs inside the app, phone only (no Jev hotkey, windows or PC microphone); no separate Jev to start. On first start it copies your old Jev setup from %APPDATA%\jev-launcher (the originals stay). For the Claude brain, paste your Claude API key once on the PC page (Windows ties the old saved key to the old app, so it can't be copied). Settings and logs: %APPDATA%\pocketnotch (`POCKETNOTCH_USER_DATA` for another folder, `POCKETNOTCH_PORT` for another port).
+Jev runs inside the app, phone only (no Jev hotkey, windows or PC microphone); no separate Jev to start. On first start it copies your old Jev setup from %APPDATA%\jev-launcher (the originals stay). For the Claude brain, paste your Claude API key once on the PC page (Windows ties the old saved key to the old app, so it can't be copied). Settings and logs: %APPDATA%\opennotch (`OPENNOTCH_USER_DATA` for another folder, `OPENNOTCH_PORT` for another port).
 
 ## PC + jev-launcher (instead of Mac + VoiceOS)
 The same phone and screen, but the PC runs jev-launcher: each clip goes to jev's local bridge, and jev's text answer comes
@@ -107,7 +107,7 @@ back to the phone as a caption that the phone speaks. No BlackHole, no mic recor
 
 1. In jev's config set `bridgeEnabled: true` and restart jev. It writes `%APPDATA%\jev-launcher\bridge.json`
    (port + token, local only). Another place: set `JEV_BRIDGE_FILE=<path>` before starting the app.
-   Once, for the friendly voice: `npm run voice:get` (Kokoro v1.0, a free open-source voice model from k2-fsa/sherpa-onnx; 350 MB, checksum-checked; runs on the PC, nothing is sent anywhere). Without it the phone uses its own voice. `POCKETNOTCH_VOICE=off` turns it off.
+   Once, for the friendly voice: `npm run voice:get` (Kokoro v1.0, a free open-source voice model from k2-fsa/sherpa-onnx; 350 MB, checksum-checked; runs on the PC, nothing is sent anywhere). Without it the phone uses its own voice. `OPENNOTCH_VOICE=off` turns it off.
 2. `npm run demo` (serves http://127.0.0.1:3000).
 3. `tailscale serve --bg --https=8443 3000` (port 8443, so an existing `tailscale serve` on 443 keeps working; the phone opens `https://<pc>.<tailnet>.ts.net:8443/desk`). Never `tailscale funnel`.
 4. On the PC open **http://localhost:3000/desk/host?engine=jev**, press Start, share the screen.

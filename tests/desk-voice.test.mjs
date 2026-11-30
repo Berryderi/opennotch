@@ -2,12 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { MAX_VOICE_CHARS, VOICE_MODEL_NAMES, voiceCache, voiceDirCandidates, voiceDisabled, voiceText } from "../src/lib/desk/voice.ts";
 
-test("voice dir: POCKETNOTCH_VOICE_DIR alone when set", () => {
-  assert.deepEqual(voiceDirCandidates({ POCKETNOTCH_VOICE_DIR: " D:\\v " }, "win32", "C:\\Users\\a"), ["D:\\v"]);
+test("voice dir: OPENNOTCH_VOICE_DIR alone when set", () => {
+  assert.deepEqual(voiceDirCandidates({ OPENNOTCH_VOICE_DIR: " D:\\v " }, "win32", "C:\\Users\\a"), ["D:\\v"]);
 });
 
 test("voice dir: full precision first, then int8, under LOCALAPPDATA on Windows", () => {
   assert.deepEqual(voiceDirCandidates({ LOCALAPPDATA: "C:\\Users\\a\\AppData\\Local" }, "win32", "C:\\Users\\a"), [
+    "C:\\Users\\a\\AppData\\Local\\opennotch\\tts\\kokoro-multi-lang-v1_0",
+    "C:\\Users\\a\\AppData\\Local\\opennotch\\tts\\kokoro-int8-multi-lang-v1_0",
     "C:\\Users\\a\\AppData\\Local\\pocketnotch\\tts\\kokoro-multi-lang-v1_0",
     "C:\\Users\\a\\AppData\\Local\\pocketnotch\\tts\\kokoro-int8-multi-lang-v1_0",
   ]);
@@ -15,13 +17,19 @@ test("voice dir: full precision first, then int8, under LOCALAPPDATA on Windows"
 });
 
 test("voice dir: ~/.local/share elsewhere, XDG_DATA_HOME when set", () => {
-  assert.equal(voiceDirCandidates({}, "linux", "/home/a")[0], "/home/a/.local/share/pocketnotch/tts/kokoro-multi-lang-v1_0");
-  assert.equal(voiceDirCandidates({ XDG_DATA_HOME: "/x" }, "darwin", "/Users/a")[0], "/x/pocketnotch/tts/kokoro-multi-lang-v1_0");
+  assert.equal(voiceDirCandidates({}, "linux", "/home/a")[0], "/home/a/.local/share/opennotch/tts/kokoro-multi-lang-v1_0");
+  assert.equal(voiceDirCandidates({ XDG_DATA_HOME: "/x" }, "darwin", "/Users/a")[0], "/x/opennotch/tts/kokoro-multi-lang-v1_0");
 });
 
-test("voice off only for POCKETNOTCH_VOICE=off", () => {
-  assert.equal(voiceDisabled({ POCKETNOTCH_VOICE: " OFF " }), true);
-  assert.equal(voiceDisabled({ POCKETNOTCH_VOICE: "on" }), false);
+test("voice dir: a model downloaded before the rename (pocketnotch folder) is still found, after the new folder", () => {
+  const dirs = voiceDirCandidates({}, "linux", "/home/a");
+  assert.equal(dirs.length, 4);
+  assert.equal(dirs[2], "/home/a/.local/share/pocketnotch/tts/kokoro-multi-lang-v1_0");
+});
+
+test("voice off only for OPENNOTCH_VOICE=off", () => {
+  assert.equal(voiceDisabled({ OPENNOTCH_VOICE: " OFF " }), true);
+  assert.equal(voiceDisabled({ OPENNOTCH_VOICE: "on" }), false);
   assert.equal(voiceDisabled({}), false);
 });
 

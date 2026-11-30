@@ -1,4 +1,4 @@
-// The PocketNotch desktop app (desktop/main.cjs) gives the host page its monitors through the preload script, so the
+// The OpenNotch desktop app (desktop/main.cjs) gives the host page its monitors through the preload script, so the
 // page can stream any of them without Chrome's picker and switch when the phone asks. In a plain browser there is no
 // such API and the page shares one screen through the picker, as before.
 
@@ -17,7 +17,7 @@ export type DesktopApi = {
 /** The app's API, or null in a normal browser. */
 export function desktopApi(): DesktopApi | null {
   if (typeof window === "undefined") return null;
-  const api = (window as unknown as { pocketnotchDesktop?: DesktopApi }).pocketnotchDesktop;
+  const api = (window as unknown as { opennotchDesktop?: DesktopApi }).opennotchDesktop;
   return api && typeof api.screens === "function" ? api : null;
 }
 

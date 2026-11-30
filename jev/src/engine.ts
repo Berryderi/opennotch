@@ -1,5 +1,5 @@
-// Jev inside PocketNotch (Andrei, 2026-11-29: "that whole jev launcher thing should be a FUNCTION of pocketnotch").
-// The PocketNotch desktop app's main process starts this engine. PHONE ONLY: commands arrive as audio over the bridge
+// Jev inside OpenNotch (Andrei, 2026-11-29: "that whole jev launcher thing should be a FUNCTION of pocketnotch").
+// The OpenNotch desktop app's main process starts this engine. PHONE ONLY: commands arrive as audio over the bridge
 // (127.0.0.1, token in <dataDir>/bridge.json), the PC acts, the replies go back to the phone. Nothing else: no launcher
 // bar, no hotkeys, no home window, no head pointer, no tray menu, no on-screen pills, and never the PC microphone.
 // Built from main.ts's wiring (jev-launcher 0351a21); what is left out is said where it was.
@@ -63,14 +63,14 @@ const BRAIN_TIMEOUT_MS = 30_000;
 
 /**
  * What is copied from the old jev-launcher data folder on first start (Andrei: "copy in, keep originals"). Not copied:
- * claude-key.bin (Windows ties its encryption to the jev-launcher app, so PocketNotch can't read it: Andrei pastes the
+ * claude-key.bin (Windows ties its encryption to the jev-launcher app, so OpenNotch can't read it: Andrei pastes the
  * key once), bridge.json (a live token), the head pointer's files, logs, and Electron's own folders.
  */
 const COPIED_FROM_JEV = ["config.json", "memory.json", "words.json", "usage.json", "cloud-spend.json", "match", "voice", "my-voice"];
 const COPY_MARKER = "copied-from-jev-launcher.json";
 
 export interface EngineOptions {
-  /** Jev's data folder inside PocketNotch's (settings, memory, models, logs, bridge.json). */
+  /** Jev's data folder inside OpenNotch's (settings, memory, models, logs, bridge.json). */
   dataDir: string;
   /** The old jev-launcher data folder to copy the setup from on first start; null: start fresh. */
   copyFrom: string | null;
@@ -81,7 +81,7 @@ export interface EngineOptions {
 }
 
 export interface JevEngine {
-  /** Where the bridge writes {port, token}: PocketNotch's server reads it (JEV_BRIDGE_FILE). */
+  /** Where the bridge writes {port, token}: OpenNotch's server reads it (JEV_BRIDGE_FILE). */
   readonly bridgeFile: string;
   /** Whether a Claude key is saved and readable: never the key itself. */
   hasClaudeKey(): boolean;
@@ -99,7 +99,7 @@ async function copySetup(from: string, to: string, log: Logger): Promise<void> {
     const source = path.join(from, name);
     if (!existsSync(source)) continue;
     try {
-      // force false: anything already in PocketNotch's folder wins over the old copy.
+      // force false: anything already in OpenNotch's folder wins over the old copy.
       await cp(source, path.join(to, name), { recursive: true, force: false, errorOnExist: false });
       copied.push(name);
     } catch (err) {
@@ -110,9 +110,9 @@ async function copySetup(from: string, to: string, log: Logger): Promise<void> {
   log.info("jev_setup_copied", { copied });
 }
 
-/** The speech worker as a separate process, so a crash or a stuck decode can't take PocketNotch down. */
+/** The speech worker as a separate process, so a crash or a stuck decode can't take OpenNotch down. */
 function spawnVoiceWorker(modelDir: string): WorkerHandle {
-  const child = utilityProcess.fork(path.join(__dirname, "voiceWorker.js"), [modelDir], { serviceName: "PocketNotch Jev voice", stdio: "ignore" });
+  const child = utilityProcess.fork(path.join(__dirname, "voiceWorker.js"), [modelDir], { serviceName: "OpenNotch Jev voice", stdio: "ignore" });
   return {
     postMessage: (message) => child.postMessage(message),
     onMessage: (callback) => child.on("message", callback),
@@ -194,7 +194,7 @@ export async function startJevEngine(options: EngineOptions): Promise<JevEngine>
   );
   const cloudSpend = CloudSpend.load(path.join(dataDir, "cloud-spend.json"), log, Date.now);
   const cloudBrainOn = (): boolean => config.voiceAi && config.voiceAgent && config.voiceAgentBrain === "claude" && cloudKey.has();
-  // Jev's network guard, for Jev's own requests only. Unlike main.ts, the global fetch is left alone: PocketNotch's
+  // Jev's network guard, for Jev's own requests only. Unlike main.ts, the global fetch is left alone: OpenNotch's
   // main process uses it for its own server. Every Jev part that goes online is handed netFetch (none calls fetch()).
   const netFetch = guardedFetch((url) => mainUrlAllowed(url, { voiceAi: config.voiceAi, voiceAiPort: config.voiceAiPort, cloudBrain: cloudBrainOn() }), log, globalThis.fetch.bind(globalThis));
   const judge = new LocalJudge(localEmbedder(dataDir, netFetch, log), VectorCache.load(path.join(matchModelDir(dataDir), "vectors.json"), log), log);
@@ -407,7 +407,7 @@ export async function startJevEngine(options: EngineOptions): Promise<JevEngine>
     now: Date.now,
     every,
     after,
-    // No hotkey in PocketNotch; the controller only quotes it in help texts.
+    // No hotkey in OpenNotch; the controller only quotes it in help texts.
     hotkey: config.gazeHotkey,
     get idleMs() {
       return controlIdleMs(config);

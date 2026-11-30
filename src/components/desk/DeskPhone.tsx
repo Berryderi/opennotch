@@ -65,7 +65,7 @@ function PairScreen({ onPaired, notice }: { onPaired: (code: string) => void; no
         <span className="desk-logo" aria-hidden="true">
           <MicIcon />
         </span>
-        <h1 className="desk-pair__title">PocketNotch</h1>
+        <h1 className="desk-pair__title">OpenNotch</h1>
         <p className="desk-pair__tag">Your computer, in your pocket.</p>
       </div>
       <form
@@ -489,7 +489,7 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
   return (
     <main className="desk-live" data-recording={recording || undefined} data-answering={(answering && !recording) || undefined}>
       <header className="desk-bar">
-        <span className="desk-bar__brand">PocketNotch</span>
+        <span className="desk-bar__brand">OpenNotch</span>
         <span className="desk-chip" data-link={link} role="status">
           <span className="desk-chip__dot" aria-hidden="true" />
           {link === "live" ? `Live · ${fps} fps` : link === "offline" ? `${device} offline` : "Reconnecting"}
@@ -509,7 +509,7 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
       {link === "offline" || (link === "reconnecting" && frame) ? (
         <p className="desk-banner" data-link={link} role="status">
           <span className="desk-banner__dot" aria-hidden="true" />
-          {link === "offline" ? `Your ${device} stopped sharing. Open PocketNotch on the ${device} and press Start.` : `Reconnecting to your ${device}…`}
+          {link === "offline" ? `Your ${device} stopped sharing. Open OpenNotch on the ${device} and press Start.` : `Reconnecting to your ${device}…`}
         </p>
       ) : null}
       <section className="desk-screen" aria-label={`Your ${device}'s screen, live`} {...swipeProps}>
@@ -521,7 +521,7 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
         ) : (
           <div className="desk-screen__empty">
             <p className="desk-screen__wait">Waiting for your {device}&apos;s screen…</p>
-            <p className="desk-muted">On the {device}, press Start on the PocketNotch page and share the screen.</p>
+            <p className="desk-muted">On the {device}, press Start on the OpenNotch page and share the screen.</p>
           </div>
         )}
         {screens.length > 1 ? (

@@ -17,7 +17,7 @@ const load = (settings: Record<string, unknown>) => {
   return { config: loadConfig(dir, log, "win32").config, events };
 };
 
-describe("PocketNotch bridge settings", () => {
+describe("OpenNotch bridge settings", () => {
   it("default to off and port 47615, and are not written into a fresh config file", () => {
     expect(defaultConfig("win32")).toMatchObject({ bridgeEnabled: false, bridgePort: 47_615 });
     const dir = mkdtempSync(path.join(os.tmpdir(), "jl-cfg-bridge-"));

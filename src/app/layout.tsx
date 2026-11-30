@@ -3,7 +3,7 @@ import "./globals.css";
 import "@/components/ui/ui.css";
 
 export const metadata: Metadata = {
-  title: "PocketNotch",
+  title: "OpenNotch",
   description: "Your computer's voice assistant, in your pocket.",
 };
 

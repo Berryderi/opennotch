@@ -40,7 +40,7 @@ export type AgentBrainSetting = "local" | "claude";
 const AGENT_BRAINS: readonly string[] = ["local", "claude"] satisfies AgentBrainSetting[];
 /** Andrei sets the cap; one dollar is many hundreds of Haiku requests. */
 const DEFAULT_CLOUD_DAILY_USD = 1;
-/** The PocketNotch bridge's loopback port (contract: pocketnotch-jev-contract.md). */
+/** The OpenNotch bridge's loopback port (contract: pocketnotch-jev-contract.md). */
 const DEFAULT_BRIDGE_PORT = 47_615;
 
 export interface Website {
@@ -80,7 +80,7 @@ export interface Config {
   /** The PC agent may offer run_command (always behind "confirm"). Off by default until the rest has been tried. */
   voiceAgentCommands: boolean;
   /**
-   * "claude": the agent's calls are picked by Claude through the API, only while a key is saved (PocketNotch's PC
+   * "claude": the agent's calls are picked by Claude through the API, only while a key is saved (OpenNotch's PC
    * page; saving one sets this, removing it sets "local"); without one, the local model. "local" (the default):
    * everything stays on this PC.
    */
@@ -89,7 +89,7 @@ export interface Config {
   voiceAgentCloudModel: CloudModelId;
   /** Past this many dollars of cloud use in a day, the rest of the day uses the local model. */
   voiceAgentCloudDailyUsd: number;
-  /** The PocketNotch bridge: a token-gated HTTP server on 127.0.0.1 that takes a spoken command as a WAV. Off unless true. */
+  /** The OpenNotch bridge: a token-gated HTTP server on 127.0.0.1 that takes a spoken command as a WAV. Off unless true. */
   bridgeEnabled: boolean;
   /** The bridge's loopback port. */
   bridgePort: number;
@@ -352,7 +352,7 @@ export function saveConfigPatch(dir: string, patch: Partial<Config>, log: Logger
 }
 
 /**
- * Sets the PC agent's brain now and in config.json. In PocketNotch the Claude key saved on the PC page is the choice
+ * Sets the PC agent's brain now and in config.json. In OpenNotch the Claude key saved on the PC page is the choice
  * (Andrei, 2026-11-30: "switch the AI behind it to just claude"): saving one picks Claude, removing it picks local.
  */
 export function setAgentBrain(config: Config, brain: AgentBrainSetting, dir: string, log: Logger): void {

@@ -63,7 +63,7 @@ if (logExists) {
   if (!last) info("VoiceOS has not recorded recently, so its input device is unknown");
   else if (last === "BlackHole 2ch") pass("VoiceOS's last recording used BlackHole 2ch");
   // A warning, not a failure: it only shows the last recording, and the input may have been switched since.
-  else warn(`VoiceOS's last recording used "${last}", not BlackHole 2ch`, "for PocketNotch, VoiceOS settings -> microphone/input = BlackHole 2ch");
+  else warn(`VoiceOS's last recording used "${last}", not BlackHole 2ch`, "for OpenNotch, VoiceOS settings -> microphone/input = BlackHole 2ch");
 } else {
   fail("VoiceOS log not found at ~/Library/Logs/VoiceOS/main.log", "start VoiceOS once so it creates its log");
 }

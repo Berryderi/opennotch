@@ -1,4 +1,4 @@
-// Builds Jev's command-line tools (the evals and the voice seeder) and the speech worker they use. PocketNotch's
+// Builds Jev's command-line tools (the evals and the voice seeder) and the speech worker they use. OpenNotch's
 // desktop app builds what it runs with build-engine.mjs; the old Jev app's windows and pages are gone (phone only).
 import { build } from "esbuild";
 

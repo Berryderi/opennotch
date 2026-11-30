@@ -1,6 +1,6 @@
 "use client";
 // Desktop app only: the Claude API key for Jev's cloud brain. The key goes from this field straight to the app's main
-// process (preload IPC), never to PocketNotch's server, and is stored encrypted by Windows. The page only ever hears
+// process (preload IPC), never to OpenNotch's server, and is stored encrypted by Windows. The page only ever hears
 // back whether a key is saved; the field is cleared after every save.
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui";

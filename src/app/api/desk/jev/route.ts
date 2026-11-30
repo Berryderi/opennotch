@@ -12,7 +12,7 @@ export const runtime = "nodejs";
 const MAX_WAV_BYTES = 2 * 1024 * 1024;
 const UTTERANCE_TIMEOUT_MS = 30_000; // jev stops collecting replies after 20 s; the rest is transcribing
 const HEALTH_TIMEOUT_MS = 3_000;
-const BRIDGE_OFF = "Jev isn't running on the PC: restart the PocketNotch app.";
+const BRIDGE_OFF = "Jev isn't running on the PC: restart the OpenNotch app.";
 const NOT_HOST = "Only the PC itself can use jev (open http://localhost:3000/desk/host?engine=jev).";
 
 /** Calls the bridge and relays its status and JSON. A missing bridge file or a refused connection is a 503. */

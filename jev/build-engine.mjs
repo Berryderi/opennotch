@@ -1,4 +1,4 @@
-// Builds what PocketNotch's desktop app runs of Jev: the phone-only engine and its speech worker (jev/dist/).
+// Builds what OpenNotch's desktop app runs of Jev: the phone-only engine and its speech worker (jev/dist/).
 // build.mjs builds only Jev's command-line tools (evals, voice seeder).
 import { build } from "esbuild";
 import path from "node:path";

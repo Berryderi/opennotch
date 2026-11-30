@@ -4,7 +4,7 @@
 "use strict";
 const { contextBridge, ipcRenderer } = require("electron");
 
-contextBridge.exposeInMainWorld("pocketnotchDesktop", {
-  screens: () => ipcRenderer.invoke("pocketnotch:screens"),
-  claudeKey: (action, pasted) => ipcRenderer.invoke("pocketnotch:claude-key", action, pasted),
+contextBridge.exposeInMainWorld("opennotchDesktop", {
+  screens: () => ipcRenderer.invoke("opennotch:screens"),
+  claudeKey: (action, pasted) => ipcRenderer.invoke("opennotch:claude-key", action, pasted),
 });

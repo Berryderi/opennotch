@@ -804,7 +804,7 @@ export default function DeskHost() {
   const lastClip = clips[0];
 
   return (
-    <Stage title={jev ? "PocketNotch on your PC" : "PocketNotch on your Mac"} subtitle={jev ? JEV_SUBTITLE[host.role] : ROLE_SUBTITLE[host.role]} status={status}>
+    <Stage title={jev ? "OpenNotch on your PC" : "OpenNotch on your Mac"} subtitle={jev ? JEV_SUBTITLE[host.role] : ROLE_SUBTITLE[host.role]} status={status}>
       <div className="desk-host desk-host--v2" data-started={isStarted}>
         <section className="desk-hero" aria-label="Set up">
           {!isStarted ? (
@@ -863,7 +863,7 @@ export default function DeskHost() {
               <li data-on={jevUp === true}>
                 <span className="desk-dot" aria-hidden="true" />
                 <span data-jev={jevUp === null ? "unknown" : jevUp ? "connected" : "off"}>
-                  {jevUp === null ? "Jev: checking…" : jevUp ? "Jev ready: it acts on phone commands only (this PC's mic stays off)" : "Jev isn't running: it starts with the PocketNotch app"}
+                  {jevUp === null ? "Jev: checking…" : jevUp ? "Jev ready: it acts on phone commands only (this PC's mic stays off)" : "Jev isn't running: it starts with the OpenNotch app"}
                 </span>
               </li>
             ) : null}
@@ -909,7 +909,7 @@ export default function DeskHost() {
                 <Button variant="secondary" onClick={() => void newSession()}>New code</Button>
               )}
               {serverPhoneUrl ? (
-                <p className="desk-muted">Phone address from the server&apos;s PocketNotch config.</p>
+                <p className="desk-muted">Phone address from the server&apos;s OpenNotch config.</p>
               ) : (
                 <label className="desk-field">
                   <span className="desk-label">Phone address (remembered here)</span>

@@ -1,6 +1,6 @@
 # jev-launcher
 
-> **Now part of PocketNotch, phone only (2026-11-29).** Jev runs inside PocketNotch's desktop app and takes commands
+> **Now part of OpenNotch, phone only (2026-11-29).** Jev runs inside OpenNotch's desktop app and takes commands
 > from the phone. The old app shell this page describes (hotkey, launcher bar, home window, tray, voice-control
 > overlay, start with Windows) has been removed; `npm start` no longer exists. The head pointer (gaze mode, its face
 > and keyword models) has been removed too, so it makes no face or keyword model downloads. The rest of this page is
@@ -312,14 +312,14 @@ with nothing personal in it; add what you want.
 | `voiceAgentBrain` | Which AI picks the PC agent's steps: `"local"` (default) or `"claude"` (only while a key is saved in the home window; the switch there sets this) |
 | `voiceAgentCloudModel` | The Claude model for `"claude"`: `claude-haiku-5-5` (default), `claude-sonnet-5-5`, `claude-opus-5-5` or `claude-fable-5-2` |
 | `voiceAgentCloudDailyUsd` | Dollars of Claude use a day before the agent goes back to the local model for the rest of the day; default `1.00`, `0` never uses it |
-| `bridgeEnabled` | The PocketNotch bridge (see below), default `false`; restart jev after changing |
+| `bridgeEnabled` | The OpenNotch bridge (see below), default `false`; restart jev after changing |
 | `bridgePort` | The bridge's port on `127.0.0.1`, default `47615` |
 
 Tray → **Refresh app list and settings** re-reads this file and rescans installed apps.
 
-## PocketNotch bridge (off by default)
+## OpenNotch bridge (off by default)
 
-Lets PocketNotch (the hackathon phone-to-PC app) send one spoken command as a WAV and get back what jev heard and
+Lets OpenNotch (the hackathon phone-to-PC app) send one spoken command as a WAV and get back what jev heard and
 said. It is a small HTTP server inside jev, and nothing starts unless you ask for it.
 
 - **Turn it on:** set `"bridgeEnabled": true` in `config.json` (optionally `"bridgePort"`), then restart jev. Turn it off the same way.

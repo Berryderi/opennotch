@@ -17,7 +17,7 @@ import { TOOLS } from "../src/core/agent/tools";
 const LIMITS = { strictTools: 20, optionalParams: 24, unionParams: 16 };
 /**
  * The every-route check below builds and checks each distinct tool set the router can pick (over 100): about 2 s
- * alone, but over vitest's 5 s default in the full parallel suite on a busy PC (seen 2026-11-29 with PocketNotch running).
+ * alone, but over vitest's 5 s default in the full parallel suite on a busy PC (seen 2026-11-29 with OpenNotch running).
  */
 const EVERY_ROUTE_TIMEOUT_MS = 30_000;
 /** Keywords strict schemas reject (numbers, strings, combinators), or accept only in a narrow form (minItems). */

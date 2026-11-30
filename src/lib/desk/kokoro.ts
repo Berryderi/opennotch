@@ -35,7 +35,7 @@ function loadTts(): Promise<Tts | null> {
     if (voiceDisabled(process.env)) return null;
     const found = findModel();
     if (!found) {
-      console.warn(JSON.stringify({ event: "desk.voice_missing", hint: "run npm run voice:get, or set POCKETNOTCH_VOICE_DIR" }));
+      console.warn(JSON.stringify({ event: "desk.voice_missing", hint: "run npm run voice:get, or set OPENNOTCH_VOICE_DIR" }));
       return null;
     }
     try {

@@ -18,7 +18,7 @@ const load = (settings: Record<string, unknown>) => {
   return { config: loadConfig(dir, log, "win32").config, events };
 };
 
-describe("the agent's brain follows the Claude key saved on PocketNotch's PC page", () => {
+describe("the agent's brain follows the Claude key saved on OpenNotch's PC page", () => {
   const withFile = (text: string) => {
     const dir = tmp();
     writeFileSync(path.join(dir, "config.json"), text);

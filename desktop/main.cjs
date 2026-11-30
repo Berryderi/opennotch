@@ -1,30 +1,41 @@
-// PocketNotch desktop app (Windows first; Andrei, 2026-11-29: "make pocketnotch a whole desktop app ... work on however
-// many monitors the user has"). It runs the PocketNotch server itself, shows the PC page (/desk/host?engine=jev) in its
+// OpenNotch desktop app (Windows first; Andrei, 2026-11-29: "make pocketnotch a whole desktop app ... work on however
+// many monitors the user has"). It runs the OpenNotch server itself, shows the PC page (/desk/host?engine=jev) in its
 // own window, gives that page every monitor (no Chrome picker) and lives in the tray, starting with Windows.
 //   npm run app:build   once (and after updates), then   npm run app
 // The phone side is unchanged: the /desk web page, reached through `tailscale serve` as before.
-// Jev runs inside it (Andrei, 2026-11-29: Jev is a function of PocketNotch, phone only): jev/dist/engine.js, built by
+// Jev runs inside it (Andrei, 2026-11-29: Jev is a function of OpenNotch, phone only): jev/dist/engine.js, built by
 // npm run app:build. No separate Jev app to open.
 "use strict";
 const { app, BrowserWindow, Menu, Tray, desktopCapturer, dialog, ipcMain, nativeImage, screen, session, shell } = require("electron");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
+const { moveOldUserData } = require("./migrate.cjs");
 
 const ROOT = path.join(__dirname, "..");
-const PORT = Number(process.env.POCKETNOTCH_PORT) || 3000;
+const PORT = Number(process.env.OPENNOTCH_PORT) || 3000;
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 const HOST_URL = `${ORIGIN}/desk/host?engine=jev`;
 const HIDDEN_FLAG = "--hidden"; // started with Windows: stay in the tray
-const LOGIN_NAME = "PocketNotch"; // the name in Windows' startup list (Electron's default would be "electron.app.Electron")
+const LOGIN_NAME = "OpenNotch"; // the name in Windows' startup list (Electron's default would be "electron.app.Electron")
+const OLD_NAME = "pocketnotch"; // the app's name until 2026-11-30: its settings folder; "PocketNotch" in the startup list
+const OLD_LOGIN_NAME = "PocketNotch";
 const SERVER_WAIT_MS = 60_000;
 const SERVER_POLL_MS = 300;
 const TRAY_ICON_SIZE = 32;
 const TRAY_DISC_RADIUS = 13;
 const ACCENT = [0x7d, 0x7a, 0x4f]; // the app's olive
 
-// POCKETNOTCH_USER_DATA: another settings/log folder (a second copy, or a test run that must not touch the real one).
-if (process.env.POCKETNOTCH_USER_DATA) app.setPath("userData", process.env.POCKETNOTCH_USER_DATA);
+// OPENNOTCH_USER_DATA: another settings/log folder (a second copy, or a test run that must not touch the real one).
+// Otherwise the old PocketNotch folder moves to OpenNotch's once, before anything (the single-instance lock included)
+// uses it; if it can't move, the app keeps running from it.
+let userDataMove = "override";
+if (process.env.OPENNOTCH_USER_DATA) app.setPath("userData", process.env.OPENNOTCH_USER_DATA);
+else {
+  const moved = moveOldUserData(path.join(app.getPath("appData"), OLD_NAME), app.getPath("userData"));
+  userDataMove = moved.result;
+  app.setPath("userData", moved.use);
+}
 
 let win = null;
 let tray = null;
@@ -33,13 +44,13 @@ let quitting = false;
 let jev = null; // the Jev engine, once started
 let jevEnginePromise = null;
 
-// ---- Jev (phone only): its data lives in userData/jev; the bridge file tells PocketNotch's server where it listens
+// ---- Jev (phone only): its data lives in userData/jev; the bridge file tells OpenNotch's server where it listens
 function jevDataDir() {
   return path.join(app.getPath("userData"), "jev");
 }
-/** Where Andrei's old jev-launcher setup is copied from, once. A test run (own POCKETNOTCH_USER_DATA) copies nothing. */
+/** Where Andrei's old jev-launcher setup is copied from, once. A test run (own OPENNOTCH_USER_DATA) copies nothing. */
 function jevCopyFrom() {
-  if (process.env.POCKETNOTCH_USER_DATA) return process.env.POCKETNOTCH_JEV_COPY_FROM || null;
+  if (process.env.OPENNOTCH_USER_DATA) return process.env.OPENNOTCH_JEV_COPY_FROM || null;
   return path.join(app.getPath("appData"), "jev-launcher");
 }
 async function startJev() {
@@ -66,10 +77,10 @@ async function startJev() {
   }
 }
 
-// ---- structured log (userData/pocketnotch.log): events and counts, never page content or the pairing code
+// ---- structured log (userData/opennotch.log): events and counts, never page content or the pairing code
 function log(event, data = {}) {
   try {
-    fs.appendFileSync(path.join(app.getPath("userData"), "pocketnotch.log"), `${JSON.stringify({ at: new Date().toISOString(), event, ...data })}\n`);
+    fs.appendFileSync(path.join(app.getPath("userData"), "opennotch.log"), `${JSON.stringify({ at: new Date().toISOString(), event, ...data })}\n`);
   } catch {
     /* logging must never take the app down */
   }
@@ -92,8 +103,9 @@ const loginItem = { path: process.execPath, args: [ROOT, HIDDEN_FLAG] };
 function applyStartWithWindows(on) {
   // Unpackaged (npm run app): Windows starts electron.exe with this folder, hidden in the tray.
   app.setLoginItemSettings({ ...loginItem, openAtLogin: on, name: LOGIN_NAME });
-  // The first version wrote the entry under Electron's default name: remove that one.
+  // The first version wrote the entry under Electron's default name, and until 2026-11-30 it was "PocketNotch": remove those.
   app.setLoginItemSettings({ ...loginItem, openAtLogin: false });
+  app.setLoginItemSettings({ ...loginItem, openAtLogin: false, name: OLD_LOGIN_NAME });
 }
 
 function setStartWithWindows(on) {
@@ -105,7 +117,7 @@ function setStartWithWindows(on) {
 // ---- the server: `next start` on 127.0.0.1 with Electron's own Node (no separate Node install needed)
 async function serverAnswers() {
   try {
-    // POST without a code: 401 means this is a PocketNotch new enough to know about monitors (404 = an older one).
+    // POST without a code: 401 means this is a OpenNotch new enough to know about monitors (404 = an older one).
     const res = await fetch(`${ORIGIN}/api/desk/screens`, { method: "POST", signal: AbortSignal.timeout(2000) });
     return res.status;
   } catch {
@@ -121,11 +133,11 @@ async function startServer() {
   }
   if (already !== 0) {
     log("server_port_taken", { port: PORT, status: already });
-    dialog.showErrorBox("PocketNotch", `Port ${PORT} is used by another program (maybe an older PocketNotch, or npm run demo). Close it, then start PocketNotch again.`);
+    dialog.showErrorBox("OpenNotch", `Port ${PORT} is used by another program (maybe an older OpenNotch, or npm run demo). Close it, then start OpenNotch again.`);
     return false;
   }
   if (!fs.existsSync(path.join(ROOT, ".next", "BUILD_ID"))) {
-    dialog.showErrorBox("PocketNotch", "PocketNotch isn't built yet. Run: npm run app:build");
+    dialog.showErrorBox("OpenNotch", "OpenNotch isn't built yet. Run: npm run app:build");
     return false;
   }
   const out = fs.openSync(path.join(app.getPath("userData"), "server.log"), "a");
@@ -138,7 +150,7 @@ async function startServer() {
   server.on("exit", (code) => {
     log("server_exit", { code });
     server = null;
-    if (!quitting) dialog.showErrorBox("PocketNotch", "The PocketNotch server stopped. Start PocketNotch again.");
+    if (!quitting) dialog.showErrorBox("OpenNotch", "The OpenNotch server stopped. Start OpenNotch again.");
   });
   const until = Date.now() + SERVER_WAIT_MS;
   while (Date.now() < until) {
@@ -149,7 +161,7 @@ async function startServer() {
     await new Promise((r) => setTimeout(r, SERVER_POLL_MS));
   }
   log("server_timeout", { port: PORT });
-  dialog.showErrorBox("PocketNotch", "The PocketNotch server didn't start in time.");
+  dialog.showErrorBox("OpenNotch", "The OpenNotch server didn't start in time.");
   return false;
 }
 
@@ -193,7 +205,7 @@ function createWindow(hidden) {
     width: 1100,
     height: 760,
     show: false,
-    title: "PocketNotch",
+    title: "OpenNotch",
     backgroundColor: "#f3efe6",
     autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, nodeIntegration: false },
@@ -208,7 +220,7 @@ function createWindow(hidden) {
     if (url.startsWith("https://")) void shell.openExternal(url);
     return { action: "deny" };
   });
-  // Closing the window keeps PocketNotch running in the tray (the phone stays connected); Quit is in the tray menu.
+  // Closing the window keeps OpenNotch running in the tray (the phone stays connected); Quit is in the tray menu.
   win.on("close", (e) => {
     if (quitting) return;
     e.preventDefault();
@@ -239,13 +251,13 @@ function trayIcon() {
 
 function buildTray() {
   tray = new Tray(trayIcon());
-  tray.setToolTip("PocketNotch");
+  tray.setToolTip("OpenNotch");
   const menu = () =>
     Menu.buildFromTemplate([
-      { label: "Open PocketNotch", click: showWindow },
+      { label: "Open OpenNotch", click: showWindow },
       { label: "Start with Windows", type: "checkbox", checked: app.getLoginItemSettings({ ...loginItem, name: LOGIN_NAME }).openAtLogin, click: (item) => setStartWithWindows(item.checked) },
       { type: "separator" },
-      { label: "Quit PocketNotch", click: () => app.quit() },
+      { label: "Quit OpenNotch", click: () => app.quit() },
     ]);
   tray.setContextMenu(menu());
   tray.on("right-click", () => tray.setContextMenu(menu()));
@@ -258,7 +270,7 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.on("second-instance", showWindow);
   app.whenReady().then(async () => {
-    log("app_start", { version: app.getVersion(), electron: process.versions.electron });
+    log("app_start", { version: app.getVersion(), electron: process.versions.electron, userDataMove });
     // The PC page in jev mode only captures screens: video capture for our page only, never the microphone (phone only:
     // the PC mic stays off even if a page asked for it, e.g. the VoiceOS audio mode opened in this window).
     // Electron's desktop capture (chromeMediaSource "desktop") asks with an empty list: anything but audio is fine.
@@ -271,7 +283,7 @@ if (!app.requestSingleInstanceLock()) {
     session.defaultSession.setPermissionCheckHandler((wc, permission, origin, details) => permission === "media" && fromOurPage(origin) && details.mediaType !== "audio");
     // The Claude key for Jev's cloud brain: pasted on the PC page, straight to this process (never through the server),
     // encrypted by Windows for this app. The page only ever learns whether one is saved.
-    ipcMain.handle("pocketnotch:claude-key", async (e, action, pasted) => {
+    ipcMain.handle("opennotch:claude-key", async (e, action, pasted) => {
       if (!fromOurPage(e.senderFrame?.url ?? "")) throw new Error("not allowed");
       const engine = await jevEnginePromise;
       if (!engine) return { jev: false, saved: false, result: "unavailable" };
@@ -280,7 +292,7 @@ if (!app.requestSingleInstanceLock()) {
       else if (action === "remove") result = engine.removeClaudeKey() ? "removed" : "failed";
       return { jev: true, saved: engine.hasClaudeKey(), result };
     });
-    ipcMain.handle("pocketnotch:screens", async (e) => {
+    ipcMain.handle("opennotch:screens", async (e) => {
       if (!fromOurPage(e.senderFrame?.url ?? "")) throw new Error("not allowed");
       const list = await listScreens();
       log("screens_listed", { count: list.length });
