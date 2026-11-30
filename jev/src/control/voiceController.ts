@@ -291,6 +291,14 @@ export class VoiceController {
     const acted = s.seq !== before;
     const finished = acted ? await this.waitUntil(() => this.commandDone(s), left()) : true;
     const replies = capture.replies;
+    const asking = this.session === s && s.agent?.awaitingConfirm ? s.agent.status : null;
+    if (asking) {
+      // The agent's question is drawn, not said, so say() never kept it: the phone gets the exact thing it asks to
+      // confirm (live run 2026-11-30: it got an earlier step's "Done" and the command timed out unseen). A question is
+      // not a failure, so it does not count as warned.
+      const text = this.scrub(asking.text);
+      if (replies.at(-1) !== text) replies.push(text);
+    }
     if (!acted && replies.length === 0) replies.push(INJECT_NOT_TAKEN);
     if (!finished) replies.push(INJECT_STILL_WORKING);
     this.deps.log.info("control_inject", { acted, finished, replies: replies.length, ok: acted && !capture.warned });

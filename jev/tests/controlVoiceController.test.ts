@@ -1294,6 +1294,25 @@ describe("inject: a command that arrives as audio from outside (the OpenNotch br
     return result!;
   }
 
+  // Live run 2026-11-30: the phone got "Done" (an earlier step's pill) while the agent waited for "confirm" on a
+  // command, so the owner never saw what would run and it timed out.
+  it("an agent call waiting for 'confirm' hands the phone the exact confirm question; 'confirm' then runs it", async () => {
+    const ran: string[] = [];
+    const slots: RunnerSlots = { permanent: { tools: ["delete_to_recycle_bin"], run: async (name) => (ran.push(name), { ok: true, text: "moved" }) } };
+    const ask = "Delete to the Recycle Bin: C:\\Users\\a\\Downloads\\setup.exe. Say confirm, or no";
+    const r = rig({
+      brain: { status: { ok: true, model: "qwen3:8b" }, answer: { steps: [] } },
+      agent: { turns: [{ call: { name: "delete_to_recycle_bin", args: { path: "C:\\Users\\a\\Downloads\\setup.exe" } } }, { call: { name: "answer", args: { text: "Deleted it." } } }], slots },
+    });
+    const asked = await inject(r, "delete the installer in my downloads", 30_000, true);
+    expect(asked.replies.at(-1)).toBe(ask);
+    expect(ran).toEqual([]);
+    const confirmed = await inject(r, "confirm");
+    expect(ran).toEqual(["delete_to_recycle_bin"]);
+    expect(confirmed.ok).toBe(true);
+    expect(confirmed.replies).not.toContain(ask);
+  });
+
   it("turns voice control on, runs 'open chrome' through the grammar and returns what was heard and the pill texts", async () => {
     const r = rig();
     expect(r.controller.on).toBe(false);
