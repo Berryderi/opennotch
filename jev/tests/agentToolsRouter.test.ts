@@ -60,6 +60,18 @@ describe("routeTools (a few tool groups per request, picked from the owner's wor
     has("open the last thing i downloaded", "list_folder", "find_files", "open");
   });
 
+  // Live run 2026-11-30 (film): "update" alone picked the Settings pages, so open_settings was the only tool offered
+  // and Claude opened Settings > About instead of finding the document.
+  it("takes finding or reading 'my <something>' as a file request, and 'update' alone is no Settings page", () => {
+    has("find my investor update and read me the summary", "find_files", "read_file");
+    lacks("find my investor update and read me the summary", "open_settings");
+    has("read me my cover letter", "find_files", "read_file");
+    has("where's my tax return", "find_files");
+    has("give me a summary of my lab report", "find_files", "read_file");
+    has("open windows update", "open_settings");
+    has("check for updates", "open_settings");
+  });
+
   it("offers every tool when it can't tell", () => {
     expect(routeTools("hmm do the thing")).toBeNull();
   });

@@ -25,6 +25,8 @@ export type ToolGroup = keyof typeof TOOL_GROUPS;
 
 const WORDS: readonly [ToolGroup, RegExp][] = [
   ["files", /\b(files?|essays?|notes|documents?|docs?|receipts?|folders?|downloads?|downloaded|desktop|pictures?|photos?|music|videos?|pdfs?|installers?|rename|delete|get rid of|wrote|duplicate|zips?|unzip|compress|extract|unpack)\b/],
+  // "find my investor update", "read me my cover letter": something of the owner's, named without a file word.
+  ["files", /\b(find|look for|locate|where's|where is|where are|read|summari[sz]e) (me )?my\b|\bread me\b|\bsummar(y|ies|i[sz]e)\b/],
   ["settings", /\b(volume|sound|mute|unmute|louder|quieter|bright(er|ness)?|dim(mer)?|dark mode|light mode|dark|theme)\b/],
   ["facts", /\b(space|disk|storage|memory|ram|cpu|battery|internet|wi-?fi|connected|network|time|date|running|using|slow)\b/],
   // Left and right only as where a window goes ("chrome on the left"): not "right now" or a right click.
@@ -39,7 +41,7 @@ const WORDS: readonly [ToolGroup, RegExp][] = [
   ["media", /\b(play|pause|resume|songs?|tracks?|music|playback|skip|next|previous)\b/],
   ["power", /\b(lock|restart|reboot|shut ?down|turn off|power off|switch off|sleep|suspend)\b/],
   ["timers", /\b(timers?|remind(ers?)?|alarms?|countdown|wake me)\b/],
-  ["settingsPages", /\b(settings?|bluetooth|wi-?fi|vpn|notifications?|windows update|updates?|wallpaper|background|night light|printers?|storage|startup|default apps?|language)\b/],
+  ["settingsPages", /\b(settings?|bluetooth|wi-?fi|vpn|notifications?|windows update|check for updates|wallpaper|background|night light|printers?|storage|startup|default apps?|language)\b/],
 ];
 
 /** The tools to offer for this request (answer is added by the loop), or null for all of them. */
