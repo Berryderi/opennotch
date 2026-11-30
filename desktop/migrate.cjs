@@ -10,9 +10,13 @@ const fs = require("node:fs");
  */
 function moveOldUserData(from, to, fsApi = fs) {
   const hasOld = fsApi.existsSync(from);
-  if (fsApi.existsSync(to)) return hasOld ? { result: "both_exist", use: from } : { result: "already_moved", use: to };
-  if (!hasOld) return { result: "nothing_to_move", use: to };
+  if (fsApi.existsSync(to)) {
+    if (!hasOld) return { result: "already_moved", use: to };
+    // Electron creates the new folder, empty, before this code runs (seen on Andrei's PC, 2026-11-30): that one goes.
+    if (fsApi.readdirSync(to).length > 0) return { result: "both_exist", use: from };
+  } else if (!hasOld) return { result: "nothing_to_move", use: to };
   try {
+    if (fsApi.existsSync(to)) fsApi.rmdirSync(to);
     fsApi.renameSync(from, to);
     return { result: "moved", use: to };
   } catch (err) {

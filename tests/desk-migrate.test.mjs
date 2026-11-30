@@ -35,10 +35,20 @@ test("userData move: nothing to do once moved, or on a new PC", () => {
   assert.deepEqual(moveOldUserData(blank.from, blank.to), { result: "nothing_to_move", use: blank.to });
 });
 
-test("userData move: both folders there -> touches neither and keeps using the old one (nothing lost)", () => {
+test("userData move: an EMPTY new folder (Electron makes it before the app's code runs) is replaced by the old one", () => {
   const { from, to } = fresh();
   seed(from);
   mkdirSync(to);
+  assert.deepEqual(moveOldUserData(from, to), { result: "moved", use: to });
+  assert.equal(existsSync(from), false);
+  assert.equal(readFileSync(path.join(to, "jev", "claude-key.bin"), "utf8"), "v10-encrypted");
+});
+
+test("userData move: both folders there with data -> touches neither and keeps using the old one (nothing lost)", () => {
+  const { from, to } = fresh();
+  seed(from);
+  mkdirSync(to);
+  writeFileSync(path.join(to, "opennotch.log"), "{}");
   assert.deepEqual(moveOldUserData(from, to), { result: "both_exist", use: from });
   assert.equal(existsSync(path.join(from, "jev", "claude-key.bin")), true);
 });
