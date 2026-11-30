@@ -1216,11 +1216,13 @@ describe("a waiting question stays (follow-up 2, item 1)", () => {
 
 describe("inject: a command that arrives as audio from outside (the PocketNotch bridge)", () => {
   const AUDIO = new Float32Array(SAMPLE_RATE);
-  /** Starts inject() and moves the fake clock until it answers (or `maxMs` pass). */
-  async function inject(r: ReturnType<typeof rig>, text: string | Error, maxMs = 30_000) {
+  /** Starts inject() and moves the fake clock until it answers (or `maxMs` pass). `pagesLoad`: the new overlay pages come up, as r.start() does. */
+  async function inject(r: ReturnType<typeof rig>, text: string | Error, maxMs = 30_000, pagesLoad = false) {
     r.transcripts.push(text);
     let result: Awaited<ReturnType<VoiceController["inject"]>> | undefined;
+    const before = r.overlays.length;
     const done = r.controller.inject(AUDIO).then((x) => (result = x));
+    if (pagesLoad) for (const o of r.overlays.slice(before)) o.emit("control:ready", {});
     await settle();
     for (let waited = 0; result === undefined && waited < maxMs; waited += BATCH_MS) {
       r.timers.advance(BATCH_MS);
@@ -1320,6 +1322,41 @@ describe("inject: a command that arrives as audio from outside (the PocketNotch 
     expect(woken.opened).toEqual([]);
     expect((await inject(woken, "jev open chrome")).ok).toBe(true);
     expect(woken.opened).toEqual(["chrome"]);
+  });
+
+  it("turns voice control on with the PC microphone OFF: only the phone's words count (Andrei: the PC mic heard the room)", async () => {
+    const r = rig();
+    const res = await inject(r, "open chrome", 30_000, true);
+    expect(res.ok).toBe(true);
+    expect(r.controller.on).toBe(true);
+    const mics = (): unknown[] => r.overlays.flatMap((o) => o.inits()).map((i) => (i as { mic: boolean }).mic);
+    expect(mics().length).toBeGreaterThan(0);
+    expect(mics().every((m) => m === false)).toBe(true);
+    // A second phone command doesn't open it either.
+    await inject(r, "open spotify");
+    expect(mics().every((m) => m === false)).toBe(true);
+    r.timers.advance(10_000); // the reply goes; the idle pill says the PC mic is off
+    expect(r.overlays[0]!.pill()).toBe("Phone commands · PC mic off");
+  });
+
+  it("keeps the microphone as it was when voice control was already on at the PC", async () => {
+    const r = rig();
+    await r.start();
+    await inject(r, "open chrome");
+    expect(r.overlays[0]!.inits()).toEqual([{ mic: true }]);
+  });
+
+  it("the voice shortcut after a phone command turns the PC microphone on (it doesn't turn voice control off)", async () => {
+    const r = rig();
+    await inject(r, "open chrome", 30_000, true);
+    expect(r.overlays[0]!.inits()).toEqual([{ mic: false }]);
+    r.controller.toggle();
+    await settle();
+    expect(r.controller.on).toBe(true);
+    expect(r.overlays[0]!.inits().at(-1)).toEqual({ mic: true });
+    r.controller.toggle(); // and the next press turns it off, as always
+    await settle();
+    expect(r.controller.on).toBe(false);
   });
 
   it("leaves the microphone path as it was: a spoken phrase after an injected one is handled the same", async () => {

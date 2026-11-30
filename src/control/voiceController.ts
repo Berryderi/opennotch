@@ -38,6 +38,8 @@ const BANNER_MS = 2000;
 const HEARD_CHARS = 100;
 
 const LISTENING_PILL = "Listening · say help";
+/** Voice control started by a phone command (PocketNotch): the PC microphone stays off. */
+const PHONE_ONLY_PILL = "Phone commands · PC mic off";
 const BYTES_PER_MB = 1_000_000;
 const DOWNLOADING_PILL = `Downloading the speech model (${Math.round(modelBytes() / BYTES_PER_MB)} MB)…`;
 const STARTING_PILL = "Starting up, one moment";
@@ -155,6 +157,8 @@ interface Session {
   listener: UtteranceListener | null;
   /** The speech model is in and the microphone may open. */
   listening: boolean;
+  /** The PC microphone is used. False when a phone command turned voice control on: only the phone's words count. */
+  micOn: boolean;
   brainReady: boolean;
   /** The brain's status check has come back, either way: until then "not ready" only means "not known yet". */
   brainChecked: boolean;
@@ -207,7 +211,9 @@ export class VoiceController {
   }
 
   toggle(): void {
-    if (this.session) this.turnOff("toggle");
+    // Started by a phone command (mic off): the shortcut turns the PC microphone on; the next press turns it all off.
+    if (this.session && !this.session.micOn) this.micOn(this.session);
+    else if (this.session) this.turnOff("toggle");
     else this.turnOn();
   }
 
@@ -251,7 +257,7 @@ export class VoiceController {
     const limitAt = this.deps.now() + INJECT_LIMIT_MS;
     const left = (): number => Math.max(0, limitAt - this.deps.now());
     const refused = (heard: string, reply: string): InjectResult => ({ heard, replies: [reply], ok: false });
-    if (!this.session) this.turnOn();
+    if (!this.session) this.turnOn(false); // phone only: the PC microphone stays off (Andrei, 2026-11-29)
     const s = this.session;
     if (!s) return refused("", INJECT_NOT_ON);
     let heard: string;
@@ -321,7 +327,7 @@ export class VoiceController {
     return scrubError(String(err), "", this.deps.profileDir);
   }
 
-  private turnOn(): void {
+  private turnOn(mic = true): void {
     const screens = this.deps.screens();
     if (screens.length === 0) {
       this.deps.log.error("control_start_failed", { reason: "no_screens" });
@@ -341,6 +347,7 @@ export class VoiceController {
       executor: undefined as unknown as Executor,
       listener: null,
       listening: false,
+      micOn: mic,
       brainReady: false,
       brainChecked: false,
       brainTouched: false,
@@ -483,7 +490,7 @@ export class VoiceController {
     overlay.ready = true;
     s.drawn.delete(overlay.screen.number);
     this.deps.log.info("control_page_ready", { role });
-    overlay.port.send("control:init", { mic: role === "audio" && s.listening });
+    overlay.port.send("control:init", { mic: role === "audio" && s.listening && s.micOn });
     this.showBanner(s, overlay.screen.number);
     this.redraw(s);
   }
@@ -586,9 +593,21 @@ export class VoiceController {
       log: this.deps.log,
     });
     // A page that is already up opens its microphone now; one still loading is told when it is ready.
+    if (s.micOn) this.openMic(s);
+    this.redraw(s);
+  }
+
+  private openMic(s: Session): void {
     for (const overlay of s.overlays.values()) {
       if (overlay.ready && overlay.screen.number === 1) overlay.port.send("control:init", { mic: true });
     }
+  }
+
+  /** The voice shortcut while a phone command had voice control on: the PC microphone joins in. */
+  private micOn(s: Session): void {
+    s.micOn = true;
+    this.deps.log.info("control_mic_on", {});
+    if (s.listening) this.openMic(s);
     this.redraw(s);
   }
 
@@ -946,7 +965,7 @@ export class VoiceController {
     if (agent && s.agent?.awaitingConfirm) return pillOf(agent);
     if (s.message) return { text: s.message.text, tone: s.message.tone, ...(s.message.long ? { long: true } : {}) };
     if (agent) return pillOf(agent);
-    return { text: s.listening ? LISTENING_PILL : DOWNLOADING_PILL, tone: "idle" };
+    return { text: !s.listening ? DOWNLOADING_PILL : s.micOn ? LISTENING_PILL : PHONE_ONLY_PILL, tone: "idle" };
   }
 
   /** Where `r` goes in a screen's page: DIP px from the screen's own corner. */
