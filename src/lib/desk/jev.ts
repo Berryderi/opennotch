@@ -29,3 +29,145 @@ export function fitReplyText(text: string): string {
   while (t && enc.encode(JSON.stringify({ text: t })).length > MAX_REPLY_TEXT_BYTES) t = t.slice(0, Math.floor(t.length * 0.9));
   return t;
 }
+
+/* ---- #29: answers on the phone as cards ---- */
+
+/**
+ * What kind of answer a text reply is, sent next to its text (optional: an older host sends none, an older phone
+ * ignores it). confirm: the text is jev's exact confirm question, answered with "confirm" or `no`. choices: numbered
+ * choices, answered with the number. done: a plain "it ran" line.
+ */
+export type ReplyCard = { kind: "confirm"; title: string; no: "no" | "stop" } | { kind: "choices"; choices: string[] } | { kind: "done" };
+
+const MAX_CHOICES = 9;
+const MAX_CHOICE_CHARS = 80;
+const MAX_TITLE_CHARS = 48;
+/** The only words a tap sends: what the person could say to answer a card. Checked on the server and in jev's bridge. */
+const TAP_ANSWER = /^(confirm|no|stop|[1-9])$/;
+export const isTapAnswer = (text: unknown): text is string => typeof text === "string" && TAP_ANSWER.test(text);
+/** Does `word` answer this card: confirm or its own "no"/"stop" for a confirm, 1..n for n choices. */
+export function tapFits(card: ReplyCard | undefined, word: unknown): boolean {
+  if (!card || !isTapAnswer(word)) return false;
+  if (card.kind === "confirm") return word === "confirm" || word === card.no;
+  if (card.kind === "choices") return /^[1-9]$/.test(word) && Number(word) <= card.choices.length;
+  return false;
+}
+/** The longest question a tap may name as the one it answers (the reply body limit). */
+export const MAX_EXPECT_CHARS = 4000;
+
+/** jev's confirm tails ("… Say confirm, or no", "Restart the PC now? Say confirm, or no", "Say confirm to click it, or stop"). */
+const CONFIRM_TAIL = /(?:^|[.?!]?\s+)(?:now\?\s+)?Say confirm(?: to (click it))?, or (no|stop)\.?$/;
+
+const cut = (s: string, max: number): string => (s.length <= max ? s : `${s.slice(0, max - 1).trimEnd()}…`);
+
+/** "Close the window of the Store app “Calculator”. Say confirm, or no" -> "Close Calculator?". */
+export function confirmTitle(question: string): string {
+  const m = CONFIRM_TAIL.exec(question);
+  if (m?.[1]) return "Click it?";
+  const action = (m ? question.slice(0, m.index) : question).replace(/\s+now$/, "").trim();
+  const verb = action.split(/\s+/)[0] ?? "";
+  const named = /“([^”]+)”/.exec(action)?.[1]?.trim();
+  if (verb && named) return cut(`${verb} ${named}`, MAX_TITLE_CHARS - 1) + "?";
+  const head = action.split(":")[0]!.trim();
+  return head ? cut(head, MAX_TITLE_CHARS - 1) + "?" : "Go ahead?";
+}
+
+/** "Which one? 1 Calculator, 2 Calculator Plus. Say a number" (also "1. a 2. b", "1) a, 2) b") -> the labels, in order. */
+export function numberedChoices(text: string): string[] {
+  const body = text.replace(/^Jev asked:\s*/, "").replace(/[.,]?\s*Say a number(?:, or stop)?\.?$/, "");
+  const first = /(?:^|[?:])\s*1[.)]?\s+/.exec(body); // after a question (or at the start): "I found 1 file and 2 folders" is no list
+  if (!first) return [];
+  let rest = body.slice(first.index + first[0].length);
+  const labels: string[] = [];
+  for (let n = 2; n <= MAX_CHOICES + 1; n++) {
+    // The next item starts after a comma/semicolon (", 2 Final.docx"), or with a marked number ("2. b", "2) b"): a bare
+    // " 2 " inside a name ("Report 2 draft.docx") is not a break. A separator seen twice is ambiguous: no buttons then,
+    // so a row can never show one file while its number picks another.
+    const sep = `(?:[,;]\\s+${n}[.)]?|\\s+${n}[.)])\\s+`;
+    if ((rest.match(new RegExp(sep, "g")) ?? []).length > 1) return [];
+    const next = new RegExp(sep).exec(rest);
+    if (!next) {
+      labels.push(rest);
+      break;
+    }
+    labels.push(rest.slice(0, next.index));
+    rest = rest.slice(next.index + next[0].length);
+  }
+  const clean = labels.map((l) => l.trim().replace(/[,;.]$/, "").trim());
+  return clean.length >= 2 && clean.length <= MAX_CHOICES && clean.every(Boolean) ? clean.map((l) => cut(l, MAX_CHOICE_CHARS)) : [];
+}
+
+/** The question before numbered choices ("Which one? 1 a, 2 b" -> "Which one?"); "Which one?" when there is none. */
+export function choicesQuestion(text: string): string {
+  const body = text.replace(/^Jev asked:\s*/, "");
+  const first = /(?:^|[?:])\s*1[.)]?\s+/.exec(body);
+  const q = first ? body.slice(0, first.index + (/^[?:]/.test(first[0]) ? 1 : 0)).trim() : "";
+  return q ? cut(q, MAX_TITLE_CHARS * 2) : "Which one?";
+}
+
+/** Past tense for the first word of what ran ("Open" -> "Opened"); unknown verbs are left alone (null). */
+const PAST: Readonly<Record<string, string>> = {
+  Open: "Opened", Close: "Closed", Set: "Set", Read: "Read", List: "Listed", Zip: "Zipped", Unzip: "Unzipped", Type: "Typed",
+  Switch: "Switched", Snap: "Snapped", Search: "Searched", Scroll: "Scrolled", Run: "Ran", Restore: "Restored", Rename: "Renamed",
+  Put: "Put", Press: "Pressed", Move: "Moved", Minimize: "Minimized", Maximize: "Maximized", Make: "Made", Look: "Looked",
+  Delete: "Deleted", Copy: "Copied", Bring: "Brought", Use: "Used", Unmute: "Unmuted", Save: "Saved", Mute: "Muted", Lock: "Locked",
+  Change: "Changed", Cancel: "Cancelled", Check: "Checked", Skip: "Skipped", Go: "Went", Restart: "Restarted", Shut: "Shut",
+  Find: "Found", Click: "Clicked", Start: "Started", Stop: "Stopped", Turn: "Turned", Send: "Sent", Paste: "Pasted", Show: "Showed",
+  Hide: "Hid", Play: "Played", Pause: "Paused", Focus: "Focused",
+};
+const pastTense = (item: string): string | null => {
+  const [verb, ...rest] = item.trim().split(" ");
+  const past = verb ? PAST[verb] : undefined;
+  return past ? [past, ...rest].join(" ").replace(/[“”]/g, "") : null;
+};
+
+/** "Done: Open “Calculator”" -> "Opened Calculator" (each " · " item); null when a verb is unknown. */
+export function doneLine(reply: string): string | null {
+  if (!reply.startsWith("Done: ")) return null;
+  const items = reply.slice("Done: ".length).split(" · ").map(pastTense);
+  return items.every((i): i is string => i !== null && i !== "") ? items.join(" · ") : null;
+}
+
+const BARE_DONE = /^Done\.?$/;
+
+/** The text the phone shows and speaks, and what kind of answer it is. One line for "it ran" (no "Done" and then
+ *  "Done: …" again); a question at the end is sent alone, so its card shows exactly that line. */
+export function jevReply(answer: JevAnswer | null): { text: string; card?: ReplyCard } {
+  const replies = answer && Array.isArray(answer.replies) ? answer.replies.filter((r): r is string => typeof r === "string" && r.trim() !== "").map((r) => r.trim()) : [];
+  const last = replies.at(-1);
+  if (last !== undefined) {
+    const tail = CONFIRM_TAIL.exec(last);
+    if (tail) return { text: last, card: { kind: "confirm", title: confirmTitle(last), no: tail[2] === "stop" ? "stop" : "no" } };
+    const choices = numberedChoices(last);
+    if (choices.length) return { text: last, card: { kind: "choices", choices } };
+    const ran = replies.some((r) => r.includes("Done: "));
+    const kept = ran ? replies.filter((r) => !BARE_DONE.test(r)) : replies;
+    if (kept.length === 1 && (BARE_DONE.test(kept[0]!) || kept[0]!.startsWith("Done: "))) {
+      return { text: doneLine(kept[0]!) ?? kept[0]!, card: { kind: "done" } };
+    }
+    return { text: kept.join(" ") };
+  }
+  return { text: jevReplyText(answer) };
+}
+
+/** A card from untrusted JSON (the reply route and the phone both check it), or undefined. */
+export function cleanCard(v: unknown): ReplyCard | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const c = v as { kind?: unknown; title?: unknown; no?: unknown; choices?: unknown };
+  if (c.kind === "done") return { kind: "done" };
+  if (c.kind === "confirm" && typeof c.title === "string" && c.title.trim() && (c.no === "no" || c.no === "stop")) {
+    return { kind: "confirm", title: cut(c.title.trim(), MAX_TITLE_CHARS), no: c.no };
+  }
+  if (c.kind === "choices" && Array.isArray(c.choices)) {
+    const choices = c.choices.filter((x): x is string => typeof x === "string" && x.trim() !== "").map((x) => cut(x.trim(), MAX_CHOICE_CHARS));
+    if (choices.length >= 2 && choices.length === c.choices.length && choices.length <= MAX_CHOICES) return { kind: "choices", choices };
+  }
+  return undefined;
+}
+
+/** The reply body the host posts: the text cut to fit, and its card only when the text is whole and both fit. */
+export function replyBody(text: string, card?: ReplyCard): { text: string; card?: ReplyCard } {
+  const fit = fitReplyText(text);
+  if (!card || fit !== text) return { text: fit };
+  return new TextEncoder().encode(JSON.stringify({ text, card })).length <= MAX_REPLY_TEXT_BYTES ? { text, card } : { text };
+}

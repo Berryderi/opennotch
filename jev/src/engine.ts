@@ -486,6 +486,7 @@ export async function startJevEngine(options: EngineOptions): Promise<JevEngine>
     voiceOn: () => controller?.on ?? false,
     speechReady: () => modelReady(voiceDir),
     inject: (samples) => voiceForBridge().inject(samples),
+    injectText: (text, expect) => voiceForBridge().injectText(text, expect),
     scrub: (text) => scrubError(text, "", profileDir),
   });
   await bridge.start();

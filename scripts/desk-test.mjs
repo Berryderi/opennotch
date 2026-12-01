@@ -76,6 +76,30 @@ assert(noReply.status === 204 && Date.now() - t2 >= 24_000, `no newer reply -> 2
 assert((await req("/api/desk/reply", { code, method: "POST", headers: { "content-type": "audio/webm", "x-say-id": "abc" }, body: new Uint8Array(10) })).status === 400, "bad x-say-id -> 400");
 assert((await req("/api/desk/reply", { code, method: "POST", headers: { "content-type": "audio/webm" }, body: new Uint8Array(3 * 1024 * 1024 + 1) })).status === 413, "reply over 3 MB -> 413");
 assert((await req("/api/desk/reply?after=0")).status === 401, "reply without the code -> 401");
+
+// #29: a tapped card answer names the card's reply id; the server takes it only if the word answers that card, and
+// hands the host {text, expect: that card's exact question}. A text reply may carry a card, kept only when valid.
+const ask = "Close the window of the Store app “Calculator”. Say confirm, or no";
+const carded = await req("/api/desk/reply", { code, method: "POST", headers: { "content-type": "application/json", "x-say-id": String(id) }, body: JSON.stringify({ text: ask, card: { kind: "confirm", title: "Close Calculator?", no: "no" } }) });
+const cardId = (await carded.json()).id;
+const cardGot = await (await req(`/api/desk/reply?after=${cardId - 1}`, { code })).json();
+assert(cardGot.text === ask && cardGot.card?.kind === "confirm" && cardGot.card.title === "Close Calculator?" && cardGot.card.no === "no", "text reply keeps a valid card");
+const tapJson = (body) => ({ code, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+const tapped = await req("/api/desk/say", tapJson({ text: "confirm", replyId: cardId }));
+const tapId = (await tapped.json()).id;
+assert(tapped.status === 200 && tapId > id, `tapped "confirm" on card ${cardId} -> {id: ${tapId}}`);
+const tapClip = await req(`/api/desk/say?after=${tapId - 1}`, { code });
+const tapBody = await tapClip.json();
+assert(tapClip.headers.get("content-type") === "application/json" && tapBody.text === "confirm" && tapBody.expect === ask, "host gets {text: confirm, expect: the card's exact question}");
+for (const bad of ["delete everything", "yes", "10", ""]) assert((await req("/api/desk/say", tapJson({ text: bad, replyId: cardId }))).status === 400, `tapped answer ${JSON.stringify(bad)} -> 400`);
+assert((await req("/api/desk/say", tapJson({ text: "confirm" }))).status === 400, "tap without the card's reply id -> 400");
+assert((await req("/api/desk/say", tapJson({ text: "stop", replyId: cardId }))).status === 409, "a word that doesn't answer that card -> 409");
+assert((await req("/api/desk/say", tapJson({ text: "confirm", replyId: 9999 }))).status === 409, "a card that isn't there -> 409");
+assert((await req("/api/desk/say", tapJson({ text: "confirm", replyId: 1 }))).status === 409, "a reply without a card -> 409");
+const junkCard = await req("/api/desk/reply", { code, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "hi", card: { kind: "html", body: "<b>" } }) });
+const junkId = (await junkCard.json()).id;
+const junkGot = await (await req(`/api/desk/reply?after=${junkId - 1}`, { code })).json();
+assert(junkCard.status === 200 && junkGot.text === "hi" && !("card" in junkGot), "an invalid card is dropped, the text still goes");
 const st2 = await (await req("/api/desk/status", { code })).json();
 assert(st2.lastReplyAt >= st2.lastPlayedAt, "status: lastReplyAt set after the reply");
 

@@ -1,11 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { DeskError, chooseScreen, fetchSpeech, nextFrame, nextReply, postSay, status as getStatus } from "@/lib/desk/client";
+import { DeskError, chooseScreen, fetchSpeech, nextFrame, nextReply, postSay, postSayText, status as getStatus } from "@/lib/desk/client";
 import { swipeTo } from "@/lib/desk/screens";
 import type { DeskStatus } from "@/lib/desk/client";
-import { replacesSpeech } from "@/lib/desk/jev";
-import { clipFate, CODE_LEN, cleanCode, fmtTimer, fpsFrom, goesQuiet, isOurReply, level as levelOf, linkState, macHeard, MAX_CLIP_MS, MIC_KEY, micAllowed, micKeeper, pickMime, silentWav, startOrRelease } from "./deskLogic";
+import { choicesQuestion, replacesSpeech, type ReplyCard } from "@/lib/desk/jev";
+import { clipFate, CODE_LEN, cleanCode, fmtTimer, fpsFrom, goesQuiet, isOurReply, level as levelOf, linkState, macHeard, MAX_CLIP_MS, MIC_KEY, micAllowed, micKeeper, pickMime, silentWav, startOrRelease, tapOutcome, type TapOutcome } from "./deskLogic";
 import "./desk.css";
 
 const KEY = "desk-code";
@@ -270,19 +270,26 @@ function useTalk(code: string, statusRef: React.RefObject<DeskStatus | null>, on
     };
   }, [quiet]);
 
+  /** Sends a voice clip, or a tapped card answer: resolves to the tap's outcome (sent / stale card / try again). */
   const send = useCallback(
-    async (clip: Blob) => {
+    async (clip: Blob | { word: string; replyId: number }): Promise<TapOutcome> => {
       setPhase("sending");
       const prevSayAt = statusRef.current?.lastSayAt ?? null;
       try {
-        const { id } = await postSay(code, clip);
+        const { id } = clip instanceof Blob ? await postSay(code, clip) : await postSayText(code, clip.word, clip.replyId);
         sentIds.current.add(id);
         setSent({ prevSayAt });
         setPhase("idle");
+        return tapOutcome(null);
       } catch (e) {
-        if (isAuth(e)) return onAuthFail();
-        setError("Couldn't send that. Try again.");
+        if (isAuth(e)) {
+          onAuthFail();
+          return "stale";
+        }
+        const outcome = tapOutcome(e instanceof DeskError ? e.status : 0);
+        setError(outcome === "stale" ? "That question has changed. Say your answer instead." : "Couldn't send that. Try again.");
         setPhase("idle");
+        return outcome;
       }
     },
     [code, statusRef, onAuthFail],
@@ -411,7 +418,19 @@ function useTalk(code: string, statusRef: React.RefObject<DeskStatus | null>, on
     raf.current = requestAnimationFrame(tick);
   }, [phase, micReady, mic, send, stop]);
 
-  return { phase, elapsed, level: lvl, error, sent, micReady, enableMic, start, stop, audioRef, sentIds };
+  /** A tap on a card's Yes / No / choice: cuts the answer being spoken short, like talking over it does. */
+  const answer = useCallback(
+    async (word: string, replyId: number): Promise<TapOutcome> => {
+      if (phase !== "idle") return "retry";
+      audioRef.current?.pause();
+      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+      setError("");
+      return send({ word, replyId });
+    },
+    [phase, send],
+  );
+
+  return { phase, elapsed, level: lvl, error, sent, micReady, enableMic, start, stop, answer, audioRef, sentIds };
 }
 
 /* ---------------- Live ---------------- */
@@ -486,6 +505,8 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
   const swipeStart = useRef<{ x: number; y: number } | null>(null);
   const [answering, setAnswering] = useState(false);
   const [caption, setCaption] = useState<string | null>(null); // the latest text reply (jev)
+  const [card, setCard] = useState<{ id: number; card: ReplyCard } | null>(null); // how to show it (#29); null = plain text
+  const [answeredId, setAnsweredId] = useState<number | null>(null); // the card already answered with a tap
   const { micReady, audioRef, sentIds } = talk;
 
   // VoiceOS answers: long-poll replies, play each one (in order) that answers a clip this phone sent.
@@ -508,6 +529,7 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
           if (r.text !== undefined) {
             const text = r.text;
             setCaption(text);
+            setCard(r.card ? { id: r.id, card: r.card } : null);
             if (replacesSpeech(spokenSayId, r.sayId)) {
               // A newer clip's answer: drop what is still playing or waiting from the older one.
               voiceTurn++;
@@ -551,6 +573,19 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
   const heard = talk.sent !== null && macHeard(talk.sent.prevSayAt, status);
   const device = status?.engine === "jev" ? "PC" : "Mac"; // jev engine: the PC answers, not VoiceOS on the Mac
   const recording = talk.phase === "recording";
+  const shownCard = card?.card ?? null;
+  // The tap names the card (its reply id): the server and jev act on it only while that is still the open question.
+  // The buttons lock while it is sent and stay locked once it went (or the card turned out stale); a failed send
+  // (no network) unlocks them again.
+  const tap = (word: string) => {
+    if (!card) return;
+    const id = card.id;
+    setAnsweredId(id);
+    void talk.answer(word, id).then((outcome) => {
+      if (outcome === "retry") setAnsweredId((a) => (a === id ? null : a));
+    });
+  };
+  const tapsOff = answeredId === card?.id || talk.phase !== "idle";
 
   // Several monitors (desktop app): one at a time. A pick shows at once; the status catches up within a few seconds.
   const screens = status?.screens ?? [];
@@ -662,12 +697,46 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
 
       <footer className="desk-talk">
         {/* Always in the layout (2 lines reserved): a caption appearing would otherwise shrink the screen area and move the picture. */}
-        <p className="desk-talk__caption" aria-live="polite">{caption}</p>
+        {shownCard?.kind === "confirm" ? (
+          <section className="desk-card" aria-label="Your PC asks" aria-live="polite">
+            <p className="desk-card__title">{shownCard.title}</p>
+            {/* The exact action, word for word (Andrei: a confirm always shows what would run). */}
+            <p className="desk-card__action">{caption}</p>
+            <div className="desk-card__answers">
+              <button type="button" className="desk-card__yes" disabled={tapsOff} onClick={() => tap("confirm")}>
+                Yes
+              </button>
+              <button type="button" className="desk-card__no" disabled={tapsOff} onClick={() => tap(shownCard.no)}>
+                No
+              </button>
+            </div>
+          </section>
+        ) : shownCard?.kind === "choices" ? (
+          <section className="desk-card" aria-label="Your PC asks" aria-live="polite">
+            <p className="desk-card__title">{choicesQuestion(caption ?? "")}</p>
+            <ol className="desk-card__choices">
+              {shownCard.choices.map((label, i) => (
+                <li key={i}>
+                  <button type="button" className="desk-card__choice" disabled={tapsOff} onClick={() => tap(String(i + 1))}>
+                    <span className="desk-card__num" aria-hidden="true">
+                      {i + 1}
+                    </span>
+                    <span>{label}</span>
+                  </button>
+                </li>
+              ))}
+            </ol>
+          </section>
+        ) : (
+          <p className="desk-talk__caption" data-done={shownCard?.kind === "done" || undefined} aria-live="polite">
+            {shownCard?.kind === "done" ? `✓ ${caption}` : caption}
+          </p>
+        )}
         <p className="desk-talk__line" data-heard={heard || undefined} data-answering={(answering && !recording) || undefined} aria-live="polite">
-          {!micOn ? (
-            "The mic is off. Turn it on below to talk."
-          ) : talk.error ? (
+          {talk.error ? (
             <span className="desk-talk__error">{talk.error}</span>
+          ) : !micOn ? (
+            "The mic is off. Turn it on below to talk." /* a card can still be answered with a tap */
           ) : answering && !recording ? (
             <span className="desk-answer">
               <span className="desk-answer__bars" aria-hidden="true">
@@ -682,6 +751,10 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
             mode === "hold" ? "Listening… let go to send" : "Listening… tap again to send"
           ) : talk.phase === "sending" ? (
             `Sending to your ${device}…`
+          ) : heard && shownCard?.kind === "done" ? (
+            "" /* the caption already says what ran, once */
+          ) : heard && shownCard && answeredId !== card?.id ? (
+            "Tap an answer, or say it."
           ) : heard ? (
             device === "PC" ? "✓ Done on your PC" : "✓ Played on your Mac"
           ) : talk.sent ? (

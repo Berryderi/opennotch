@@ -111,6 +111,23 @@ body:has(.desk) { background: #f3f0e8; color-scheme: light; overscroll-behavior:
 .desk-mode__opt:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; border-radius: 6px; }
 .desk-mode__opt[disabled] { opacity: 0.45; cursor: default; }
 
+/* ---- #29: answer cards (a confirm question, numbered choices). Landing palette: cream surface, ink text, olive Yes. ---- */
+.desk-card { width: 100%; max-width: 28rem; max-height: 42dvh; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-4); border: 1px solid var(--color-border-strong); border-radius: var(--desk-radius-lg); background: var(--color-surface); box-shadow: var(--desk-shadow); animation: desk-in var(--motion-base) var(--desk-ease) both; }
+.desk-card__title { font-family: var(--font-display); font-size: 1.5rem; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; color: var(--color-text); overflow-wrap: anywhere; }
+.desk-card__action { font-size: 0.95rem; line-height: 1.35; color: var(--color-text-muted); overflow-wrap: anywhere; }
+.desk-card__answers { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); margin-top: var(--space-2); }
+.desk-card__yes, .desk-card__no { min-height: 56px; border-radius: var(--desk-radius); font: inherit; font-size: 1.25rem; font-weight: 700; cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; transition: transform var(--motion-fast) var(--desk-ease), opacity var(--motion-fast); }
+.desk-card__yes { border: 0; background: var(--color-accent-strong); color: var(--color-on-accent); }
+.desk-card__no { border: 2px solid var(--color-text); background: transparent; color: var(--color-text); }
+.desk-card__choices { list-style: none; display: flex; flex-direction: column; gap: var(--space-2); margin: var(--space-1) 0 0; padding: 0; }
+.desk-card__choice { width: 100%; min-height: 52px; display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-3); border: 1.5px solid var(--color-border-strong); border-radius: var(--desk-radius); background: var(--color-bg); color: var(--color-text); font: inherit; font-size: 1.125rem; font-weight: 600; text-align: left; overflow-wrap: anywhere; cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; transition: transform var(--motion-fast) var(--desk-ease), border-color var(--motion-fast); }
+.desk-card__num { flex: none; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; background: var(--color-accent-strong); color: var(--color-on-accent); font-variant-numeric: tabular-nums; font-weight: 700; }
+.desk-card__yes:active, .desk-card__no:active, .desk-card__choice:active { transform: scale(0.97); }
+.desk-card__yes:focus-visible, .desk-card__no:focus-visible, .desk-card__choice:focus-visible { outline: 3px solid var(--color-accent-strong); outline-offset: 2px; }
+.desk-card button[disabled] { opacity: 0.5; cursor: default; transform: none; }
+.desk-talk__caption[data-done] { color: var(--color-live); font-size: 1.125rem; font-weight: 700; }
+@media (prefers-reduced-motion: reduce) { .desk-card { animation: none; } .desk-card__yes, .desk-card__no, .desk-card__choice { transition: none; } }
+
 @keyframes desk-breathe { 50% { opacity: 0.5; } }
 @keyframes desk-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes desk-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }

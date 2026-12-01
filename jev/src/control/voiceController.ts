@@ -62,6 +62,8 @@ const INJECT_UNREADABLE = "Couldn't turn that audio into words.";
 const INJECT_NOT_TAKEN = "That wasn't taken as a command.";
 const INJECT_STILL_WORKING = "Still working on that.";
 const INJECT_TURNED_OFF = "Voice control turned off.";
+const INJECT_NOT_OPEN = "That question isn't open any more.";
+const ORDINALS = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth"] as const;
 /** "type my name": only words the user says are typed, so the pill asks for the words themselves. */
 const PLACEHOLDER_PILL = "I only type the words you say: say them, like “type hello”";
 /**
@@ -255,17 +257,67 @@ export class VoiceController {
    * planning, run or agent pending, or one waiting for "confirm" or a number) or INJECT_LIMIT_MS passes. One at a time.
    */
   async inject(samples: Float32Array): Promise<InjectResult> {
+    return this.injectWords(() => this.deps.transcribe(samples));
+  }
+
+  /**
+   * A tapped answer from the phone's card (#29): "confirm", "no", "stop" or a choice number. It takes the path the
+   * same word spoken would take (onUtterance), only without transcribing; the bridge lets nothing else through.
+   * `expect` is the exact question the card showed: the word is used only while that is still the open question
+   * (checked now and again right before it is acted on). Otherwise nothing runs and the phone gets the question that
+   * is open now (or "not open any more"), so a stale card can never answer a newer question.
+   */
+  async injectText(text: string, expect: string): Promise<InjectResult> {
+    if (this.capture) return { heard: "", replies: [INJECT_BUSY], ok: false };
+    const s = this.session;
+    const still = (): boolean => s !== null && this.session === s && this.asks(s, expect);
+    if (!still()) {
+      const open = s ? this.openQuestion(s) : null;
+      this.deps.log.info("control_inject_stale", { open: open !== null });
+      return { heard: text, replies: [open !== null ? this.scrub(open) : INJECT_NOT_OPEN], ok: false };
+    }
+    // A choice on the agent's follow-up question (#27) is said as "the second one": a bare "2" is the executor's
+    // number grammar, which would drop the question instead of answering it.
+    const said = this.agentAsks(s!) && /^[1-9]$/.test(text) ? `the ${ORDINALS[Number(text) - 1]} one` : text;
+    return this.injectWords(async () => said, still);
+  }
+
+  /** The agent's follow-up question (#27) is the open one: nothing waits for "confirm" or an executor number. */
+  private agentAsks(s: Session): boolean {
+    return !s.agent?.awaitingConfirm && !s.executor.awaitingConfirm && !s.executor.awaitingNumber && (s.agent?.asking ?? null) !== null;
+  }
+
+  /** The question open right now: the agent's confirm, else the executor's ask, else the agent's follow-up question
+   *  ("Jev asked: …", as the phone was shown it), or null. */
+  private openQuestion(s: Session): string | null {
+    if (this.session !== s) return null;
+    if (s.agent?.awaitingConfirm && s.agent.status) return s.agent.status.text;
+    if (s.executor.awaitingConfirm || s.executor.awaitingNumber) return s.ask?.text ?? null;
+    return s.agent?.askingText ?? null;
+  }
+
+  /** Is `expect` the open question, as the phone was shown it (whole, or cut to a pill's length)? */
+  private asks(s: Session, expect: string): boolean {
+    const open = this.openQuestion(s);
+    if (open === null) return false;
+    const forms = [open];
+    if (this.agentAsks(s)) forms.push(s.agent!.asking!); // the question itself, without "Jev asked: "
+    const want = this.scrub(expect).trim();
+    return forms.flatMap((q) => [q, clip(q, MAX_PILL_CHARS), clip(q, MAX_LONG_PILL_CHARS)]).some((q) => this.scrub(q).trim() === want);
+  }
+
+  private async injectWords(words: () => Promise<string>, still?: () => boolean): Promise<InjectResult> {
     if (this.capture) return { heard: "", replies: [INJECT_BUSY], ok: false };
     const capture: Capture = { echo: "", replies: [], warned: false };
     this.capture = capture;
     try {
-      return await this.runInjected(samples, capture);
+      return await this.runInjected(words, capture, still);
     } finally {
       this.capture = null;
     }
   }
 
-  private async runInjected(samples: Float32Array, capture: Capture): Promise<InjectResult> {
+  private async runInjected(words: () => Promise<string>, capture: Capture, still?: () => boolean): Promise<InjectResult> {
     const limitAt = this.deps.now() + INJECT_LIMIT_MS;
     const left = (): number => Math.max(0, limitAt - this.deps.now());
     const refused = (heard: string, reply: string): InjectResult => ({ heard, replies: [reply], ok: false });
@@ -274,7 +326,7 @@ export class VoiceController {
     if (!s) return refused("", INJECT_NOT_ON);
     let heard: string;
     try {
-      heard = (await this.deps.transcribe(samples)).trim();
+      heard = (await words()).trim();
     } catch (err) {
       this.deps.log.error("control_inject_failed", { stage: "transcribe", error: this.scrub(err) });
       return refused("", INJECT_UNREADABLE);
@@ -284,6 +336,7 @@ export class VoiceController {
     // status: both start in the background at turn-on, and a microphone user takes seconds to speak, so they're ready.
     await this.waitUntil(() => this.session !== s || (s.helperReady && (this.deps.brain === null || s.brainChecked)), left());
     if (this.session !== s) return refused(heard, INJECT_TURNED_OFF);
+    if (still && !still()) return refused(heard, INJECT_NOT_OPEN); // the question changed while this waited
     capture.echo = `“${clip(heard, HEARD_CHARS)}”`;
     const before = s.seq;
     this.onUtterance(s, { text: heard, startedAt: this.deps.now(), endedAt: this.deps.now() });

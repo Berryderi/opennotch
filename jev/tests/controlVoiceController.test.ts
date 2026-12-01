@@ -803,6 +803,32 @@ describe("the PC agent (setting on)", () => {
     expect(r.events).toContainEqual({ level: "info", event: "voice_agent_follow_up", data: { steps: 0 } });
   });
 
+  // #29 x #27: a tapped choice on the agent's follow-up card answers like saying "the second one" (a bare "2" would be
+  // the executor's number grammar), and only while that question is still the one open.
+  it("a tapped choice on the agent's 'Jev asked: ...' card goes to the agent as 'the second one'; a stale one does nothing", async () => {
+    const ASK = "Which one? 1 Folder: projects, 2 Sample Desktop Apps";
+    const r = rig({ brain: refuses, agent: { turns: [answer(ASK), answer("Done.")] } });
+    await r.start();
+    await r.say("get my project up for me");
+    await settle();
+    const stale = await r.controller.injectText("2", "Which one? 1 Old, 2 Older");
+    expect(stale.ok).toBe(false);
+    expect(stale.replies).toEqual([`Jev asked: ${ASK}`]);
+    expect(r.agentCalls.next).toBe(1);
+    let result: Awaited<ReturnType<VoiceController["injectText"]>> | undefined;
+    const done = r.controller.injectText("2", `Jev asked: ${ASK}`).then((x) => (result = x));
+    await settle();
+    for (let waited = 0; result === undefined && waited < 30_000; waited += BATCH_MS) {
+      r.timers.advance(BATCH_MS);
+      await settle();
+    }
+    await done;
+    expect(result!.heard).toBe("the second one");
+    expect(r.brainCalls.ask).toHaveLength(1); // the planner never saw it
+    expect(r.agentCalls.next).toBe(2);
+    expect(r.events).toContainEqual({ level: "info", event: "voice_agent_follow_up", data: { steps: 0 } });
+  });
+
   it("the question goes away when its time is up: the next phrase takes the usual path", async () => {
     const ASK = "Which file did you mean?";
     const r = rig({ brain: refuses, agent: { turns: [answer(ASK)] } });
@@ -1376,6 +1402,74 @@ describe("inject: a command that arrives as audio from outside (the OpenNotch br
     expect(ran).toEqual(["delete_to_recycle_bin"]);
     expect(confirmed.ok).toBe(true);
     expect(confirmed.replies).not.toContain(ask);
+  });
+
+  // #29: the phone's Yes button sends "confirm" as text, naming the question it answers. It must do exactly what saying
+  // it does, and only while that question is still the open one (review round 1: a stale card must not approve another).
+  describe("injectText (a tapped answer)", () => {
+    const PATH = "C:\\Users\\a\\Downloads\\setup.exe";
+    const deleting = (ran: string[]) =>
+      rig({
+        brain: { status: { ok: true, model: "qwen3:8b" }, answer: { steps: [] } },
+        agent: {
+          turns: [{ call: { name: "delete_to_recycle_bin", args: { path: PATH } } }, { call: { name: "answer", args: { text: "Deleted it." } } }],
+          slots: { permanent: { tools: ["delete_to_recycle_bin"], run: async (name) => (ran.push(name), { ok: true, text: "moved" }) } } satisfies RunnerSlots,
+        },
+      });
+    async function tap(r: ReturnType<typeof rig>, text: string, expectText: string) {
+      let result: Awaited<ReturnType<VoiceController["injectText"]>> | undefined;
+      const done = r.controller.injectText(text, expectText).then((x) => (result = x));
+      await settle();
+      for (let waited = 0; result === undefined && waited < 30_000; waited += BATCH_MS) {
+        r.timers.advance(BATCH_MS);
+        await settle();
+      }
+      await done;
+      return result!;
+    }
+
+    it("'confirm' for the open question runs it like the spoken word, without transcribing", async () => {
+      const ran: string[] = [];
+      const r = deleting(ran);
+      const asked = await inject(r, "delete the installer in my downloads", 30_000, true);
+      const question = asked.replies.at(-1)!;
+      expect(question).toMatch(/Say confirm, or no$/);
+      const res = await tap(r, "confirm", question);
+      expect(ran).toEqual(["delete_to_recycle_bin"]);
+      expect(res.heard).toBe("confirm");
+      expect(res.ok).toBe(true);
+      expect(r.transcripts).toEqual([]); // nothing queued was used
+    });
+
+    it("'no' for the open question declines it: nothing runs", async () => {
+      const ran: string[] = [];
+      const r = deleting(ran);
+      const asked = await inject(r, "delete the installer in my downloads", 30_000, true);
+      const res = await tap(r, "no", asked.replies.at(-1)!);
+      expect(ran).toEqual([]);
+      expect(res.heard).toBe("no");
+    });
+
+    it("a stale card ('Close Calculator?') can't approve the newer question: nothing runs, the phone gets the open one", async () => {
+      const ran: string[] = [];
+      const r = deleting(ran);
+      const asked = await inject(r, "delete the installer in my downloads", 30_000, true);
+      const res = await tap(r, "confirm", "Close the window of the Store app “Calculator”. Say confirm, or no");
+      expect(ran).toEqual([]);
+      expect(res.ok).toBe(false);
+      expect(res.replies).toEqual([asked.replies.at(-1)]);
+      expect(r.events.some((e) => e.event === "control_inject_stale")).toBe(true);
+      // the open question still waits, and the right answer still works
+      await tap(r, "confirm", asked.replies.at(-1)!);
+      expect(ran).toEqual(["delete_to_recycle_bin"]);
+    });
+
+    it("no open question at all: nothing runs and the phone is told", async () => {
+      const r = rig();
+      const res = await tap(r, "confirm", "Close the window of the Store app “Calculator”. Say confirm, or no");
+      expect(res).toEqual({ heard: "confirm", replies: ["That question isn't open any more."], ok: false });
+      expect(r.controller.on).toBe(false);
+    });
   });
 
   it("turns voice control on, runs 'open chrome' through the grammar and returns what was heard and the pill texts", async () => {

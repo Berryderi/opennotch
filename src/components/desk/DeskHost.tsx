@@ -8,9 +8,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useSearchParams } from "next/navigation";
 import { Button, Stage } from "@/components/ui";
-import { DESK_CODE_HEADER, DeskError, createSession, jevHealth, markPlayed, nextSay, postFrame, postJev, postReply, postReplyText, postScreens, status as getStatus } from "@/lib/desk/client";
+import { DESK_CODE_HEADER, DeskError, createSession, jevHealth, markPlayed, nextSay, postFrame, postJev, postJevText, postReply, postReplyText, postScreens, status as getStatus } from "@/lib/desk/client";
 import type { DeskClip, DeskStatus } from "@/lib/desk/client";
-import { JEV_WORKING_TEXT, fitReplyText, jevReplyText } from "@/lib/desk/jev";
+import { JEV_WORKING_TEXT, jevReply, replyBody, type ReplyCard } from "@/lib/desk/jev";
 import { clipToWav16k } from "@/lib/desk/jevAudio";
 import { clampScreen } from "@/lib/desk/screens";
 import { captureAppScreen, desktopApi, type DesktopApi } from "./desktopCapture";
@@ -420,6 +420,7 @@ export default function DeskHost() {
       if (!clip) continue; // 204: poll again
       after = clip.id;
       if (clip.at != null && clip.at < startedAt) continue; // sent before this loop started: skip, don't replay
+      if (!clip.type.startsWith("audio/")) continue; // a tapped card answer (#29) is for jev; VoiceOS only hears audio
       const row: ClipRow = { id: clip.id, type: clip.type, size: clip.blob.size, at: Date.now() };
       setClips((cs) => [row, ...cs].slice(0, CLIPS_SHOWN));
       let played = false;
@@ -496,9 +497,11 @@ export default function DeskHost() {
         console.warn(JSON.stringify({ event: "desk.jev_ack_failed", error: message(err) }));
       }
       let text: string;
+      let card: ReplyCard | undefined;
       let error: string | undefined;
       try {
-        text = jevReplyText(await postJev(await clipToWav16k(clip.blob)));
+        // A tapped card answer (#29) goes in as the word itself; a voice clip is converted and transcribed by jev.
+        ({ text, card } = jevReply(clip.text !== undefined ? await postJevText(clip.text, clip.expect ?? "") : await postJev(await clipToWav16k(clip.blob))));
         setAudioError(null);
       } catch (err) {
         error = message(err);
@@ -506,7 +509,8 @@ export default function DeskHost() {
         text = `jev could not run that: ${error}`;
       }
       try {
-        await postReplyText(c, fitReplyText(text), clip.id);
+        const body = replyBody(text, card);
+        await postReplyText(c, body.text, clip.id, body.card);
         await markPlayed(c, clip.id);
       } catch (err) {
         error ??= message(err);

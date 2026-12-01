@@ -1,20 +1,25 @@
 // The phone hears VoiceOS answer (desk-lock.md "Extension 14:21"). Mirrors /api/desk/say, the other way round:
 // POST /api/desk/reply (host, audio/* <= 3 MB, header x-say-id = the clip it answers) -> {id}
-// Also POST application/json {text} (<= 4 KB): a text reply (the jev engine). It is stored as the JSON body itself, so
+// Also POST application/json {text, card?} (<= 4 KB): a text reply (the jev engine); card (#29, optional) says how the
+// phone shows it (a confirm, numbered choices, or done) and is kept only when valid. It is stored as the JSON body itself, so
 // the GET serves it with content-type application/json and the same x-id / x-say-id headers.
 // GET  /api/desk/reply?after=<id> (phone) -> long-poll <= 25 s: 200 audio (original type) or JSON + x-id + x-say-id, or 204.
 import { afterParam, fail, json, readBytes, requireCode } from "@/lib/desk/http";
+import { cleanCard } from "@/lib/desk/jev";
 import { speechFor } from "@/lib/desk/kokoro";
 import { desk, MAX_REPLY_TEXT_BYTES, MAX_SAY_BYTES, putReply, replyAfter, SAY_WAIT_MS, seen, waitFor } from "@/lib/desk/store";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-/** The trimmed text of a {"text": "..."} body, or null when it is not that. */
-function textOf(body: Uint8Array): string | null {
+/** The trimmed text of a {"text": "...", "card"?: ...} body and its card if valid, or null when it is not that. */
+function textOf(body: Uint8Array): { text: string; card?: ReturnType<typeof cleanCard> } | null {
   try {
-    const text = (JSON.parse(new TextDecoder().decode(body)) as { text?: unknown } | null)?.text;
-    return typeof text === "string" && text.trim() ? text.trim() : null;
+    const parsed = JSON.parse(new TextDecoder().decode(body)) as { text?: unknown; card?: unknown } | null;
+    const text = parsed?.text;
+    if (typeof text !== "string" || !text.trim()) return null;
+    const card = cleanCard(parsed?.card);
+    return card ? { text: text.trim(), card } : { text: text.trim() };
   } catch {
     return null;
   }
@@ -30,9 +35,10 @@ export async function POST(request: Request) {
   if ((request.headers.get("content-type") ?? "").startsWith("application/json")) {
     const body = await readBytes(request, MAX_REPLY_TEXT_BYTES, "application/json");
     if (body instanceof Response) return body;
-    const text = textOf(body);
-    if (text === null) return fail(400, 'Send {"text":"..."} with a non-empty text.');
-    const id = putReply(new TextEncoder().encode(JSON.stringify({ text })), "application/json", sayId);
+    const reply = textOf(body);
+    if (reply === null) return fail(400, 'Send {"text":"..."} with a non-empty text.');
+    const text = reply.text;
+    const id = putReply(new TextEncoder().encode(JSON.stringify(reply)), "application/json", sayId);
     // Start the friendly voice now, while the phone is still being told: GET /api/desk/speech then only waits for the rest.
     speechFor(text).catch(() => {});
     return json({ id });

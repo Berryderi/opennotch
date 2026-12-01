@@ -186,3 +186,11 @@ export function startOrRelease(keeper: { off(): void }, start: () => void): bool
     return false;
   }
 }
+
+export type TapOutcome = "sent" | "stale" | "retry";
+/** After a card tap's POST (#29 review): sent (or 409: that card is no longer the question) keeps the card's buttons
+ *  locked; any other failure (no network, 5xx) unlocks them so the same tap can be tried again. */
+export function tapOutcome(httpStatus: number | null): TapOutcome {
+  if (httpStatus === null) return "sent";
+  return httpStatus === 409 ? "stale" : "retry";
+}

@@ -23,6 +23,11 @@ const TOKEN_BYTES = 32;
 /** How long a client may take to send its request. */
 const REQUEST_TIMEOUT_MS = 15_000;
 const LOOPBACK_HOST = "127.0.0.1";
+/** POST /v1/text: a tapped answer from the phone's card (#29). Only the words a person could say to answer one, with
+ *  the question it answers (expect, <= MAX_EXPECT_CHARS): the body holds that question too. */
+const MAX_TEXT_BODY_BYTES = 16 * 1024;
+const MAX_EXPECT_CHARS = 4000;
+const TAP_ANSWER = /^(confirm|no|stop|[1-9])$/;
 export const BRIDGE_FILE = "bridge.json";
 
 export interface BridgeDeps {
@@ -35,6 +40,9 @@ export interface BridgeDeps {
   speechReady(): boolean;
   /** VoiceController.inject, of whichever controller main picks. */
   inject(samples: Float32Array): Promise<InjectResult>;
+  /** VoiceController.injectText: a tapped answer from the phone (only TAP_ANSWER words reach it), used only while
+   *  `expect` (the question the card showed) is still the open one. */
+  injectText(text: string, expect: string): Promise<InjectResult>;
   /** Errors shown to the caller never carry the user's profile path. */
   scrub(text: string): string;
   /** Test seams. */
@@ -169,6 +177,7 @@ export class Bridge {
       return sendJson(res, 200, { ok: true, voiceOn: this.deps.voiceOn(), speechReady: this.deps.speechReady() });
     }
     if (req.method === "POST" && pathname === "/v1/utterance") return this.utterance(req, res);
+    if (req.method === "POST" && pathname === "/v1/text") return this.text(req, res);
     sendJson(res, 404, { error: "not found" }, true);
   }
 
@@ -186,11 +195,38 @@ export class Bridge {
     if (samples.length === 0) return sendJson(res, 400, { error: "the WAV has no audio" });
     if (samples.length > MAX_CLIP_SECONDS * SAMPLE_RATE) return sendJson(res, 400, { error: `longer than ${MAX_CLIP_SECONDS} s` });
     if (!this.deps.speechReady()) return sendJson(res, 503, { error: "the speech model is not ready" });
-    // Claimed in the same turn as the check, before the first await: two requests can't both pass.
+    return this.run(res, () => this.deps.inject(samples));
+  }
+
+  /** {"text": "confirm" | "no" | "stop" | "1".."9", "expect": "<the question>"}: run as if that word was said, while
+   *  that question is still open (VoiceController checks). Anything else is a 400. */
+  private async text(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const type = (req.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
+    if (type !== "application/json") return sendJson(res, 400, { error: "Content-Type must be application/json" }, true);
+    let body: { text?: unknown; expect?: unknown } | null;
+    try {
+      body = JSON.parse((await readBody(req, MAX_TEXT_BODY_BYTES)).toString("utf8")) as { text?: unknown; expect?: unknown } | null;
+    } catch (err) {
+      if (err instanceof TooBig) return sendJson(res, 413, { error: "body over 16 KB" });
+      if (err instanceof SyntaxError) return sendJson(res, 400, { error: "not JSON" }, true);
+      throw err;
+    }
+    const text = body?.text;
+    const expect = body?.expect;
+    if (typeof text !== "string" || !TAP_ANSWER.test(text)) return sendJson(res, 400, { error: "text must be confirm, no, stop or 1-9" });
+    if (typeof expect !== "string" || !expect.trim() || expect.length > MAX_EXPECT_CHARS) {
+      return sendJson(res, 400, { error: "expect must be the question the answer is for" });
+    }
+    return this.run(res, () => this.deps.injectText(text, expect));
+  }
+
+  /** One command at a time; the answer is {heard, replies, ok}. */
+  private async run(res: ServerResponse, inject: () => Promise<InjectResult>): Promise<void> {
+    // Claimed in the same turn as the caller's checks, before the first await: two requests can't both pass.
     if (this.running) return sendJson(res, 409, { error: "another utterance is still running" });
     this.running = true;
     try {
-      const result = await this.deps.inject(samples);
+      const result = await inject();
       sendJson(res, 200, { heard: result.heard, replies: result.replies.map((r) => this.deps.scrub(r)), ok: result.ok });
     } catch (err) {
       this.deps.log.error("bridge_inject_failed", { error: this.deps.scrub(String(err)) });

@@ -40,6 +40,8 @@ interface Rig {
   bridge: Bridge;
   dir: string;
   injected: Float32Array[];
+  texts: string[];
+  expects: string[];
   logged: string[];
   state: { speechReady: boolean; voiceOn: boolean; remote: string | undefined; inject: (s: Float32Array) => Promise<InjectResult> };
   call(path: string, init?: { method?: string; body?: Buffer | string; token?: string | null; type?: string | null }): Promise<{ status: number; json: any; headers: Headers }>;
@@ -57,6 +59,8 @@ afterEach(async () => {
 async function makeRig(over: Partial<BridgeDeps> = {}): Promise<Rig> {
   const dir = mkdtempSync(path.join(os.tmpdir(), "jev-bridge-"));
   const injected: Float32Array[] = [];
+  const texts: string[] = [];
+  const expects: string[] = [];
   const logged: string[] = [];
   const state: Rig["state"] = {
     speechReady: true,
@@ -71,6 +75,7 @@ async function makeRig(over: Partial<BridgeDeps> = {}): Promise<Rig> {
     voiceOn: () => state.voiceOn,
     speechReady: () => state.speechReady,
     inject: (samples) => state.inject(samples),
+    injectText: async (text, expect) => (texts.push(text), expects.push(expect), { heard: text, replies: ["Done: Close “Calculator”"], ok: true }),
     scrub: (t) => t.replaceAll("C:\\Users\\casey", "<profile>"),
     token: () => TOKEN,
     remoteAddress: () => state.remote,
@@ -81,6 +86,8 @@ async function makeRig(over: Partial<BridgeDeps> = {}): Promise<Rig> {
     bridge,
     dir,
     injected,
+    texts,
+    expects,
     logged,
     state,
     async call(p, init = {}) {
@@ -147,6 +154,51 @@ describe("bridge: routes", () => {
     expect((await r.call("/")).status).toBe(404);
     expect((await r.call("/v1/utterance")).status).toBe(404);
     expect((await r.call("/v1/health", { method: "POST", body: "" })).status).toBe(404);
+  });
+});
+
+describe("bridge: POST /v1/text (a tapped answer from the phone, #29)", () => {
+  const ASK = "Close the window of the Store app “Calculator”. Say confirm, or no";
+  const tap = (r: Rig, body: unknown, type = "application/json") => r.call("/v1/text", { method: "POST", body: JSON.stringify(body), type });
+
+  it("runs confirm, no, stop and a choice number with the question they answer, and returns heard, replies and ok", async () => {
+    const r = await makeRig();
+    for (const text of ["confirm", "no", "stop", "1", "9"]) {
+      const res = await tap(r, { text, expect: ASK });
+      expect(res).toMatchObject({ status: 200, json: { heard: text, replies: ["Done: Close “Calculator”"], ok: true } });
+    }
+    expect(r.texts).toEqual(["confirm", "no", "stop", "1", "9"]);
+    expect(r.expects).toEqual([ASK, ASK, ASK, ASK, ASK]);
+    expect(r.injected).toEqual([]);
+  });
+
+  it("400s any other text, a missing or empty question, junk and a wrong content type; 413s a big body; never runs them", async () => {
+    const r = await makeRig();
+    for (const text of ["delete everything", "Confirm", " confirm", "0", "10", "", 5, null]) {
+      expect((await tap(r, { text, expect: ASK })).status, String(text)).toBe(400);
+    }
+    expect((await tap(r, { text: "confirm" })).status, "no expect").toBe(400);
+    expect((await tap(r, { text: "confirm", expect: "  " })).status, "empty expect").toBe(400);
+    expect((await tap(r, { text: "confirm", expect: 7 })).status, "expect not a string").toBe(400);
+    expect((await tap(r, { text: "confirm", expect: "x".repeat(4001) })).status, "expect too long").toBe(400);
+    expect((await r.call("/v1/text", { method: "POST", body: "not json", type: "application/json" })).status).toBe(400);
+    expect((await tap(r, { text: "confirm", expect: ASK }, "text/plain")).status).toBe(400);
+    expect((await tap(r, { text: "confirm", expect: ASK, pad: "x".repeat(17_000) })).status).toBe(413);
+    expect((await r.call("/v1/text", { method: "POST", body: JSON.stringify({ text: "confirm", expect: ASK }), type: "application/json", token: "wrong" })).status).toBe(401);
+    expect(r.texts).toEqual([]);
+  });
+
+  it("409s while a spoken command is still running", async () => {
+    const r = await makeRig();
+    let release: (v: InjectResult) => void = () => {};
+    let started = false;
+    r.state.inject = () => new Promise<InjectResult>((resolve) => ((started = true), (release = resolve)));
+    const first = r.call("/v1/utterance", { method: "POST", body: wav() });
+    await waitFor(() => started);
+    expect((await tap(r, { text: "confirm", expect: ASK })).status).toBe(409);
+    release({ heard: "one", replies: [], ok: true });
+    expect((await first).status).toBe(200);
+    expect(r.texts).toEqual([]);
   });
 });
 
@@ -266,6 +318,7 @@ describe("bridge: the token file", () => {
         voiceOn: () => false,
         speechReady: () => true,
         inject: async () => ({ heard: "", replies: [], ok: true }),
+        injectText: async () => ({ heard: "", replies: [], ok: true }),
         scrub: (t) => t,
       });
       await bridge.start();
@@ -283,7 +336,7 @@ describe("bridge: the token file", () => {
   it("leaves no file when the port is taken", async () => {
     const first = await makeRig();
     const dir = mkdtempSync(path.join(os.tmpdir(), "jev-bridge-"));
-    const second = new Bridge({ log: quietLog, dir, port: first.bridge.port, voiceOn: () => false, speechReady: () => true, inject: async () => ({ heard: "", replies: [], ok: true }), scrub: (t) => t });
+    const second = new Bridge({ log: quietLog, dir, port: first.bridge.port, voiceOn: () => false, speechReady: () => true, inject: async () => ({ heard: "", replies: [], ok: true }), injectText: async () => ({ heard: "", replies: [], ok: true }), scrub: (t) => t });
     await expect(second.start()).rejects.toThrow();
     expect(existsSync(path.join(dir, BRIDGE_FILE))).toBe(false);
     rmSync(dir, { recursive: true, force: true });

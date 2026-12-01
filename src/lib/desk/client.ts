@@ -1,6 +1,7 @@
 // Desk (VoiceOS from your phone): typed browser helpers for the /api/desk/* contract in
 // notes/briefs/desk-lock.md. The host page (/desk/host, on the Mac) and the phone page (/desk) both import these.
 // Every call except createSession() needs the 6-digit pairing code; a wrong or expired code throws DeskError(401).
+import { cleanCard, type ReplyCard } from "./jev";
 
 export const DESK_CODE_HEADER = "x-desk-code";
 
@@ -13,9 +14,11 @@ export type DeskStatus = {
 };
 export type DeskScreen = { label: string; width: number; height: number };
 export type DeskFrame = { seq: number; blob: Blob };
-export type DeskClip = { id: number; blob: Blob; type: string; at?: number | null }; // at = when the phone sent it (server clock)
+/** at = when the phone sent it (server clock). text: a tapped answer instead of audio ("confirm", "no", "stop", "1".."9");
+ *  expect: the exact question of the card it answers (set by the server from the card's reply). */
+export type DeskClip = { id: number; blob: Blob; type: string; at?: number | null; text?: string; expect?: string };
 /** VoiceOS's spoken answer recorded on the Mac; sayId = the phone clip it answers (null if unknown). */
-export type DeskReply = DeskClip & { sayId: number | null; text?: string }; // text: a text reply (jev), spoken by the phone
+export type DeskReply = DeskClip & { sayId: number | null; text?: string; card?: ReplyCard }; // text: a text reply (jev), spoken by the phone; card: how to show it
 
 /** status 401 = wrong/expired code (go back to pairing), 403 = not from the Mac, 413 = too big. */
 export class DeskError extends Error {
@@ -62,13 +65,29 @@ export async function postSay(code: string, audio: Blob): Promise<{ id: number }
   return (await call("/api/desk/say", code, { method: "POST", headers: { "content-type": audio.type || "audio/webm" }, body: audio })).json();
 }
 
+/** Phone: answer the card of text reply `replyId` with a tap, as if the word was said ("confirm", "no", "stop" or a
+ *  choice "1".."9"). 409 (DeskError): that card is no longer the question. */
+export async function postSayText(code: string, text: string, replyId: number): Promise<{ id: number }> {
+  return (await call("/api/desk/say", code, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, replyId }) })).json();
+}
+
 /** Host: the next clip newer than `after` (long-poll, up to 25 s). null = nothing yet: call again. */
 export async function nextSay(code: string, after: number, signal?: AbortSignal): Promise<DeskClip | null> {
   const res = await call(`/api/desk/say?after=${after}`, code, { signal });
   if (res.status === 204) return null;
   const type = res.headers.get("content-type") ?? "audio/webm";
   const at = Number(res.headers.get("x-at"));
-  return { id: Number(res.headers.get("x-id")), blob: await res.blob(), type, at: Number.isFinite(at) && at > 0 ? at : null };
+  const clip: DeskClip = { id: Number(res.headers.get("x-id")), blob: await res.blob(), type, at: Number.isFinite(at) && at > 0 ? at : null };
+  if (type.startsWith("application/json")) {
+    try {
+      const tap = JSON.parse(await clip.blob.text()) as { text?: unknown; expect?: unknown };
+      if (typeof tap.text === "string") clip.text = tap.text;
+      if (typeof tap.expect === "string") clip.expect = tap.expect;
+    } catch {
+      /* not a tapped answer: the host skips it */
+    }
+  }
+  return clip;
 }
 
 /** Host: send VoiceOS's spoken answer (recorded from the Mac mic) for the clip `sayId` (audio/*, <= 3 MB). */
@@ -78,11 +97,11 @@ export async function postReply(code: string, audio: Blob, sayId?: number): Prom
   return (await call("/api/desk/reply", code, { method: "POST", headers, body: audio })).json();
 }
 
-/** Host (jev engine): send the reply as text (<= 4 KB) for the clip `sayId`. */
-export async function postReplyText(code: string, text: string, sayId?: number): Promise<{ id: number }> {
+/** Host (jev engine): send the reply as text (<= 4 KB) for the clip `sayId`, with its card (optional, #29). */
+export async function postReplyText(code: string, text: string, sayId?: number, card?: ReplyCard): Promise<{ id: number }> {
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (sayId !== undefined) headers["x-say-id"] = String(sayId);
-  return (await call("/api/desk/reply", code, { method: "POST", headers, body: JSON.stringify({ text }) })).json();
+  return (await call("/api/desk/reply", code, { method: "POST", headers, body: JSON.stringify(card ? { text, card } : { text }) })).json();
 }
 
 /** Phone: the next reply newer than `after` (long-poll, up to 25 s). null = nothing yet: call again. */
@@ -94,8 +113,10 @@ export async function nextReply(code: string, after: number, signal?: AbortSigna
   const blob = await res.blob();
   const reply: DeskReply = { id: Number(res.headers.get("x-id")), sayId: sayId ? Number(sayId) : null, blob, type };
   if (type.startsWith("application/json")) {
-    const text = (JSON.parse(await blob.text()) as { text?: unknown }).text;
-    if (typeof text === "string") reply.text = text;
+    const body = JSON.parse(await blob.text()) as { text?: unknown; card?: unknown };
+    if (typeof body.text === "string") reply.text = body.text;
+    const card = cleanCard(body.card);
+    if (card && reply.text !== undefined) reply.card = card;
   }
   return reply;
 }
@@ -140,4 +161,10 @@ export type JevResult = { heard?: string; replies?: string[]; ok?: boolean };
 /** Host (jev engine): send one 16 kHz mono PCM16 WAV to jev and get what it heard and said back. */
 export async function postJev(wav: Blob): Promise<JevResult> {
   return (await call("/api/desk/jev", null, { method: "POST", headers: { "content-type": "audio/wav" }, body: wav })).json();
+}
+
+/** Host (jev engine): a tapped answer from the phone ("confirm", "no", "stop", "1".."9"), run as if it was said, but
+ *  only while `expect` (the card's exact question) is still the question jev has open. */
+export async function postJevText(text: string, expect: string): Promise<JevResult> {
+  return (await call("/api/desk/jev", null, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, expect }) })).json();
 }
