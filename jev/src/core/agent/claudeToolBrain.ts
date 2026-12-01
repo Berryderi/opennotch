@@ -255,7 +255,7 @@ function rebuild(messages: readonly AgentMessage[], userText: string): Anthropic
 }
 
 /** The keywords strict tool schemas reject (the API answers 400): the loop's checkArgs enforces them instead. */
-const UNSUPPORTED = ["minLength", "maxLength", "minimum", "maximum", "multipleOf"] as const;
+const UNSUPPORTED = ["minLength", "maxLength", "minimum", "maximum", "multipleOf", "minItems", "maxItems"] as const;
 
 /**
  * Strict tool use's limits per request (structured-outputs docs, "Schema complexity limits", read 2026-11-29): past
@@ -282,7 +282,14 @@ export function toClaudeTool(spec: ToolSpec, strict = true): Anthropic.Tool {
     const said: string[] = [];
     if (typeof prop.minimum === "number" && typeof prop.maximum === "number") said.push(`${prop.minimum} to ${prop.maximum}`);
     if (prop.minLength === 1) said.push("not empty");
+    if (typeof prop.minItems === "number" && typeof prop.maxItems === "number") said.push(`${prop.minItems} to ${prop.maxItems} items`);
     for (const key of UNSUPPORTED) delete prop[key];
+    // A list's items: the same keywords go (strict schemas reject them there too).
+    if (prop.items && typeof prop.items === "object") {
+      const items = { ...(prop.items as Record<string, unknown>) };
+      for (const key of UNSUPPORTED) delete items[key];
+      prop.items = items;
+    }
     if (said.length > 0) prop.description = `${typeof prop.description === "string" ? prop.description : name} (${said.join(", ")})`;
     properties[name] = prop;
   }

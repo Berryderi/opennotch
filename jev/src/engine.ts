@@ -339,6 +339,8 @@ export async function startJevEngine(options: EngineOptions): Promise<JevEngine>
                 return false;
               }
             },
+            // Only a mailto: link (compose_email's via mail_app): the default mail app opens it as a draft.
+            openMailto: (url) => (url.startsWith("mailto:") ? shell.openExternal(url).then(() => true, () => false) : Promise.resolve(false)),
             profiles: async () => (await index.current()).catalog.profiles,
             // open_with (issue #22): its apps from the catalog, started as <exe> <path>, detached, no shell.
             apps: async () => (await index.current()).catalog.entries,

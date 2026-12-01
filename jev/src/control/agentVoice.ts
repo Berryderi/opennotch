@@ -12,7 +12,7 @@ import { closeConfirmText, confirmText, type DeclineReason, readingMs, resultPil
 import { AGENT_LIMITS, type AgentLimits, type AgentResult, type AgentStep, type ConfirmAnswer, runAgent, type ToolBrain, type ToolCall } from "../core/agent/loop";
 import type { ToolResult, ToolRunner } from "../core/agent/readTools";
 import { refusalFor } from "../core/agent/refuse";
-import { routeTools } from "../core/agent/router";
+import { ROUTED_ONLY_TOOLS, routeTools } from "../core/agent/router";
 import { type FrontWindow, sendNeedsConfirm } from "../core/agent/sends";
 import { TOOLS } from "../core/agent/tools";
 import { ANSWER_WAIT_MS, type Executor, MOUSE_MOVED_PX } from "../core/control/executor";
@@ -284,9 +284,15 @@ export class AgentDriver {
     }
     if (req.done) return;
     // The tools with a runner, narrowed to the router's groups when it can tell (run B of the phase 3a eval).
-    // A phrase that may answer a question keeps the tools that question was about (followUp.ts).
-    const route = earlier ? followUpRoute(say, earlier.say) : routeTools(say);
-    const offered = route === null ? this.offered : this.offered.filter((name) => name === "answer" || route.includes(name));
+    // A phrase that may answer a question keeps the tools that question was about (followUp.ts). When the router can't
+    // tell, every tool but the routed-only ones (issue #35), unless this phrase's own words route to one (a follow-up
+    // whose first question routed nowhere).
+    const own = routeTools(say) ?? [];
+    const route = earlier ? followUpRoute(say, earlier.say) : own.length > 0 ? own : null;
+    const offered =
+      route === null
+        ? this.offered.filter((name) => !ROUTED_ONLY_TOOLS.includes(name) || own.includes(name))
+        : this.offered.filter((name) => name === "answer" || route.includes(name));
     if (earlier) this.ports.log.info("voice_agent_follow_up", { steps: earlier.steps.length });
     const result = await runAgent(
       { say, context, signal: req.abort.signal, offered, ...(earlier ? { earlier: followUpText(earlier) } : {}) },

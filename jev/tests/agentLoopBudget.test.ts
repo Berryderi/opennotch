@@ -1,3 +1,4 @@
+import { ROUTED_ONLY_TOOLS } from "../src/core/agent/router";
 import { describe, expect, it } from "vitest";
 import { AGENT_HISTORY_CHARS, AGENT_RESULT_CHARS, CHARS_PER_TOKEN, fitHistory, historyBudget, historyChars, LEFT_OUT, MIN_HISTORY_CHARS, TEMPLATE_TOKENS, toolListChars } from "../src/core/agent/budget";
 import { type AgentMessage, type AgentPorts, type BrainTurn, runAgent, type ToolBrain } from "../src/core/agent/loop";
@@ -27,9 +28,11 @@ describe("context budget", () => {
 
   it("gives the history its full budget beside a few tools, and still room for a request and results beside them all", () => {
     expect(historyBudget(TOOLS.slice(0, 8))).toBe(AGENT_HISTORY_CHARS);
-    expect(historyBudget(TOOLS)).toBeLessThan(AGENT_HISTORY_CHARS);
+    // "Them all": every tool the router's fallback offers (the routed-only ones come only with their group's words).
+    const fallback = TOOLS.filter((t) => !ROUTED_ONLY_TOOLS.includes(t.name));
+    expect(historyBudget(fallback)).toBeLessThan(AGENT_HISTORY_CHARS);
     // The system prompt (about 1,600), the request with the PC's windows (up to about 2,500) and two results (2,000 each).
-    expect(historyBudget(TOOLS)).toBeGreaterThanOrEqual(MIN_HISTORY_CHARS);
+    expect(historyBudget(fallback)).toBeGreaterThanOrEqual(MIN_HISTORY_CHARS);
     expect(MIN_HISTORY_CHARS).toBeGreaterThanOrEqual(1600 + 2500 + 2 * AGENT_RESULT_CHARS);
   });
 

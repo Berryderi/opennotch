@@ -6,7 +6,7 @@ import { describeCall, workingText } from "../src/core/agent/describe";
 import { keptType, newName } from "../src/core/agent/fileNames";
 import { isFileRequest, routeTools } from "../src/core/agent/router";
 import { toolByName } from "../src/core/agent/tools";
-import { moreSetup, tryCall } from "./agentMoreSetup";
+import { moreSetup, tryCall, NO_RADIO_OR_MEDIA } from "./agentMoreSetup";
 
 // Jev's file tools take only full Windows paths (C:\...) into the Windows user folders, and these tests make junctions
 // and Zone.Identifier marks: the ones that touch those folders on disk run on Windows only (the Windows run before each merge covers them).
@@ -41,7 +41,7 @@ function files(over: Parameters<typeof moreSetup>[0] = {}) {
   const moves: [string, string][] = [];
   const setup = moreSetup({
     folders: () => folders,
-    helper: { windows: async () => [],
+    helper: { ...NO_RADIO_OR_MEDIA, windows: async () => [],
       media: async () => ({ ok: true }), power: async () => ({ ok: true }),
       move: async (from, to) => {
         moves.push([from, to]);
@@ -194,9 +194,9 @@ describe("rename_file (undoable)", () => {
   });
 
   it.skipIf(notWindows)("passes on the helper's refusal, and checks the new name is there", async () => {
-    const refused = files({ helper: { windows: async () => [], media: async () => ({ ok: true }), power: async () => ({ ok: true }), move: async () => ({ ok: false, reason: "blocked" }) } });
+    const refused = files({ helper: { ...NO_RADIO_OR_MEDIA, windows: async () => [], media: async () => ({ ok: true }), power: async () => ({ ok: true }), move: async () => ({ ok: false, reason: "blocked" }) } });
     expect(await refused.run("rename_file", { path: inDocs("list.txt"), name: "x" })).toEqual({ ok: false, reason: "Windows refused: the item may be open in an app, or be a link." });
-    const lying = files({ helper: { windows: async () => [], media: async () => ({ ok: true }), power: async () => ({ ok: true }), move: async () => ({ ok: true }) } });
+    const lying = files({ helper: { ...NO_RADIO_OR_MEDIA, windows: async () => [], media: async () => ({ ok: true }), power: async () => ({ ok: true }), move: async () => ({ ok: true }) } });
     expect(await lying.run("rename_file", { path: inDocs("list.txt"), name: "x" })).toEqual({ ok: false, reason: "Windows said it was done, but nothing has the new name." });
   });
 

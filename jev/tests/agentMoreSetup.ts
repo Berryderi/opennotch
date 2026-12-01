@@ -4,6 +4,12 @@ import { type AgentMessage, type AgentPorts, type BrainTurn, runAgent, type Tool
 import { agentMoreTools, type AgentMoreDeps, type ClipboardNow } from "../src/control/agentMoreTools";
 import { AgentTimers } from "../src/core/agent/timers";
 
+/** The wave-1 helper commands (issue #35) for tests that build their own helper: no radio, nothing playing. */
+export const NO_RADIO_OR_MEDIA = {
+  radio: async () => ({ ok: true, on: null }) as const,
+  mediaSession: async () => ({ done: false, now: null }),
+};
+
 export function moreSetup(over: Partial<AgentMoreDeps> = {}) {
   const logged: { event: string; data: Record<string, unknown> }[] = [];
   const push = (event: string, data: Record<string, unknown> = {}) => void logged.push({ event, data });
@@ -13,6 +19,7 @@ export function moreSetup(over: Partial<AgentMoreDeps> = {}) {
   const clip: { now: ClipboardNow; writes: number; broken: boolean } = { now: { kind: "text", text: "" }, writes: 0, broken: false };
   const deps: AgentMoreDeps = {
     openUrl: (url, profileDir) => (opened.push({ url, profileDir }), true),
+    openMailto: async (url) => (opened.push({ url, profileDir: null }), true),
     profiles: async () => [
       { dir: "Default", label: "Personal", aliases: ["personal", "me"] },
       { dir: "Profile 2", label: "Work", aliases: ["work"] },
@@ -28,7 +35,14 @@ export function moreSetup(over: Partial<AgentMoreDeps> = {}) {
     screens: () => [],
     now: () => new Date(2026, 0, 1),
     captureScreen: async () => null,
-    helper: { move: async () => ({ ok: false, reason: "blocked" }), media: async () => ({ ok: true }), power: async () => ({ ok: true }), windows: async () => [] },
+    helper: {
+      move: async () => ({ ok: false, reason: "blocked" }),
+      media: async () => ({ ok: true }),
+      power: async () => ({ ok: true }),
+      windows: async () => [],
+      radio: async (_kind, on) => ({ ok: true, on }),
+      mediaSession: async () => ({ done: true, now: null }),
+    },
     cloudBrainAnswering: () => false,
     lookAt: async () => null,
     shutdown: async () => true,

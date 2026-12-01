@@ -106,6 +106,29 @@ export type FileOpReply = { ok: true } | { ok: false; reason: FileOpFailure };
 /** The keyboard's media keys the helper presses (the agent's media_key); nothing else goes by this command. */
 export const MEDIA_KEYS = ["play_pause", "next", "previous", "mute"] as const;
 export type MediaKey = (typeof MEDIA_KEYS)[number];
+/** The radios the helper switches through Windows.Devices.Radios (the agent's set_radio, issue #35). */
+export const RADIO_KINDS = ["wifi", "bluetooth"] as const;
+export type RadioKind = (typeof RADIO_KINDS)[number];
+/** A radio's state read back: on or off; null when the PC has no radio of that kind Windows lets apps switch. */
+export type RadioReply = { ok: true; on: boolean | null } | { ok: false; reason: InputFailure };
+/** What the helper asks Windows' media session (SMTC) to do (the agent's media, issue #35); "now" only reads. */
+export const MEDIA_SESSION_OPS = ["play", "pause", "next", "previous", "now"] as const;
+export type MediaSessionOp = (typeof MEDIA_SESSION_OPS)[number];
+export const PLAYBACK_STATES = ["playing", "paused", "stopped", "other"] as const;
+export type PlaybackState = (typeof PLAYBACK_STATES)[number];
+/** The media session Windows calls current. Every string is the playing app's own (untrusted data). */
+export interface NowPlaying {
+  /** The app's id as Windows knows it ("Spotify.exe", "Chrome"), cut to MAX_TEXT_CHARS. */
+  app: string;
+  title: string;
+  artist: string;
+  status: PlaybackState;
+}
+/** done: the app took the command (false when it refused, e.g. pause while paused). now: null when nothing plays. */
+export interface MediaSessionReply {
+  done: boolean;
+  now: NowPlaying | null;
+}
 /** What the helper does to the session itself (the agent's lock_pc and power sleep); restart and shut down are not its. */
 export const POWER_OPS = ["lock", "sleep"] as const;
 export type PowerOp = (typeof POWER_OPS)[number];
@@ -356,6 +379,22 @@ export function parseBrightness(raw: unknown): number | null | undefined {
   return b && intIn(b.level, 0, 100) ? b.level : undefined;
 }
 
+/** A radio read back: true/false, null (no such radio), undefined for a malformed reply. */
+export function parseRadio(raw: unknown): boolean | null | undefined {
+  if (raw === null) return null;
+  const r = isRecord(raw);
+  return r && flag(r.on) ? r.on : undefined;
+}
+
+/** The media session's reply, or null when it is malformed. */
+export function parseMediaSession(body: Record<string, unknown>): MediaSessionReply | null {
+  if (!flag(body.done)) return null;
+  if (body.media === null) return { done: body.done, now: null };
+  const m = isRecord(body.media);
+  if (!m || !text(m.app) || !elementName(m.title) || !elementName(m.artist) || !(PLAYBACK_STATES as readonly unknown[]).includes(m.status)) return null;
+  return { done: body.done, now: { app: m.app, title: m.title, artist: m.artist, status: m.status as PlaybackState } };
+}
+
 export function parsePoint(body: Record<string, unknown>): Point | null {
   return isCoord(body.x) && isCoord(body.y) ? { x: body.x, y: body.y } : null;
 }
@@ -413,7 +452,9 @@ export type ControlRequest =
   | { cmd: "recycle"; path: string }
   | { cmd: "move"; from: string; to: string }
   | { cmd: "media"; key: MediaKey }
-  | { cmd: "power"; op: PowerOp };
+  | { cmd: "power"; op: PowerOp }
+  | { cmd: "radio"; kind: RadioKind; on: boolean | null }
+  | { cmd: "smtc"; op: MediaSessionOp };
 
 /** The line the helper reads for a request. Throws RangeError for anything that is not a valid argument. */
 export function controlRequestLine(id: number, req: ControlRequest): string {
@@ -479,6 +520,13 @@ export function controlRequestLine(id: number, req: ControlRequest): string {
     case "power":
       if (!(POWER_OPS as readonly string[]).includes(req.op)) throw new RangeError("control helper: not a power operation");
       return `${id} power ${req.op}`;
+    case "radio":
+      if (!(RADIO_KINDS as readonly string[]).includes(req.kind)) throw new RangeError("control helper: not a radio");
+      if (req.on !== null && typeof req.on !== "boolean") throw new RangeError("control helper: a radio is on or off");
+      return `${id} radio ${req.kind} ${req.on === null ? "-" : req.on ? "on" : "off"}`;
+    case "smtc":
+      if (!(MEDIA_SESSION_OPS as readonly string[]).includes(req.op)) throw new RangeError("control helper: not a media session command");
+      return `${id} smtc ${req.op}`;
   }
 }
 
@@ -596,6 +644,25 @@ export class ControlHelper implements ControlHelperPort {
   /** Locks the session, or puts the PC to sleep half a second after answering (so the answer gets out first). */
   power(op: PowerOp): Promise<InputReply> {
     return this.input({ cmd: "power", op });
+  }
+
+  /**
+   * Switches (on) or reads (null) the PC's first radio of that kind, and answers its state read back after the change.
+   * "blocked": Windows refused (radio access off in Privacy settings, or the switch failed).
+   */
+  radio(kind: RadioKind, on: boolean | null): Promise<RadioReply> {
+    return this.ask({ cmd: "radio", kind, on }, this.timeouts.scanTimeoutMs).then(
+      (body): RadioReply => {
+        const read = parseRadio(body.radio);
+        return read === undefined ? this.client.invalid() : { ok: true, on: read };
+      },
+      (err: unknown): RadioReply => this.refusal(err),
+    );
+  }
+
+  /** Plays, pauses or skips in the current media session (or only reads it), then answers what it shows. */
+  mediaSession(op: MediaSessionOp): Promise<MediaSessionReply> {
+    return this.ask({ cmd: "smtc", op }, this.timeouts.scanTimeoutMs).then((body) => parseMediaSession(body) ?? this.client.invalid());
   }
 
   windowOp(hwnd: number, op: "close" | "minimize" | "maximize" | "restore"): Promise<InputReply> {

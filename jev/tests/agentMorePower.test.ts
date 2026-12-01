@@ -2,12 +2,12 @@ import { describe, expect, it } from "vitest";
 import { confirmText, describeCall, resultPill, workingText } from "../src/core/agent/describe";
 import { routeTools } from "../src/core/agent/router";
 import { needsConfirm, toolByName } from "../src/core/agent/tools";
-import { moreSetup, tryCall } from "./agentMoreSetup";
+import { moreSetup, tryCall, NO_RADIO_OR_MEDIA } from "./agentMoreSetup";
 
 function power(ok = true) {
   const asked: string[] = [];
   const setup = moreSetup({
-    helper: { windows: async () => [], move: async () => ({ ok: false, reason: "blocked" }), media: async () => ({ ok: true }), power: async (a) => (asked.push(`helper:${a}`), ok ? { ok: true } : { ok: false, reason: "blocked" }) },
+    helper: { ...NO_RADIO_OR_MEDIA, windows: async () => [], move: async () => ({ ok: false, reason: "blocked" }), media: async () => ({ ok: true }), power: async (a) => (asked.push(`helper:${a}`), ok ? { ok: true } : { ok: false, reason: "blocked" }) },
     shutdown: async (restart) => (asked.push(restart ? "shutdown:restart" : "shutdown:off"), ok),
   });
   return { ...setup, asked };

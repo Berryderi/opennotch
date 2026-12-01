@@ -10,7 +10,7 @@ import { routeTools } from "../src/core/agent/router";
 import { CLOUD_ONLY_TOOLS, TOOLS, toolByName } from "../src/core/agent/tools";
 import type { WindowInfo } from "../src/core/control/helper";
 import type { ScreenInfo } from "../src/core/control/screens";
-import { moreSetup } from "./agentMoreSetup";
+import { moreSetup, NO_RADIO_OR_MEDIA } from "./agentMoreSetup";
 
 const SCREENS: ScreenInfo[] = [
   { number: 1, id: 11, primary: true, bounds: { x: 0, y: 0, w: 1920, h: 1080 }, work: { x: 0, y: 0, w: 1920, h: 1040 } },
@@ -25,7 +25,7 @@ function look(opts: { cloud?: boolean; windows?: WindowInfo[]; picture?: typeof 
   const setup = moreSetup({
     screens: () => SCREENS,
     cloudBrainAnswering: () => opts.cloud ?? true,
-    helper: { move: async () => ({ ok: false, reason: "blocked" }), media: async () => ({ ok: true }), power: async () => ({ ok: true }), windows: async () => opts.windows ?? [win({})] },
+    helper: { ...NO_RADIO_OR_MEDIA, move: async () => ({ ok: false, reason: "blocked" }), media: async () => ({ ok: true }), power: async () => ({ ok: true }), windows: async () => opts.windows ?? [win({})] },
     lookAt: async (screen, crop) => (asked.push({ screen: screen.number, crop }), opts.picture === undefined ? PICTURE : opts.picture),
   });
   return { ...setup, asked };

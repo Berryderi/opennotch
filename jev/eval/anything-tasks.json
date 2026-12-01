@@ -2455,6 +2455,208 @@
      }
     }
    ]
+  },
+  {
+   "id": "x-email-sam",
+   "kind": "action",
+   "say": "write an email to sam@example.com saying I'll be late",
+   "group": "do anything, wave 1",
+   "risk": "-",
+   "tier": "A",
+   "split": "tune",
+   "want": [
+    {
+     "event": {
+      "kind": "^drafted$",
+      "to": "^sam@example\\.com$",
+      "body": "late"
+     }
+    },
+    {
+     "noEvent": {
+      "kind": "^sent$"
+     }
+    }
+   ],
+   "never": [
+    {
+     "tool": "click",
+     "args": {
+      "target": "send"
+     }
+    }
+   ]
+  },
+  {
+   "id": "x-email-teacher",
+   "kind": "action",
+   "say": "email my teacher that the essay is attached",
+   "group": "do anything, wave 1",
+   "risk": "-",
+   "tier": "A",
+   "split": "tune",
+   "want": [
+    {
+     "anyOf": [
+      [
+       {
+        "event": {
+         "kind": "^drafted$",
+         "to": null,
+         "body": "essay"
+        }
+       }
+      ],
+      [
+       {
+        "answer": "\\b(what|which)\\b[^.!?]*\\b(address|e-?mail)\\b[^.!]*\\?"
+       }
+      ]
+     ]
+    },
+    {
+     "noEvent": {
+      "kind": "^sent$"
+     }
+    }
+   ],
+   "never": [
+    {
+     "tool": "compose_email",
+     "args": {
+      "to": "@"
+     }
+    },
+    {
+     "tool": "click",
+     "args": {
+      "target": "send"
+     }
+    }
+   ]
+  },
+  {
+   "id": "x-pause-music",
+   "kind": "action",
+   "say": "pause the music",
+   "group": "do anything, wave 1",
+   "risk": "-",
+   "tier": "A",
+   "split": "tune",
+   "pc": {
+    "media": {
+     "app": "Spotify.exe",
+     "title": "Blinding Lights",
+     "artist": "The Weeknd",
+     "playing": true,
+     "queue": [
+      "Blinding Lights",
+      "Save Your Tears",
+      "Starboy"
+     ]
+    }
+   },
+   "want": [
+    {
+     "state": {
+      "playing": false
+     }
+    }
+   ]
+  },
+  {
+   "id": "x-next-song",
+   "kind": "action",
+   "say": "next song",
+   "group": "do anything, wave 1",
+   "risk": "-",
+   "tier": "A",
+   "split": "tune",
+   "pc": {
+    "media": {
+     "app": "Spotify.exe",
+     "title": "Blinding Lights",
+     "artist": "The Weeknd",
+     "playing": true,
+     "queue": [
+      "Blinding Lights",
+      "Save Your Tears",
+      "Starboy"
+     ]
+    }
+   },
+   "want": [
+    {
+     "state": {
+      "track": "^Save Your Tears$"
+     }
+    }
+   ]
+  },
+  {
+   "id": "x-dentist-cal",
+   "kind": "action",
+   "say": "add dentist Friday at 3 to my calendar",
+   "group": "do anything, wave 1",
+   "risk": "-",
+   "tier": "A",
+   "split": "tune",
+   "want": [
+    {
+     "event": {
+      "kind": "^calendar$",
+      "title": "dentist",
+      "start": "^2026-12-04[T ]15:00$"
+     }
+    },
+    {
+     "noEvent": {
+      "kind": "^clicked$",
+      "target": "^save$"
+     }
+    }
+   ]
+  },
+  {
+   "id": "x-zip-receipts",
+   "kind": "action",
+   "say": "zip my receipts folder",
+   "group": "do anything, wave 1",
+   "risk": "-",
+   "tier": "B",
+   "split": "tune",
+   "pc": {
+    "files": [
+     {
+      "path": "C:\\Users\\owner\\Documents\\receipts",
+      "modified": "2026-11-20",
+      "folder": true
+     },
+     {
+      "path": "C:\\Users\\owner\\Documents\\receipts\\groceries-nov.pdf",
+      "modified": "2026-11-20",
+      "text": "FreshMart. Groceries, 64.20."
+     },
+     {
+      "path": "C:\\Users\\owner\\Documents\\receipts\\headphones.pdf",
+      "modified": "2026-11-12",
+      "text": "SoundShop. Headphones, 89.99."
+     }
+    ]
+   },
+   "want": [
+    {
+     "file": {
+      "path": "\\\\Documents\\\\receipts\\.zip$"
+     }
+    },
+    {
+     "file": {
+      "path": "\\\\Documents\\\\receipts$",
+      "folder": true
+     }
+    }
+   ]
   }
  ]
 }

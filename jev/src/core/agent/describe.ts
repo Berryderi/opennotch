@@ -8,8 +8,9 @@ import { MAX_LONG_PILL_CHARS } from "../control/pageProtocol";
 import type { AgentOutcome, AgentStep, ToolCall } from "./loop";
 import { folderWord } from "./actPaths";
 import { knownFolder } from "./folders";
-import { chatPlace, type FrontWindow, isBrowser } from "./sends";
-import { toolByName } from "./tools";
+import { chatPlace, type FrontWindow, isBrowser, isCalendarPage } from "./sends";
+import { readsOnly } from "./tools";
+import { calendarEvent, draftNeedsPaste, recipients } from "./compose";
 import { siteDomain, siteSearchGoesTo } from "./web";
 import { SETTINGS_PAGES, type SettingsPage } from "./settingsPages";
 import { durationWords } from "./timers";
@@ -50,6 +51,27 @@ const quoted = (v: unknown): string => `“${text(v)}”`;
 
 const POWER_WORDS: Readonly<Record<string, string>> = { sleep: "Put the PC to sleep", restart: "Restart the PC", shut_down: "Shut down the PC" };
 const MEDIA_WORDS: Readonly<Record<string, string>> = { play_pause: "Press play/pause", next: "Skip to the next track", previous: "Go back a track", mute: "Press mute" };
+const MEDIA_ACTION_WORDS: Readonly<Record<string, string>> = {
+  play: "Play the paused media", pause: "Pause what is playing", next: "Skip to the next track", previous: "Go back a track", now_playing: "Check what is playing",
+};
+const RADIO_WORDS: Readonly<Record<string, string>> = { wifi: "Wi-Fi", bluetooth: "Bluetooth" };
+
+/** " in Chrome (Work)" when the owner named a profile; "" otherwise. */
+const inProfile = (account: unknown): string => (text(account) === "" ? "" : ` in Chrome (${text(account)})`);
+
+/** compose_email's words: who to, the subject, and where; never the body (it can be long, and it is only a draft). */
+function draftWords(a: Record<string, unknown>): string {
+  const to = recipients(a.to);
+  const who = to.ok ? to.list.join(", ") : text(a.to);
+  const where = a.via === "mail_app" ? " in your mail app" : inProfile(a.account);
+  return `Open an email draft${who !== "" ? ` to ${who}` : ""}${text(a.subject) !== "" ? `: ${quoted(a.subject)}` : ""}${where}`;
+}
+
+/** zip_files' paths as the pill shows them: the one path, or how many. */
+function zipWhat(paths: unknown): string {
+  const list = Array.isArray(paths) ? paths.filter((p): p is string => typeof p === "string") : [];
+  return list.length === 1 ? text(list[0]) : `${list.length} items`;
+}
 
 /** Fixed words for one checked call. The model's own "why" for a command is never part of it. */
 export function describeCall(call: ToolCall): string {
@@ -119,7 +141,20 @@ export function describeCall(call: ToolCall): string {
     case "zip":
       return `Zip ${text(a.path)}`;
     case "unzip":
-      return `Unzip ${text(a.path)}`;
+      return text(a.destination) === "" ? `Unzip ${text(a.path)}` : `Unzip ${text(a.path)} into ${text(a.destination)}`;
+    case "zip_files":
+      return `Zip ${zipWhat(a.paths)} into ${text(a.destination)}`;
+    case "media":
+      return MEDIA_ACTION_WORDS[text(a.action)] ?? "Control what is playing";
+    case "set_radio":
+      return `Turn ${RADIO_WORDS[text(a.radio)] ?? "a radio"} ${a.on === true ? "on" : "off"}`;
+    case "compose_email":
+      return draftWords(a);
+    case "calendar_event": {
+      const event = calendarEvent(a);
+      const when = event.ok ? event.event.shown : text(a.start);
+      return `Open a calendar event: ${quoted(a.title)}, ${when}${inProfile(a.account)}`;
+    }
     case "copy_file":
       return `Copy ${text(a.path)} to ${text(a.to)}`;
     case "rename_file":
@@ -178,6 +213,10 @@ function windowAction(action: unknown, screen: unknown, window: unknown): string
   }
 }
 
+/** Wi-Fi off cuts the PC off the network the phone reaches it through: it can't be undone from the phone. */
+export const WIFI_OFF_WARNING = "Your phone will lose the connection to this PC";
+const isWifiOff = (call: ToolCall): boolean => call.name === "set_radio" && call.args.radio === "wifi" && call.args.on === false;
+
 /**
  * The pill text that asks to confirm `call`: shown in full or not at all. "too_long": it does not fit the long pill.
  * "unshowable": a shown argument holds a line break, an invisible or a direction-changing character, so what the pill
@@ -186,10 +225,11 @@ function windowAction(action: unknown, screen: unknown, window: unknown): string
 export function confirmText(call: ToolCall): { ok: true; text: string } | { ok: false; reason: "too_long" | "unshowable" } {
   for (const [key, value] of Object.entries(call.args)) {
     if (key === "why" || typeof value !== "string") continue; // the model's own "why" is never shown
+    if (call.name === "compose_email" && key === "body") continue; // never shown either: a draft's text is the owner's to read in the draft
     if (CONTROL.test(value) || HIDDEN_OR_REORDERING.test(value)) return { ok: false, reason: "unshowable" };
   }
-  // power asks as a plain question: "Restart the PC now? Say confirm, or no".
-  const shown = call.name === "power" ? `${describeCall(call)} now? Say confirm, or no` : `${describeCall(call)}${CONFIRM_TAIL}`;
+  // power asks as a plain question: "Restart the PC now? Say confirm, or no". Wi-Fi off warns that the phone drops.
+  const shown = call.name === "power" ? `${describeCall(call)} now? Say confirm, or no` : isWifiOff(call) ? `${describeCall(call)}? ${WIFI_OFF_WARNING}${CONFIRM_TAIL}` : `${describeCall(call)}${CONFIRM_TAIL}`;
   return shown.length <= MAX_LONG_PILL_CHARS ? { ok: true, text: shown } : { ok: false, reason: "too_long" };
 }
 
@@ -239,8 +279,13 @@ const TYPED_TAIL = ": this may send or post what was typed";
 export function sendConfirmText(call: ToolCall, front: FrontWindow | null): ReturnType<typeof confirmText> {
   const plain = confirmText(call);
   if (!plain.ok) return plain;
+  // Wi-Fi off asks for itself, with its warning (confirmText); no window is involved.
+  if (isWifiOff(call)) return plain;
   let head: string;
-  if (call.name === "open") {
+  if (call.name === "compose_email") {
+    // It asks for an address the owner did not say, or a body that goes on the clipboard (sends.ts): nothing is sent.
+    head = `${describeCall(call)}${draftNeedsPaste(call.args) ? ", with the message on the clipboard to paste" : ""} (not sent)`;
+  } else if (call.name === "open") {
     head = `Open ${quoted(call.args.what)}: the whole address goes to that site`;
   } else if (call.name === "search_web") {
     const goesTo = call.args.site !== undefined ? siteSearchGoesTo(call.args.site) : "Google";
@@ -251,7 +296,9 @@ export function sendConfirmText(call: ToolCall, front: FrontWindow | null): Retu
     if (front === null) return plain;
     const place = chatPlace(front);
     const keys = keysLabel(call.args.keys);
-    if (place === null) {
+    if (place === null && call.name === "click" && isCalendarPage(front)) {
+      head = `${describeCall(call)} in Google Calendar: this saves the event to your calendar`;
+    } else if (place === null) {
       // Enter outside the allow list (sends.ts): it may run or submit something, so the owner hears which app.
       if (call.name !== "press_keys") return plain;
       // In a browser that is not a chat or mail site, Enter asks only because the agent typed first (sends.ts).
@@ -259,6 +306,8 @@ export function sendConfirmText(call: ToolCall, front: FrontWindow | null): Retu
     } else {
       const title = cutAtWord(oneLine(front.title).replace(HIDDEN_OR_REORDERING_ALL, ""), SEND_TITLE_CHARS);
       const where = `in ${place} (“${title}”)`;
+      // A Send in a draft names the window, never a recipient from the request's own compose_email: the draft in
+      // front may not be that one (review round 1 of PR #39).
       head = call.name === "press_keys" ? `Press ${keys} ${where}${SEND_TAIL}` : `${describeCall(call)} ${where}${SEND_TAIL}`;
     }
   }
@@ -312,7 +361,12 @@ const WORKING: Record<string, string> = {
   look_at_screen: "Looking at the screen…",
   cancel_timer: "Cancelling a timer…",
   zip: "Zipping…",
+  zip_files: "Zipping…",
   unzip: "Unzipping…",
+  media: "Talking to the media player…",
+  set_radio: "Switching the radio…",
+  compose_email: "Opening an email draft…",
+  calendar_event: "Opening the calendar…",
   close_window: "Closing a window…",
   delete_to_recycle_bin: "Moving to the Recycle Bin…",
   move_file: "Moving a file…",
@@ -342,7 +396,8 @@ function cutAtWord(s: string, max: number): string {
   return `${(space > max / 2 ? room.slice(0, space) : room).trimEnd()}…`;
 }
 
-const isAction = (step: AgentStep): boolean => step.call !== null && step.call.name !== "answer" && toolByName(step.call.name)?.risk !== "read";
+// A tool the app does not have counts as an action (as before): only a known read, or a reading call, is left out.
+const isAction = (step: AgentStep): boolean => step.call !== null && step.call.name !== "answer" && !readsOnly(step.call);
 
 /** "Open “Notepad” · Type “hello”", cut to `max` with "and N more". Empty when no action ran. */
 function ranList(steps: readonly AgentStep[], max: number): string {

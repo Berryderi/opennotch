@@ -243,7 +243,7 @@ describe("agent loop: invalid calls are counted, never run", () => {
   });
 
   it("accepts every tool's own minimal valid call", () => {
-    const sample: Record<string, unknown> = { string: "x", integer: 1, boolean: true };
+    const sample: Record<string, unknown> = { string: "x", integer: 1, boolean: true, array: ["x"] };
     for (const t of TOOLS) {
       const args: Record<string, unknown> = {};
       for (const r of t.params.required) {

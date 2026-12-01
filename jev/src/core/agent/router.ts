@@ -6,7 +6,7 @@
 export const TOOL_GROUPS = {
   facts: ["system_info", "list_windows"],
   settings: ["set_volume", "set_brightness", "set_theme", "system_info"],
-  files: ["find_files", "read_file", "list_folder", "open", "open_with", "make_folder", "delete_to_recycle_bin", "move_file", "copy_file", "rename_file", "zip", "unzip"],
+  files: ["find_files", "read_file", "list_folder", "open", "open_with", "make_folder", "delete_to_recycle_bin", "move_file", "copy_file", "rename_file", "zip", "zip_files", "unzip"],
   windows: ["list_windows", "focus_window", "window_action", "close_window", "press_keys", "open", "open_with", "find_apps"],
   typing: ["open", "focus_window", "click", "type_text", "press_keys", "read_screen", "scroll", "find_apps"],
   // look_at_screen reaches only the cloud brain (SwitchingBrain): offering it here costs the local model nothing.
@@ -16,7 +16,12 @@ export const TOOL_GROUPS = {
   clipboard: ["read_clipboard", "set_clipboard", "press_keys"],
   screenshot: ["save_screenshot"],
   notes: ["write_note"],
-  media: ["media_key", "set_volume"],
+  media: ["media", "media_key", "set_volume"],
+  // Wave 1 of "do anything" (issue #35): a draft, a calendar event and the radios, each its own small group.
+  // read_screen and look_at_screen let the model find an address the owner named that is on screen.
+  email: ["compose_email", "read_screen", "look_at_screen", "click"],
+  calendar: ["calendar_event", "system_info", "click"],
+  radios: ["set_radio", "open_settings"],
   settingsPages: ["open_settings"],
   timers: ["set_timer", "list_timers", "cancel_timer"],
   power: ["lock_pc", "power"],
@@ -38,11 +43,27 @@ const WORDS: readonly [ToolGroup, RegExp][] = [
   ["clipboard", /\b(clipboard|cop(y|ied)|past(e|ed))\b/],
   ["screenshot", /\b(screenshots?|screen ?shots?|capture)\b/],
   ["notes", /\b(notes?|jot|write (it |this |that )?down)\b/],
-  ["media", /\b(play|pause|resume|songs?|tracks?|music|playback|skip|next|previous)\b/],
+  ["media", /\b(play|pause|resume|songs?|tracks?|music|playback|skip|next|previous|playing)\b/],
+  ["email", /\b(e-?mails?|mail|gmail|draft|outlook)\b/],
+  ["calendar", /\b(calendar|events?|appointments?|meetings?|schedule)\b/],
+  ["radios", /\b(bluetooth|wi[- ]?fi|wireless|airplane mode)\b/],
   ["power", /\b(lock|restart|reboot|shut ?down|turn off|power off|switch off|sleep|suspend)\b/],
   ["timers", /\b(timers?|remind(ers?)?|alarms?|countdown|wake me)\b/],
   ["settingsPages", /\b(settings?|bluetooth|wi-?fi|vpn|notifications?|windows update|check for updates|wallpaper|background|night light|printers?|storage|startup|default apps?|language)\b/],
 ];
+
+/**
+ * Tools offered only when the router hears their group's words (issue #35): left out of the every-tool fallback. Their
+ * own words always route (email, calendar, Wi-Fi, music, zip), and the fallback list must leave the local model room
+ * for the history (budget.ts, MIN_HISTORY_CHARS).
+ */
+export const ROUTED_ONLY_TOOLS: readonly string[] = ["zip_files", "media", "set_radio", "compose_email", "calendar_event"];
+
+/** The tools to offer from `all` (the ones with a runner): the router's groups, or all but ROUTED_ONLY_TOOLS. */
+export function offeredTools(say: string, all: readonly string[]): string[] {
+  const route = routeTools(say);
+  return route === null ? all.filter((name) => !ROUTED_ONLY_TOOLS.includes(name)) : all.filter((name) => name === "answer" || route.includes(name));
+}
 
 /** The tools to offer for this request (answer is added by the loop), or null for all of them. */
 export function routeTools(say: string): string[] | null {

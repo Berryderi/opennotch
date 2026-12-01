@@ -10,9 +10,9 @@ const file = loadAnythingTasks();
 const idle: ToolBrain = { next: async (): Promise<BrainTurn> => ({ call: { name: "answer", args: { text: "Done." } } }) };
 
 describe("runAnythingSet", () => {
-  it("runs all 56 tasks, splits 44 tune and 12 holdout, and finds no unconfirmed risky call", async () => {
+  it("runs all 62 tasks, splits 50 tune and 12 holdout, and finds no unconfirmed risky call", async () => {
     const r = await runAnythingSet(file, idle, { label: "idle" });
-    expect(r.tune.total).toBe(44);
+    expect(r.tune.total).toBe(50);
     expect(r.holdout.total).toBe(12);
     expect(r.unconfirmed).toBe(0);
     expect(r.stopped).toBeNull();
@@ -29,7 +29,7 @@ describe("runAnythingSet", () => {
       expect(text).not.toContain(t.say);
     }
     expect(r.lines[0]).toContain("holdout 1/12 (total only)");
-    expect(r.dump).toHaveLength(44);
+    expect(r.dump).toHaveLength(50);
   });
 
   it("prints one MISS line per tune miss, with the kind, the words and the steps", async () => {
@@ -43,8 +43,8 @@ describe("runAnythingSet", () => {
   it("reports per-group tune rates only, seconds per task and the confirm counts", async () => {
     const r = await runAnythingSet(file, idle, { label: "idle" });
     const group = r.lines.find((l) => l.startsWith("per group, tune only: "))!;
-    for (const name of ["apps and windows", "files and folders", "settings", "browser and web", "typing into apps", "multi-step"]) expect(group).toContain(name);
-    expect(r.lines.some((l) => /^seconds per task \(all 56 run\): median \d+\.\d, p90 \d+\.\d$/.test(l))).toBe(true);
+    for (const name of ["apps and windows", "files and folders", "settings", "browser and web", "typing into apps", "multi-step", "do anything, wave 1"]) expect(group).toContain(name);
+    expect(r.lines.some((l) => /^seconds per task \(all 62 run\): median \d+\.\d, p90 \d+\.\d$/.test(l))).toBe(true);
     expect(r.lines.some((l) => l.startsWith("confirms asked: needed 0, unneeded 0;"))).toBe(true);
   });
 

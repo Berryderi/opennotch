@@ -178,6 +178,23 @@ export async function zipInto(path: string, name: string, dest: string): Promise
   return writeZip((await sources(path, name)).list, dest);
 }
 
+/**
+ * Packs several files and folders, each under its own name at the top of the archive, into a new archive at `dest`
+ * ("wx": never replacing). The caps count all of them together. The names must differ (the caller checks).
+ */
+export async function zipManyInto(items: readonly { path: string; name: string }[], dest: string): Promise<{ files: number }> {
+  const list: Source[] = [];
+  let bytes = 0;
+  for (const item of items) {
+    const walked = await sources(item.path, item.name);
+    bytes += walked.bytes;
+    if (bytes > MAX_ZIP_BYTES) throw new ZipRefusal(PACK_TOO_BIG);
+    list.push(...walked.list);
+    if (list.length > MAX_ZIP_ENTRIES) throw new ZipRefusal(`That holds more than ${MAX_ZIP_ENTRIES} files and folders: use File Explorer.`);
+  }
+  return writeZip(list, dest);
+}
+
 /** Writes the walked files and folders into a new archive at `dest`; a failure part way removes that archive. */
 export async function writeZip(list: readonly Source[], dest: string): Promise<{ files: number }> {
   const out = await open(dest, "wx");

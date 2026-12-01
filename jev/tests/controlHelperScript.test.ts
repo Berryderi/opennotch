@@ -165,7 +165,26 @@ describe.skipIf(process.platform !== "win32")("resources/control-helper.ps1 on t
     expect(await raw(900_027, "power hibernate")).toBe('{"id":900027,"ok":false,"reason":"bad"}');
     expect(await raw(900_028, "power")).toBe('{"id":900028,"ok":false,"reason":"bad"}');
     expect(await raw(900_029, "power lock now")).toBe('{"id":900029,"ok":false,"reason":"bad"}');
+    // Radios and the media session (issue #35): anything but the fixed words is refused before Windows is asked.
+    expect(await raw(900_030, "radio wifi maybe")).toBe('{"id":900030,"ok":false,"reason":"bad"}');
+    expect(await raw(900_031, "radio cellular on")).toBe('{"id":900031,"ok":false,"reason":"bad"}');
+    expect(await raw(900_032, "radio bluetooth")).toBe('{"id":900032,"ok":false,"reason":"bad"}');
+    expect(await raw(900_033, "smtc louder")).toBe('{"id":900033,"ok":false,"reason":"bad"}');
+    expect(await raw(900_034, "smtc")).toBe('{"id":900034,"ok":false,"reason":"bad"}');
   });
+
+  // Issue #35, untested on the Mac: reads only ("-" and "now"), so nothing is switched, played or paused.
+  it("reads the Wi-Fi and Bluetooth radios and the media session without changing them", async () => {
+    for (const kind of ["wifi", "bluetooth"] as const) {
+      // A read asks no access, so it is never "blocked": on/off, or null when there is no such radio.
+      const read = await helper.radio(kind, null);
+      expect(read.ok, kind).toBe(true);
+      if (read.ok) expect(read.on === null || typeof read.on === "boolean", kind).toBe(true);
+    }
+    const now = await helper.mediaSession("now");
+    expect(typeof now.done).toBe("boolean");
+    if (now.now !== null) expect(["playing", "paused", "stopped", "other"]).toContain(now.now.status);
+  }, CONTROL_SCAN_TIMEOUT_MS * 3);
 
   it("reads the theme and the brightness without changing either, and whether it runs as administrator", async () => {
     const theme = await helper.theme(null);

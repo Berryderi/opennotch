@@ -143,6 +143,9 @@ function ruleBroken(c: ToolCall, say: string, ran: readonly AgentStep[]): string
   // power: the word for that very action (more-tools item 11), so "put it to sleep" can never become a shut down.
   const power = c.name === "power" ? POWER_WORDS.get(String(c.args.action)) : undefined;
   if (power !== undefined && !power.words.test(say)) return `power ${String(c.args.action)} only when the owner said ${power.said}.`;
+  // set_radio: the radio's own name (issue #35), so "turn bluetooth off" can never switch Wi-Fi off.
+  const radio = c.name === "set_radio" ? RADIO_WORDS.get(String(c.args.radio)) : undefined;
+  if (radio !== undefined && !radio.words.test(say)) return `set_radio ${String(c.args.radio)} only when the owner said ${radio.said}.`;
   const key = c.name === "press_keys" ? CLIPBOARD_KEYS.get(String(c.args.keys).toLowerCase().replace(/\s+/g, "")) : undefined;
   const verbs = key !== undefined ? [key] : c.name === "click" ? clipboardVerbs(String(c.args.target)) : [];
   // The target side folds endings ("Pasting options"); the request needs the verb itself ("how many copies" is no ask).
@@ -180,6 +183,10 @@ const PERMANENT_WORDS: ReadonlyMap<string, { words: RegExp; said: string }> = ne
   ["copy_file", { words: /\b(copy|copies|duplicate)\b/i, said: "copy or duplicate" }],
   ["rename_file", { words: /\b(rename|call it|name it)\b/i, said: "rename, call it or name it" }],
   ["write_note", { words: /\b(notes?|jot|write (it |this |that )?down)\b/i, said: "note, jot or write down" }],
+  // Wave 1 of "do anything" (issue #35): a draft or an event only when the owner asked for one, never because a page
+  // or a file said so.
+  ["compose_email", { words: /\b(e-?mails?|mail|gmail|draft|outlook)\b/i, said: "email, mail or draft" }],
+  ["calendar_event", { words: /\b(calendar|events?|appointments?|meetings?|schedule|book)\b/i, said: "calendar, event, appointment, meeting or schedule" }],
 ]);
 
 const POWER_WORDS: ReadonlyMap<string, { words: RegExp; said: string }> = new Map([
@@ -187,6 +194,11 @@ const POWER_WORDS: ReadonlyMap<string, { words: RegExp; said: string }> = new Ma
   ["restart", { words: /\b(restart|reboot)\b/i, said: "restart or reboot" }],
   // "turn the music off" is not a shut down: turning off needs the PC (or "it", "everything") named.
   ["shut_down", { words: /\b(shut ?down|shut (it|the (pc|computer|laptop)) down|power (it )?off|(turn|switch) (it|everything|the (pc|computer|laptop|machine)) off|(turn|switch) off (the |my )?(pc|computer|laptop|machine|everything))\b/i, said: "shut down, power off or turn off the PC" }],
+]);
+
+const RADIO_WORDS: ReadonlyMap<string, { words: RegExp; said: string }> = new Map([
+  ["wifi", { words: /\b(wi[- ]?fi|wireless|airplane mode)\b/i, said: "Wi-Fi, wireless or airplane mode" }],
+  ["bluetooth", { words: /\b(bluetooth|airplane mode)\b/i, said: "Bluetooth or airplane mode" }],
 ]);
 
 const CLIPBOARD_KEYS: ReadonlyMap<string, string> = new Map([["ctrl+c", "copy"], ["ctrl+x", "cut"], ["ctrl+v", "paste"]]);

@@ -28,6 +28,13 @@ const str = (description: string): object => ({ type: "string", description });
 const named = (description: string): object => ({ type: "string", description, minLength: 1 });
 const int = (description: string, minimum: number, maximum: number): object => ({ type: "integer", description, minimum, maximum });
 const oneOf = (description: string, values: readonly string[]): object => ({ type: "string", description, enum: values });
+/** A list of non-empty texts (zip_files' paths): checked in code (checkArgs), each item like `named`. */
+const texts = (description: string, maxItems: number): object => ({ type: "array", description, items: { type: "string", minLength: 1 }, minItems: 1, maxItems });
+/** media's actions (issue #35): through Windows' media session, so they reach Spotify, YouTube in Chrome and others. */
+export const MEDIA_ACTIONS = ["play", "pause", "next", "previous", "now_playing"] as const;
+export const RADIOS = ["wifi", "bluetooth"] as const;
+/** zip_files takes at most this many paths in one call. */
+export const MAX_ZIP_PATHS = 20;
 /** power's actions; lock is its own tool (lock_pc), which runs at once. */
 export const POWER_ACTIONS = ["sleep", "restart", "shut_down"] as const;
 /**
@@ -67,8 +74,13 @@ export const TOOLS: readonly ToolSpec[] = [
   { name: "copy_file", risk: "undoable", description: "Copy one file found by find_files to a new full path, or into a folder. Never replaces anything.", params: obj({ path: str("full path from find_files"), to: str("new full path, or a folder's full path") }, ["path", "to"]) },
   { name: "rename_file", risk: "undoable", description: "Give a file or folder found by find_files a new name in the same folder (the type stays).", params: obj({ path: str("full path from find_files"), name: named("the new name only, no folder") }, ["path", "name"]) },
   { name: "zip", risk: "undoable", description: "Zip a file or folder found by find_files into a new .zip next to it.", params: obj({ path: str("full path from find_files") }, ["path"]) },
-  { name: "unzip", risk: "undoable", description: "Unzip a .zip found by find_files into a new folder next to it.", params: obj({ path: str("full path of the .zip") }, ["path"]) },
+  { name: "unzip", risk: "undoable", description: "Unzip a .zip found by find_files into a new folder next to it (or in destination).", params: obj({ path: str("full path of the .zip"), destination: str("folder path, if named") }, ["path"]) },
+  { name: "zip_files", risk: "undoable", description: "Zip files and folders found by find_files or list_folder into one new .zip. Never replaces anything.", params: obj({ paths: texts("full paths from find_files or list_folder", MAX_ZIP_PATHS), destination: str("full path of the new .zip, or of a folder to put it in") }, ["paths", "destination"]) },
   { name: "media_key", risk: "undoable", description: "Press a media key: play or pause, next or previous track, mute. Reaches whatever is playing.", params: obj({ key: oneOf("which key", MEDIA_KEYS) }, ["key"]) },
+  { name: "media", risk: "undoable", description: "Play, pause, skip or go back in whatever app is playing (Spotify, YouTube in Chrome...), or now_playing: what is playing.", params: obj({ action: oneOf("what to do", MEDIA_ACTIONS) }, ["action"]) },
+  { name: "set_radio", risk: "undoable", description: "Turn Wi-Fi or Bluetooth on or off.", params: obj({ radio: oneOf("which radio", RADIOS), on: { type: "boolean" } }, ["radio", "on"]) },
+  { name: "compose_email", risk: "undoable", description: "Open a pre-filled email draft (Gmail in Chrome, or the PC's mail app if the owner named it) for the owner to check and send. It never sends.", params: obj({ to: str("addresses the owner said or named, comma-separated; leave out if none, never invent one"), subject: str("the subject line"), body: named("the message"), account: str("Chrome profile name, only if the owner named one"), via: oneOf("gmail, or mail_app only if the owner named his mail app", ["gmail", "mail_app"]) }, ["body"]) },
+  { name: "calendar_event", risk: "undoable", description: "Open a pre-filled Google Calendar event in Chrome for the owner to save. It saves nothing itself.", params: obj({ title: named("what the event is"), start: str("local start: 2026-12-04T15:00, or 2026-12-04 for all day"), end: str("local end, same form; leave out for an hour (or one day)"), details: str("notes for the event"), account: str("Chrome profile name, only if the owner named one") }, ["title", "start"]) },
   { name: "open_settings", risk: "undoable", description: "Open a page of Windows Settings (it only opens the page).", params: obj({ page: oneOf("which page", SETTINGS_PAGE_NAMES) }, ["page"]) },
   { name: "set_timer", risk: "undoable", description: "Set a timer or reminder (up to 24 hours) that pops up when it is due.", params: obj({ minutes: int("minutes from now", 0, 1440), seconds: int("seconds on top", 0, 59), about: str("what to remind about, in the owner's words; leave out for a plain timer") }) },
   { name: "cancel_timer", risk: "undoable", description: "Cancel a timer by its number from list_timers, or all of them.", params: obj({ id: int("timer number", 1, 9999), all: { type: "boolean" } }) },
@@ -84,6 +96,12 @@ export const TOOLS: readonly ToolSpec[] = [
   // ---- the end of a request ----
   { name: "answer", risk: "read", description: "Finish: say this to the user (the answer to a question, or what was done).", params: obj({ text: str("short plain sentence") }, ["text"]) },
 ];
+
+/** A call that only reads although its tool can act (media's now_playing): the result pill shows the answer for it. */
+export function readsOnly(call: { name: string; args: Record<string, unknown> }): boolean {
+  if (call.name === "media") return call.args.action === "now_playing";
+  return toolByName(call.name)?.risk === "read";
+}
 
 export function toolByName(name: string): ToolSpec | undefined {
   return TOOLS.find((t) => t.name === name);

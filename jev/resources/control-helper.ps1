@@ -30,6 +30,11 @@
 #                                      plays, so no window is checked); nothing else goes by this command
 #   <id> power lock|sleep              lock the session (LockWorkStation), or sleep (SetSuspendState, never hibernate)
 #                                      half a second after answering; restart and shut down are not this helper's
+#   <id> radio wifi|bluetooth on|off|-   switch (or with "-" only read) the first radio of that kind through
+#                                      Windows.Devices.Radios; answers its state read back, null when there is none
+#   <id> smtc play|pause|next|previous|now   ask Windows' current media session (SMTC: Spotify, a browser tab...)
+#                                      to play, pause or skip ("now" only reads); answers whether it took the command
+#                                      and the session's app, title, artist and state (null when nothing plays)
 # Coordinates are physical pixels on the virtual desktop. Unlike the old gaze-cursor.ps1 (removed), this helper returns element names,
 # window titles and process names (each cut to 80 characters) so the launcher can find what the user named. They
 # stay in the launcher's memory. Every string in a reply is escaped to ASCII (\uXXXX outside 0x20-0x7E).
@@ -316,6 +321,8 @@ public static class ControlHelper {
       case "setvolume":
       case "brightness":
       case "theme":
+      case "radio":
+      case "smtc":
       case "scan": Lookups.Add(a); return;
       case "type":
       case "keys":
@@ -381,6 +388,8 @@ public static class ControlHelper {
           case "setvolume": return SetVolume(ids, a);
           case "brightness": return Brightness(ids, a);
           case "theme": return Theme(ids, a);
+          case "radio": return Radio(ids, a);
+          case "smtc": return Smtc(ids, a);
           default: return Scan(ids, a, cache, wanted);
         }
       }));
@@ -781,6 +790,111 @@ public static class ControlHelper {
       }
       return OkWith(id, "theme", json);
     }
+  }
+
+  // ---------- WinRT: radios and the media session (issue #35) ----------
+
+  // Windows PowerShell's compiler can't reference WinRT metadata, so the WinRT types are found by name
+  // (ContentType=WindowsRuntime, as PowerShell itself does) and called through reflection. Each async call is waited
+  // for through System.Runtime.WindowsRuntime's AsTask, never longer than WINRT_TIMEOUT_MS.
+  const int WINRT_TIMEOUT_MS = 5000;
+  // A radio's state shows a moment after the switch; it is read back for up to this long.
+  const int RADIO_SETTLE_MS = 1500;
+  const int RADIO_POLL_MS = 100;
+  // After a skip, the session shows the new track a moment later.
+  const int MEDIA_SETTLE_MS = 400;
+  // Types in full here and below (System.Type, System.Reflection.*): this class has its own Type() method (typing),
+  // which hides the CLR's Type, and the file's usings stay as they were so no new name can clash with old code.
+  static System.Reflection.MethodInfo asTaskOperation;
+
+  static System.Type WinRt(string name, string assembly) {
+    System.Type t = System.Type.GetType(name + ", " + assembly + ", ContentType=WindowsRuntime", false);
+    if (t == null) throw new NotSupportedException();
+    return t;
+  }
+
+  // Waits for an IAsyncOperation<result> and answers its result.
+  static object Await(object operation, System.Type result) {
+    if (operation == null) throw new NotSupportedException();
+    if (asTaskOperation == null) {
+      System.Reflection.Assembly runtime = System.Reflection.Assembly.Load("System.Runtime.WindowsRuntime, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089");
+      foreach (System.Reflection.MethodInfo m in runtime.GetType("System.WindowsRuntimeSystemExtensions", true).GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)) {
+        System.Reflection.ParameterInfo[] p = m.GetParameters();
+        if (m.Name == "AsTask" && m.IsGenericMethodDefinition && p.Length == 1 && p[0].ParameterType.Name == "IAsyncOperation`1") { asTaskOperation = m; break; }
+      }
+      if (asTaskOperation == null) throw new NotSupportedException();
+    }
+    System.Threading.Tasks.Task task = (System.Threading.Tasks.Task)asTaskOperation.MakeGenericMethod(result).Invoke(null, new object[] { operation });
+    if (!task.Wait(WINRT_TIMEOUT_MS)) throw new TimeoutException();
+    return task.GetType().GetProperty("Result").GetValue(task, null);
+  }
+
+  static object Get(System.Type t, object o, string property) { return t.GetProperty(property).GetValue(o, null); }
+
+  // "radio wifi|bluetooth on|off|-": the PC's first radio of that kind, switched (or with "-" only read), then its
+  // state read back: {"on":true|false}, or null when the PC has none. "blocked" when Windows refuses access (radio
+  // control is off in Privacy settings) or the switch; a read ("-") asks no access.
+  static string Radio(string id, string[] a) {
+    if (a.Length != 4 || (a[2] != "wifi" && a[2] != "bluetooth") || (a[3] != "on" && a[3] != "off" && a[3] != "-")) return Fail(id, "bad");
+    System.Type radioType = WinRt("Windows.Devices.Radios.Radio", "Windows.System.Devices");
+    System.Type accessType = WinRt("Windows.Devices.Radios.RadioAccessStatus", "Windows.System.Devices");
+    System.Type stateType = WinRt("Windows.Devices.Radios.RadioState", "Windows.System.Devices");
+    // Access is asked only to switch: Windows lets apps list radios and read their state without it.
+    if (a[3] != "-" && Await(radioType.GetMethod("RequestAccessAsync").Invoke(null, null), accessType).ToString() != "Allowed") return Fail(id, "blocked");
+    System.Type listType = typeof(IReadOnlyList<>).MakeGenericType(radioType);
+    System.Collections.IEnumerable radios = (System.Collections.IEnumerable)Await(radioType.GetMethod("GetRadiosAsync").Invoke(null, null), listType);
+    string kind = a[2] == "wifi" ? "WiFi" : "Bluetooth";
+    foreach (object radio in radios) {
+      if (Get(radioType, radio, "Kind").ToString() != kind) continue;
+      if (a[3] != "-") {
+        string want = a[3] == "on" ? "On" : "Off";
+        object asked = Await(radioType.GetMethod("SetStateAsync").Invoke(radio, new object[] { Enum.Parse(stateType, want) }), accessType);
+        if (asked.ToString() != "Allowed") return Fail(id, "blocked");
+        for (int waited = 0; waited < RADIO_SETTLE_MS && Get(radioType, radio, "State").ToString() != want; waited += RADIO_POLL_MS) Thread.Sleep(RADIO_POLL_MS);
+      }
+      return OkWith(id, "radio", "{\"on\":" + Bool(Get(radioType, radio, "State").ToString() == "On") + "}");
+    }
+    return OkWith(id, "radio", "null");
+  }
+
+  // "smtc play|pause|next|previous|now": the current media session (GlobalSystemMediaTransportControlsSessionManager),
+  // asked to play, pause or skip ("now" only reads), then {"done":bool,"media":{app,title,artist,status}} with the
+  // session's own strings Quote()d, or "media":null when no app shares a session.
+  static string Smtc(string id, string[] a) {
+    if (a.Length != 3) return Fail(id, "bad");
+    string method;
+    switch (a[2]) {
+      case "play": method = "TryPlayAsync"; break;
+      case "pause": method = "TryPauseAsync"; break;
+      case "next": method = "TrySkipNextAsync"; break;
+      case "previous": method = "TrySkipPreviousAsync"; break;
+      case "now": method = null; break;
+      default: return Fail(id, "bad");
+    }
+    const string NS = "Windows.Media.Control.";
+    const string ASM = "Windows.Media.Control";
+    System.Type managerType = WinRt(NS + "GlobalSystemMediaTransportControlsSessionManager", ASM);
+    System.Type sessionType = WinRt(NS + "GlobalSystemMediaTransportControlsSession", ASM);
+    System.Type propsType = WinRt(NS + "GlobalSystemMediaTransportControlsSessionMediaProperties", ASM);
+    System.Type infoType = WinRt(NS + "GlobalSystemMediaTransportControlsSessionPlaybackInfo", ASM);
+    object manager = Await(managerType.GetMethod("RequestAsync").Invoke(null, null), managerType);
+    object session = managerType.GetMethod("GetCurrentSession").Invoke(manager, null);
+    string head = "{\"id\":" + id + ",\"ok\":true,\"done\":";
+    if (session == null) return head + "false,\"media\":null}";
+    bool done = true;
+    if (method != null) {
+      done = (bool)Await(sessionType.GetMethod(method).Invoke(session, null), typeof(bool));
+      if (done) Thread.Sleep(MEDIA_SETTLE_MS);
+    }
+    object props = Await(sessionType.GetMethod("TryGetMediaPropertiesAsync").Invoke(session, null), propsType);
+    string title = props == null ? "" : (string)Get(propsType, props, "Title");
+    string artist = props == null ? "" : (string)Get(propsType, props, "Artist");
+    string app = (string)Get(sessionType, session, "SourceAppUserModelId");
+    object info = sessionType.GetMethod("GetPlaybackInfo").Invoke(session, null);
+    string status = info == null ? "" : Get(infoType, info, "PlaybackStatus").ToString();
+    string state = status == "Playing" ? "playing" : status == "Paused" ? "paused" : status == "Stopped" ? "stopped" : "other";
+    return head + Bool(done) + ",\"media\":{\"app\":" + Quote(app) + ",\"title\":" + Quote(title, MAX_NAME) + ",\"artist\":" + Quote(artist, MAX_NAME) +
+      ",\"status\":\"" + state + "\"}}";
   }
 
   static string ModeJson(object value) { return value is int && (int)value == 0 ? "\"dark\"" : "\"light\""; }

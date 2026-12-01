@@ -6,6 +6,7 @@ import { isRiskyName } from "../control/safety";
 import type { ToolCall } from "./loop";
 import { webNeedsConfirm } from "./web";
 import { typedPlaceholder, typedTextFromUtterance } from "../control/text";
+import { addressesNotSaid, draftNeedsPaste, recipients } from "./compose";
 
 export interface FrontWindow {
   process: string;
@@ -89,6 +90,14 @@ export function chatPlace(front: FrontWindow | null): string | null {
 
 const isChatWindow = (front: FrontWindow | null): boolean => chatPlace(front) !== null;
 
+/** Google Calendar in a browser tab (calendar_event's page): its Save adds the event to the owner's calendar. */
+export function isCalendarPage(front: FrontWindow | null): boolean {
+  return front !== null && isBrowser(front) && /\bgoogle calendar\b/i.test(front.title);
+}
+
+/** A click on Save (or Done, Add) on Google Calendar's event page: it saves what calendar_event filled in. */
+const SAVE_WORDS = /\b(save|done|add)\b/i;
+
 /**
  * open of a web address waits unless it is a bare http(s) site the owner named ("open github.com"). Any path, query,
  * fragment, port or user part, any other scheme (mailto:, file:, javascript:), or a site the owner did not say asks:
@@ -125,7 +134,16 @@ export function sendNeedsConfirm(call: ToolCall, front: FrontWindow | null, say:
     const keys = arg("keys").toLowerCase().replace(/\s+/g, "");
     return (SEND_KEYS.has(keys) && isChatWindow(front)) || enterNeedsConfirm(keys, front, earlier);
   }
-  // The model's words for the target: send, submit, post (and the other risky words) anywhere in them.
-  if (call.name === "click") return isRiskyName(arg("target")) && isChatWindow(front);
+  // Wi-Fi off always asks (review round 1 of PR #39): from the phone it cuts the link back, so it can't be undone there.
+  if (call.name === "set_radio") return call.args.radio === "wifi" && call.args.on === false;
+  // compose_email only opens a draft, but an address the owner did not say (read off the screen, or made up) and a
+  // body that goes on the clipboard are shown first (issue #35: never an invented recipient).
+  if (call.name === "compose_email") {
+    const to = recipients(call.args.to);
+    return !to.ok || addressesNotSaid(to.list, say).length > 0 || draftNeedsPaste(call.args);
+  }
+  // The model's words for the target: send, submit, post (and the other risky words) anywhere in them; and Save on
+  // the calendar event page (issue #35: the event is the owner's to save, or a confirmed click's).
+  if (call.name === "click") return (isRiskyName(arg("target")) && isChatWindow(front)) || (isCalendarPage(front) && SAVE_WORDS.test(arg("target")));
   return false;
 }

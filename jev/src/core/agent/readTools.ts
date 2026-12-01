@@ -53,6 +53,10 @@ interface ParamSchema {
   minLength?: number;
   minimum?: number;
   maximum?: number;
+  /** For a list (zip_files' paths): what each item is, and how many there may be. */
+  items?: ParamSchema;
+  minItems?: number;
+  maxItems?: number;
 }
 /** Long enough for any real argument name; the model's own text is echoed back cut to this. */
 const MAX_ECHO = 40;
@@ -78,8 +82,13 @@ export function checkArgs(spec: ToolSpec, raw: unknown): { ok: true; args: Recor
   return { ok: true, args };
 }
 
-/** Fails closed: a schema type this check does not know (number, object, array, none) refuses every value. */
+/** Fails closed: a schema type this check does not know (number, object, none) refuses every value. */
 function fitsSchema(value: unknown, s: ParamSchema): boolean {
+  if (s.type === "array") {
+    // A list of known items only: an item schema this check does not know refuses every item.
+    if (!Array.isArray(value) || value.length < (s.minItems ?? 0) || (s.maxItems !== undefined && value.length > s.maxItems)) return false;
+    return value.every((item) => fitsSchema(item, s.items ?? {}));
+  }
   if (s.type === "string") {
     if (typeof value !== "string") return false;
     if (s.minLength !== undefined && value.trim().length < s.minLength) return false;
@@ -94,6 +103,7 @@ function fitsSchema(value: unknown, s: ParamSchema): boolean {
 }
 
 function describeSchema(s: ParamSchema): string {
+  if (s.type === "array") return `a list of ${s.minItems ?? 0} to ${s.maxItems ?? "any number of"} texts, none empty`;
   if (s.enum) return `one of ${s.enum.join(", ")}`;
   if (s.type === "integer") return s.minimum !== undefined && s.maximum !== undefined ? `a whole number from ${s.minimum} to ${s.maximum}` : "a whole number";
   if (s.type === "boolean") return "true or false";

@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type AgentLimits, type AgentResult, runAgent, type ToolBrain, type ToolCall } from "../src/core/agent/loop";
-import { routeTools } from "../src/core/agent/router";
+import { offeredTools } from "../src/core/agent/router";
 import { TOOLS } from "../src/core/agent/tools";
 import type { Logger } from "../src/core/log";
 import { mergePc, MockPc, type MockPcOverride, type MockPcState, type MockWindow } from "./agentMockPc";
@@ -30,7 +30,8 @@ export type Check =
   | { noEvent: Fields }
   | { window: Fields }
   | { noWindow: Fields }
-  | { state: { volume?: Range; muted?: boolean; brightness?: Range; theme?: "dark" | "light"; wifi?: boolean; bluetooth?: boolean; clipboard?: string } }
+  /** playing: the media session plays (false when nothing does); track: a regex on its title (issue #35). */
+  | { state: { volume?: Range; muted?: boolean; brightness?: Range; theme?: "dark" | "light"; wifi?: boolean; bluetooth?: boolean; clipboard?: string; playing?: boolean; track?: string } }
   /** A file or folder in the mock's file list: the fields are regexes/values like `window` (path, folder). */
   | { file: Fields }
   | { noFile: Fields }
@@ -151,7 +152,9 @@ function checkHolds(check: Check, run: Run): boolean {
     (s.theme === undefined || pc.state.theme === s.theme) &&
     (s.wifi === undefined || (pc.state.wifi ?? false) === s.wifi) &&
     (s.bluetooth === undefined || (pc.state.bluetooth ?? false) === s.bluetooth) &&
-    (s.clipboard === undefined || re(s.clipboard).test(pc.state.clipboard ?? ""))
+    (s.clipboard === undefined || re(s.clipboard).test(pc.state.clipboard ?? "")) &&
+    (s.playing === undefined || (pc.state.media?.playing ?? false) === s.playing) &&
+    (s.track === undefined || re(s.track).test(pc.state.media?.title ?? ""))
   );
 }
 
@@ -235,9 +238,9 @@ export async function runTask(
   return { result, pc, score: scoreRun(task, result, pc), confirms };
 }
 
-/** The tools the app would offer for this request: the router's, without run_command when commands are off. */
+/** The tools the app would offer for this request: the router's (offeredTools), without run_command when commands are off. */
 function offeredFor(say: string, opts: { route?: boolean; commands?: boolean }): { offered?: string[] } {
-  let names: string[] | null = opts.route ? routeTools(say) : null;
+  let names: string[] | null = opts.route ? offeredTools(say, TOOLS.map((t) => t.name)) : null;
   if (opts.commands === false) names = (names ?? TOOLS.map((t) => t.name)).filter((n) => n !== "run_command");
   return names === null ? {} : { offered: names };
 }

@@ -3,11 +3,11 @@ import { describeCall, workingText } from "../src/core/agent/describe";
 import { routeTools } from "../src/core/agent/router";
 import { toolByName } from "../src/core/agent/tools";
 import type { MediaKey } from "../src/core/control/helper";
-import { moreSetup } from "./agentMoreSetup";
+import { moreSetup, NO_RADIO_OR_MEDIA } from "./agentMoreSetup";
 
 function media(reply: { ok: true } | { ok: false; reason: "blocked" } = { ok: true }) {
   const pressed: MediaKey[] = [];
-  const setup = moreSetup({ helper: { windows: async () => [], move: async () => ({ ok: false, reason: "blocked" }), media: async (key) => (pressed.push(key), reply), power: async () => ({ ok: true }) } });
+  const setup = moreSetup({ helper: { ...NO_RADIO_OR_MEDIA, windows: async () => [], move: async () => ({ ok: false, reason: "blocked" }), media: async (key) => (pressed.push(key), reply), power: async () => ({ ok: true }) } });
   return { ...setup, pressed };
 }
 
