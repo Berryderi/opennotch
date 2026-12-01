@@ -38,6 +38,8 @@ describe("describeCall: fixed words per tool, from the checked arguments", () =>
     expect(describeCall(call("window_action", { action: "move", screen: 2 }))).toBe("Move the front window to screen 2");
     expect(describeCall(call("window_action", { action: "maximize", window: "Word" }))).toBe("Maximize “Word”");
     expect(describeCall(call("window_action", { action: "move", screen: 2, window: "Spotify" }))).toBe("Move “Spotify” to screen 2");
+    // Live 2026-11-30: a move with no screen number read "Move “Calculator” to screen undefined" on the phone.
+    expect(describeCall(call("window_action", { action: "move", window: "Calculator" }))).toBe("Move “Calculator”");
     expect(describeCall(call("set_volume", { level: 30 }))).toBe("Set the volume to 30%");
     expect(describeCall(call("set_volume", { mute: true }))).toBe("Mute the sound");
     expect(describeCall(call("set_volume", { mute: false }))).toBe("Unmute the sound");

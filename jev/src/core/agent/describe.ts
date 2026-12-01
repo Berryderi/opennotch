@@ -207,7 +207,7 @@ function windowAction(action: unknown, screen: unknown, window: unknown): string
     case "snapRight":
       return `Snap ${w} right`;
     case "move":
-      return `Move ${w} to screen ${String(screen)}`;
+      return typeof screen === "number" ? `Move ${w} to screen ${screen}` : `Move ${w}`;
     default:
       return `Change ${w}`;
   }
