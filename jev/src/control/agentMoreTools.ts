@@ -11,11 +11,12 @@ import { appendFile, copyFile, lstat, mkdir, realpath, stat, writeFile } from "n
 import { firstWords, noteFileName, noteLine } from "../core/agent/notes";
 import { keptType, newName, typeOf } from "../core/agent/fileNames";
 import { unzipInto, zipInto, zipManyInto, ZipRefusal } from "./agentZip";
+import { AgentWrites } from "./agentWrites";
 import { calendarEvent, emailDraft } from "../core/agent/compose";
 import { SETTINGS_PAGES, type SettingsPage } from "../core/agent/settingsPages";
 import { type AgentTimers, clockTime, durationWords } from "../core/agent/timers";
 import { folderWord, insideOrSame, USER_FOLDER_NAMES, userPath, type InsidePath, type UserFolderName, type UserFolders } from "../core/agent/actPaths";
-import { type ControlHelper, HelperError, type MediaKey, type MediaSessionOp, type NowPlaying, type RadioKind } from "../core/control/helper";
+import { type ControlHelper, type DriveFacts, HelperError, type MediaKey, type MediaSessionOp, type NowPlaying, type RadioKind } from "../core/control/helper";
 import { FILE_REFUSALS } from "./agentPermTools";
 import type { Rect } from "../core/screen/displays";
 import { overlaps, windowShot } from "../core/agent/look";
@@ -80,6 +81,17 @@ export interface AgentMoreDeps {
   realPath?: (path: string) => Promise<string | null>;
   /** The folders a Start-menu app ID can name (appFoldersFrom(process.env) by default); tests replace them. */
   appFolders?: AppFolders;
+  /**
+   * The PC's fixed and removable drives (the helper's sysinfo disk); null when they can't be read. A folder open_with
+   * opens must be on a fixed drive. Absent: open_with opens no folder.
+   */
+  drives?: () => Promise<readonly DriveFacts[] | null>;
+  /** The temp folders (tempFoldersFrom(process.env) by default); tests replace them. */
+  tempFolders?: readonly string[];
+  /** The Windows drive ("C:"; process.env.SystemDrive by default): open_with opens folders on it only. */
+  systemDrive?: string | null;
+  /** What the agent's file tools wrote this engine session, shared with agentPermTools (move_file). Default: its own. */
+  writes?: AgentWrites;
   log: Logger;
   nowMs?: () => number;
 }
@@ -191,7 +203,6 @@ const NAMED_APP_IDS: Readonly<Record<string, (f: AppFolders) => (string | null)[
 const ALLOWED_PROGRAMS: readonly { app: string; folder: string; exe: string }[] = [
   { app: "Visual Studio Code", folder: "microsoft vs code", exe: "code.exe" },
   { app: "VS Code Insiders", folder: "microsoft vs code insiders", exe: "code - insiders.exe" },
-  { app: "Cursor", folder: "cursor", exe: "cursor.exe" },
   { app: "Notepad++", folder: "notepad++", exe: "notepad++.exe" },
   { app: "Sublime Text", folder: "sublime text", exe: "sublime_text.exe" },
   { app: "Sublime Text", folder: "sublime text 3", exe: "sublime_text.exe" },
@@ -278,6 +289,39 @@ export function openWithPathRefusal(path: string): string | null {
   return null;
 }
 
+/**
+ * Why a folder must not be opened in an editor, or null (security review of #37): an editor may run a folder's own
+ * tasks when it opens (.vscode/tasks.json "runOn": "folderOpen") unless it asks first (VS Code's Workspace Trust), so a
+ * folder that came from somewhere else (Downloads, a temp folder, AppData, a USB stick, a network drive) is never
+ * opened. `drive`: the kind of drive the path is on, null when it can't be told.
+ */
+export function folderOpenRefusal(path: string, places: { downloads: string | null; appData: readonly string[]; temp: readonly string[]; systemDrive: string | null }, drive: "fixed" | "removable" | "other" | null): string | null {
+  const parts = path.replace(/\\+$/, "").toLowerCase().split("\\");
+  const under = (folders: readonly (string | null)[]): boolean => folders.some((f) => f !== null && f !== "" && insideOrSame(path.replace(/\\+$/, ""), f.replace(/\\+$/, "")));
+  if (under([places.downloads]) || parts.includes("downloads")) return "Folders in Downloads aren't opened in an app: a downloaded folder can run its own tasks when it opens. Move it to Documents or a projects folder first.";
+  if (under(places.temp) || parts.some((p) => p === "temp" || p === "tmp")) return "Folders in a temp folder aren't opened in an app: they can run their own tasks when they open.";
+  if (under(places.appData) || parts.includes("appdata")) return "Folders in AppData aren't opened in an app: they can run their own tasks when they open.";
+  if (drive === null) return "Couldn't tell what kind of drive that folder is on, so it isn't opened.";
+  if (drive !== "fixed") return "Folders on a USB stick, memory card or network drive aren't opened in an app: they can run their own tasks when they open. Copy it to Documents first.";
+  // A USB hard disk or a mounted VHD also says "fixed": only the Windows drive is known to be this PC's own.
+  const system = places.systemDrive ? /^([A-Za-z]:)\\?$/.exec(places.systemDrive)?.[1]?.toLowerCase() : undefined;
+  if (!system || path.slice(0, 2).toLowerCase() !== system) return "Only folders on the Windows drive open in an app this way: a folder on another drive may have come from somewhere else.";
+  return null;
+}
+
+/** The kind of drive a local path is on, from the helper's drive list: not listed (network, CD, ...) is "other". */
+export function driveKindOf(path: string, drives: readonly DriveFacts[] | null): "fixed" | "removable" | "other" | null {
+  if (drives === null) return null;
+  const root = path.slice(0, 3).toLowerCase();
+  return drives.find((d) => d.name.toLowerCase() === root)?.kind ?? "other";
+}
+
+/** Where Windows keeps temp files for this user and for the system. */
+export function tempFoldersFrom(env: Readonly<Record<string, string | undefined>>): string[] {
+  const found = [env.TEMP, env.TMP, env.SystemRoot ? `${env.SystemRoot}\\Temp` : undefined];
+  return found.filter((p): p is string => typeof p === "string" && /^[A-Za-z]:\\/.test(p));
+}
+
 /** A path as Windows' realpath gives it, for comparing: no \\?\ prefix, no trailing backslash, lower case. */
 const pathKey = (p: string): string => p.replace(/^\\\\\?\\/, "").replace(/\\+$/, "").toLowerCase();
 
@@ -298,6 +342,7 @@ export function agentMoreTools(deps: AgentMoreDeps): ToolRunner {
   const fileSize = deps.fileSize ?? (async (p: string) => (await stat(p)).size);
   const pathKind = deps.pathKind ?? lstatKind;
   const realPath = deps.realPath ?? ((p: string) => realpath(p).catch(() => null));
+  const writes = deps.writes ?? new AgentWrites();
 
   /**
    * open_with { path, app }: one folder or file in one catalog app, as `<the app's own exe> <path>`: the path is the one
@@ -309,7 +354,8 @@ export function agentMoreTools(deps: AgentMoreDeps): ToolRunner {
     if (!deps.apps || !deps.launch) throw new Refusal("open_with is not available here.");
     const refused = openWithPathRefusal(path);
     if (refused !== null) throw new Refusal(refused);
-    const picked = pickAppForOpenWith(String(args.app), await deps.apps(), deps.appFolders ?? appFoldersFrom(process.env));
+    const appFolders = deps.appFolders ?? appFoldersFrom(process.env);
+    const picked = pickAppForOpenWith(String(args.app), await deps.apps(), appFolders);
     if (!picked.ok) throw new Refusal(picked.reason);
     const kind = await pathKind(path);
     if (kind === null) throw new Refusal("No such file or folder.");
@@ -319,6 +365,18 @@ export function agentMoreTools(deps: AgentMoreDeps): ToolRunner {
     if (!openablePath(path, kind === "folder")) throw new Refusal("Only documents, pictures, music, videos and text files open this way, not that type of file.");
     // lstat sees the last part only: a junction in a parent folder would send the app somewhere else (review round 1).
     if (!sameRealPath(path, await realPath(path))) throw new Refusal("That path goes through a link (a junction or shortcut folder): links are never opened.");
+    if (kind === "folder") {
+      const places = {
+        downloads: deps.folders().downloads,
+        appData: [appFolders.localAppData, appFolders.appData].filter((f): f is string => f !== null),
+        temp: deps.tempFolders ?? tempFoldersFrom(process.env),
+        systemDrive: deps.systemDrive === undefined ? (process.env.SystemDrive ?? null) : deps.systemDrive,
+      };
+      const drives = deps.drives ? await deps.drives().catch(() => null) : null;
+      const unsafe = folderOpenRefusal(path, places, driveKindOf(path, drives));
+      if (unsafe !== null) throw new Refusal(unsafe);
+      if (writes.touches(path)) throw new Refusal("Jev copied, moved or unzipped something into that folder, so it isn't opened in an app this way: open it yourself if you trust it.");
+    }
     let exe: string | null = null;
     for (const candidate of picked.exes) {
       if ((await pathKind(candidate)) === "file" && sameRealPath(candidate, await realPath(candidate))) {
@@ -498,6 +556,7 @@ export function agentMoreTools(deps: AgentMoreDeps): ToolRunner {
       target = await freePath(`${parentOf(to.at)}\\${named.name}`);
     }
     if ((await fileSize(from.at.path)) > MAX_COPY_BYTES) throw new Refusal("That file is over 1 GB: copy it in File Explorer, where you can see the progress.");
+    writes.add(target.path);
     // COPYFILE_EXCL: fails if anything appeared at the new path since the check, instead of replacing it.
     await copyFile(from.at.path, target.path, fsConstants.COPYFILE_EXCL).catch((err: unknown) => {
       throw new Refusal((err as { code?: unknown }).code === "EEXIST" ? "Something with that name is already there: nothing is ever replaced." : "Windows refused to copy that file.");
@@ -517,6 +576,7 @@ export function agentMoreTools(deps: AgentMoreDeps): ToolRunner {
     const caseOnly = to.at.path.toLowerCase() === from.at.path.toLowerCase();
     const disk = await checkOnDisk(to.at, caseOnly ? "exists" : "absent");
     if (!disk.ok) throw new Refusal(disk.reason);
+    writes.add(to.at.path);
     const reply = await deps.helper.move(from.at.path, to.at.path);
     if (!reply.ok) throw new Refusal(FILE_REFUSALS[reply.reason]);
     if (!(await lstat(to.at.path).then(() => true, () => false))) throw new Refusal("Windows said it was done, but nothing has the new name.");
@@ -543,6 +603,7 @@ export function agentMoreTools(deps: AgentMoreDeps): ToolRunner {
     const from = await existingItem(args.path);
     const name = lastPart(from.at);
     const target = await freeNumbered(parentOf(from.at), from.folder ? name : withoutType(name), ".zip");
+    writes.add(target.path);
     const { files } = await zipInto(from.at.path, name, target.path);
     return `Zipped ${from.at.path} into ${target.path} (${files} files).`;
   };
@@ -569,6 +630,7 @@ export function agentMoreTools(deps: AgentMoreDeps): ToolRunner {
         target = await freePath(to.at.path);
       }
     } else target = await freeNumbered(parentOf(from.at), withoutType(name), "");
+    writes.add(target.path);
     const { files } = await unzipInto(from.at.path, target.path);
     return `Unzipped ${files} files into ${target.path}.`;
   };
@@ -679,6 +741,7 @@ export function agentMoreTools(deps: AgentMoreDeps): ToolRunner {
       target = await freePath(to.at.path);
     }
     if (items.some((i) => i.folder && insideOrSame(target.path, i.at.path))) throw new Refusal("The new .zip can't go inside a folder it zips: put it next to that folder.");
+    writes.add(target.path);
     const { files } = await zipManyInto(items.map((i) => ({ path: i.at.path, name: lastPart(i.at) })), target.path);
     const what = items.length === 1 ? items[0]!.at.path : `${items.length} items`;
     return `Zipped ${what} into ${target.path} (${files} files).`;

@@ -46,6 +46,7 @@ import type { UserFolders } from "./core/agent/actPaths";
 import { agentActTools } from "./control/agentActTools";
 import { agentPermTools } from "./control/agentPermTools";
 import { agentMoreTools } from "./control/agentMoreTools";
+import { AgentWrites } from "./control/agentWrites";
 import { AgentTimers, timerDueText } from "./core/agent/timers";
 import { appSlots } from "./control/agentRunner";
 import type { VoiceAgentDeps } from "./control/agentVoice";
@@ -255,6 +256,8 @@ export async function startJevEngine(options: EngineOptions): Promise<JevEngine>
     return () => clearTimeout(timer);
   };
   let controller: VoiceController | null = null;
+  // What the agent's file tools wrote this engine session: open_with never opens a folder they touched (review of #41).
+  const agentWrites = new AgentWrites();
   const agentTimers = new AgentTimers({
     now: Date.now,
     after,
@@ -329,7 +332,7 @@ export async function startJevEngine(options: EngineOptions): Promise<JevEngine>
         appSlots({
           read: agentReadTools({ helper, apps: async () => (await index.current()).catalog.entries, screens: currentScreens, log }),
           act: agentActTools({ executor, helper, screens: currentScreens, folders: userFolders, log }),
-          perm: agentPermTools({ helper, folders: userFolders, log }),
+          perm: agentPermTools({ helper, folders: userFolders, log, writes: agentWrites }),
           more: agentMoreTools({
             openUrl: (url, chromeProfile) => {
               try {
@@ -344,6 +347,8 @@ export async function startJevEngine(options: EngineOptions): Promise<JevEngine>
             profiles: async () => (await index.current()).catalog.profiles,
             // open_with (issue #22): its apps from the catalog, started as <exe> <path>, detached, no shell.
             apps: async () => (await index.current()).catalog.entries,
+            // A folder opens only from a fixed drive (security review of #37); null when the helper can't say.
+            drives: () => helper.sysinfo("disk").then((info) => (info.topic === "disk" ? info.drives : null), () => null),
             launch: async (cmd) => {
               const started = await startDetached(cmd);
               if (!started) log.error("control_spawn_failed", {});
@@ -360,6 +365,7 @@ export async function startJevEngine(options: EngineOptions): Promise<JevEngine>
             folders: userFolders,
             helper,
             timers: agentTimers,
+            writes: agentWrites,
             shutdown: (restart) =>
               new Promise<boolean>((resolve) => {
                 const child = spawn(path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "shutdown.exe"), [restart ? "/r" : "/s", "/t", "0"], { detached: true, stdio: "ignore" });

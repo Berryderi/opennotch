@@ -14,6 +14,7 @@
 import { spawn, execFile } from "node:child_process";
 import { lstat } from "node:fs/promises";
 import os from "node:os";
+import type { AgentWrites } from "./agentWrites";
 import path from "node:path";
 import { insideOrSame, folderWord, userPath, USER_FOLDER_NAMES, type InsidePath, type UserFolders } from "../core/agent/actPaths";
 import type { ToolCall } from "../core/agent/loop";
@@ -38,6 +39,8 @@ export interface AgentPermDeps {
   runCommand?: (command: string) => Promise<CommandRun>;
   nowMs?: () => number;
   wait?: (ms: number) => Promise<void>;
+  /** What the agent's file tools wrote this engine session (agentWrites.ts): move_file adds its destination. */
+  writes?: AgentWrites;
 }
 
 export const PERM_TOOL_NAMES = ["close_window", "delete_to_recycle_bin", "move_file", "run_command"] as const;
@@ -145,6 +148,7 @@ export function agentPermTools(deps: AgentPermDeps): AgentPermRunner {
     // A rename that changes only the case finds the item itself at the new path: that is not something in the way.
     const disk = caseOnly ? await checkOnDisk(to, "exists") : await checkOnDisk(to, "absent");
     if (!disk.ok) throw new Refusal(disk.reason);
+    deps.writes?.add(to.path);
     const reply = await deps.helper.move(from.path, to.path);
     if (!reply.ok) throw new Refusal(FILE_REFUSALS[reply.reason]);
     const arrived = await lstat(to.path).then(() => true, () => false);

@@ -7,9 +7,9 @@
 // Privacy: what was said, window titles, tool results and the model's answer go to the pill only. The log gets
 // counts, tool names, outcome codes and times.
 import { contextWindows, pcContext } from "../core/agent/context";
-import { askedText, asksOwner, type Exchange, FOLLOW_UP_MS, followUpRoute, followUpText, type FollowUpStep } from "../core/agent/followUp";
+import { askedText, asksOwner, type Exchange, FOLLOW_UP_MS, followUpChoices, followUpRoute, followUpText, type FollowUpStep, resolveChoices } from "../core/agent/followUp";
 import { closeConfirmText, confirmText, type DeclineReason, readingMs, resultPill, type ResultPill, sendConfirmText, workingText } from "../core/agent/describe";
-import { AGENT_LIMITS, type AgentLimits, type AgentResult, type AgentStep, type ConfirmAnswer, runAgent, type ToolBrain, type ToolCall } from "../core/agent/loop";
+import { AGENT_LIMITS, type AgentLimits, type AgentResult, type AgentStep, type BrainTurn, type ConfirmAnswer, runAgent, type ToolBrain, type ToolCall } from "../core/agent/loop";
 import type { ToolResult, ToolRunner } from "../core/agent/readTools";
 import { refusalFor } from "../core/agent/refuse";
 import { ROUTED_ONLY_TOOLS, routeTools } from "../core/agent/router";
@@ -294,10 +294,17 @@ export class AgentDriver {
         ? this.offered.filter((name) => !ROUTED_ONLY_TOOLS.includes(name) || own.includes(name))
         : this.offered.filter((name) => name === "answer" || route.includes(name));
     if (earlier) this.ports.log.info("voice_agent_follow_up", { steps: earlier.steps.length });
+    // The question's choices by number and name; their full paths are filled into the calls here, never shown (followUp.ts).
+    const choices = earlier ? followUpChoices(earlier) : [];
+    const resolved = (turn: BrainTurn): BrainTurn => {
+      // In place: the cloud brain knows its own call by identity (claudeToolBrain.ts' append-only conversation).
+      if (choices.length > 0 && "call" in turn) turn.call.args = resolveChoices(turn.call.args, choices);
+      return turn;
+    };
     const result = await runAgent(
       { say, context, signal: req.abort.signal, offered, ...(earlier ? { earlier: followUpText(earlier) } : {}) },
       {
-        brain: { next: (r) => (this.show(req, THINKING, "doing"), this.ports.brain.next(r)) },
+        brain: { next: (r) => (this.show(req, THINKING, "doing"), this.ports.brain.next(r).then(resolved)) },
         run: (name, args) => this.runTool(req, name, args),
         confirm: (call) => this.askConfirm(req, call),
         callNeedsConfirm: (call, earlier) => this.isSend(req, call, say, earlier),
