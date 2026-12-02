@@ -115,8 +115,22 @@ const PAST: Readonly<Record<string, string>> = {
   Find: "Found", Click: "Clicked", Start: "Started", Stop: "Stopped", Turn: "Turned", Send: "Sent", Paste: "Pasted", Show: "Showed",
   Hide: "Hid", Play: "Played", Pause: "Paused", Focus: "Focused",
 };
+/** Words in quotes (left alone: they may be what the owner typed), or a Windows path's drive and folders, up to its name. */
+const QUOTED_OR_FOLDERS = /“[^”]*”|(?:[A-Za-z]:|<profile>)\\((?:[^\\:*?"<>|“”]+\\)*)(?=[^\\\s])/g;
+/** "Open C:\Users\a\Documents\demo-app" -> "Open demo-app"; where something went keeps its last folder ("to Documents\a.pdf"). */
+const shortPaths = (item: string): string =>
+  item.replace(QUOTED_OR_FOLDERS, (found: string, folders: string | undefined, at: number) => {
+    if (found.startsWith("“")) return found;
+    const last = folders?.split("\\").at(-2);
+    return last && /\b(?:to|into) $/.test(item.slice(0, at)) ? `${last}\\` : "";
+  });
+
+/** The confirm card showed the exact command before it ran, so the result does not read it out again. */
+const COMMAND_ITEM = "Run this command: ";
+
 const pastTense = (item: string): string | null => {
-  const [verb, ...rest] = item.trim().split(" ");
+  if (item.startsWith(COMMAND_ITEM)) return "Ran the command";
+  const [verb, ...rest] = shortPaths(item.trim()).split(" ");
   const past = verb ? PAST[verb] : undefined;
   return past ? [past, ...rest].join(" ").replace(/[“”]/g, "") : null;
 };
@@ -129,6 +143,17 @@ export function doneLine(reply: string): string | null {
 }
 
 const BARE_DONE = /^Done\.?$/;
+
+/** "<answer> · Done: <what ran>", how jev ends a request that ran a command -> the answer, then whatever else ran. */
+function commandReply(reply: string): string {
+  const at = reply.lastIndexOf(" · Done: ");
+  if (at < 1) return reply;
+  const items = reply.slice(at + " · Done: ".length).split(" · ");
+  const others = items.filter((i) => !i.startsWith(COMMAND_ITEM));
+  if (others.length === items.length) return reply;
+  const rest = others.length ? doneLine(`Done: ${others.join(" · ")}`) : "";
+  return rest === null ? reply : [reply.slice(0, at), rest].filter(Boolean).join(" · ");
+}
 
 /** The text the phone shows and speaks, and what kind of answer it is. One line for "it ran" (no "Done" and then
  *  "Done: …" again); a question at the end is sent alone, so its card shows exactly that line. */
@@ -145,7 +170,7 @@ export function jevReply(answer: JevAnswer | null): { text: string; card?: Reply
     if (kept.length === 1 && (BARE_DONE.test(kept[0]!) || kept[0]!.startsWith("Done: "))) {
       return { text: doneLine(kept[0]!) ?? kept[0]!, card: { kind: "done" } };
     }
-    return { text: kept.join(" ") };
+    return { text: kept.map(commandReply).join(" ") };
   }
   return { text: jevReplyText(answer) };
 }

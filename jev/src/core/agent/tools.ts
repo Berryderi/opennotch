@@ -94,7 +94,7 @@ export const TOOLS: readonly ToolSpec[] = [
   { name: "power", risk: "permanent", description: "Put the PC to sleep, restart it or shut it down.", params: obj({ action: oneOf("what to do", POWER_ACTIONS) }, ["action"]) },
   { name: "run_command", risk: "permanent", description: "Run a PowerShell command as the user (never as administrator) when no other tool fits. Shown to the user first.", params: obj({ command: str("the exact PowerShell command"), why: str("one line: what it does") }, ["command", "why"]) },
   // ---- the end of a request ----
-  { name: "answer", risk: "read", description: "Finish: say this to the user (the answer to a question, or what was done).", params: obj({ text: str("short plain sentence") }, ["text"]) },
+  { name: "answer", risk: "read", description: "Finish: tell the user the answer, or what was done.", params: obj({ text: str("under 20 words; more only if asked") }, ["text"]) },
 ];
 
 /** A call that only reads although its tool can act (media's now_playing): the result pill shows the answer for it. */

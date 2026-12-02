@@ -129,3 +129,38 @@ test("tap outcome: sent and stale lock the card; a failed send unlocks it", () =
   assert.equal(tapOutcome(500), "retry");
   assert.equal(tapOutcome(503), "retry");
 });
+
+// Andrei, 2026-12-02: "the messages you get back on your phone are really really long". The first two are the replies in
+// the 2026-11-30 recording.
+test("a command's reply is the answer alone: the confirm card already showed the exact command", () => {
+  const said = "The test failed. It got 4 where it expected 5.";
+  const command = "Run this command: Set-Location 'C:\\Users\\a\\OneDrive\\Documents\\demo-app';…";
+  assert.deepEqual(jevReply({ replies: [`${said} · Done: ${command}`] }), { text: said });
+  assert.deepEqual(jevReply({ replies: ["Done", `${said} · Done: ${command}`] }), { text: said });
+  assert.deepEqual(jevReply({ replies: [`Done: ${command}`] }), { text: "Ran the command", card: { kind: "done" } });
+});
+
+test("whatever else ran beside a command is still said", () => {
+  const reply = "1 of 2 failed. · Done: Bring “demo-app” to the front · Run this command: npm test";
+  assert.deepEqual(jevReply({ replies: [reply] }), { text: "1 of 2 failed. · Brought demo-app to the front" });
+  const unknown = "1 of 2 failed. · Done: Frobnicate “x” · Run this command: npm test";
+  assert.deepEqual(jevReply({ replies: [unknown] }), { text: unknown }, "a record that can't be read is never cut");
+});
+
+test("done lines name the file or folder, not its whole path", () => {
+  const done = (item) => jevReply({ replies: [`Done: ${item}`] }).text;
+  assert.equal(done("Open C:\\Users\\a\\OneDrive\\Documents\\demo-app in “Visual Studio Code”"), "Opened demo-app in Visual Studio Code");
+  assert.equal(done("Open C:\\My Files\\big report.docx in “Word”"), "Opened big report.docx in Word");
+  assert.equal(done("Delete to the Recycle Bin: C:\\Users\\a\\Downloads\\setup.exe"), "Deleted to the Recycle Bin: setup.exe");
+  assert.equal(done("Move C:\\Users\\a\\Downloads\\a.pdf to C:\\Users\\a\\Documents\\a.pdf"), "Moved a.pdf to Documents\\a.pdf", "where it went is kept");
+  assert.equal(done("Copy C:\\x\\a.pdf to D:\\"), "Copied a.pdf to D:\\");
+  assert.equal(done("Type “C:\\x\\a.pdf”"), "Typed C:\\x\\a.pdf", "typed words are repeated exactly");
+  assert.equal(done("Open <profile>\\OneDrive\\Documents\\demo-app in “Visual Studio Code”"), "Opened demo-app in Visual Studio Code");
+});
+
+test("a confirm question keeps every word: the full command and the full path", () => {
+  const ask = "Run this command: Set-Location 'C:\\Users\\a\\demo-app'; npm test. Say confirm, or no";
+  assert.equal(jevReply({ replies: [ask] }).text, ask);
+  const del = "Delete to the Recycle Bin: C:\\Users\\a\\Downloads\\setup.exe. Say confirm, or no";
+  assert.equal(jevReply({ replies: [del] }).text, del);
+});
