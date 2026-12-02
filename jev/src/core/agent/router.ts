@@ -3,6 +3,9 @@
 // small model choosing among 21 tools (read_screen to find a file, move_file to make a folder). When no group's words
 // are heard, every tool is offered. What a group lacks is unreachable: the loop treats it as no such tool.
 
+/** "Claude", and how the recogniser hears "Claude Code"; "the cloud" alone is not it. */
+export const CLAUDE_WORDS = /\bclaude\b|\b(cloud|clawed|clod|claud) code\b/i;
+
 export const TOOL_GROUPS = {
   facts: ["system_info", "list_windows"],
   settings: ["set_volume", "set_brightness", "set_theme", "system_info"],
@@ -11,7 +14,7 @@ export const TOOL_GROUPS = {
   typing: ["open", "focus_window", "click", "type_text", "press_keys", "read_screen", "scroll", "find_apps"],
   // look_at_screen reaches only the cloud brain (SwitchingBrain): offering it here costs the local model nothing.
   screen: ["read_screen", "look_at_screen", "list_windows", "scroll", "focus_window"],
-  commands: ["run_command"],
+  commands: ["run_command", "start_claude"],
   web: ["search_web", "open"],
   clipboard: ["read_clipboard", "set_clipboard", "press_keys"],
   screenshot: ["save_screenshot"],
@@ -38,7 +41,10 @@ const WORDS: readonly [ToolGroup, RegExp][] = [
   ["windows", /\b(windows?|screens?|monitors?|minimi[sz]e|maximi[sz]e|snap|half|close|move|tab|front|apps?|open|side by side|full ?screen|(on|to) (the )?(left|right)|(left|right) (side|half))\b/],
   ["typing", /\b(type|write|search|look up|find a video|play|pause|click|save|message|enter|press|scroll)\b/],
   ["screen", /\b(page|says|playing|on (the|my) screen|this|what('s| is) on|look at|see|seeing)\b/],
-  ["commands", /\b(command|powershell|terminal|script)\b/],
+  ["commands", /\b(command|powershell|terminal|script)\b|\b(re)?run (all )?((the|my) )?(\w+ )?tests?\b/],
+  // Starting Claude Code in a project (files), then finding its window and looking at how it is doing. No group of its
+  // own: one more would double the sets agentClaudeLimits.test.ts checks.
+  ...(["commands", "files", "windows", "screen"] as const).map((group): [ToolGroup, RegExp] => [group, CLAUDE_WORDS]),
   ["web", /\b(search|google|look up|go to|websites?|site|browser|chrome|online|web|youtube)\b/],
   ["clipboard", /\b(clipboard|cop(y|ied)|past(e|ed))\b/],
   ["screenshot", /\b(screenshots?|screen ?shots?|capture)\b/],

@@ -8,6 +8,8 @@ import type { LaunchOutcome, Target } from "./types";
 export interface Command {
   file: string;
   args: string[];
+  /** The folder it starts in; the app's own when left out. */
+  cwd?: string;
 }
 
 export class LaunchError extends Error {
@@ -71,7 +73,7 @@ export function startDetached(cmd: Command): Promise<boolean> {
   return new Promise((resolve) => {
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawn(cmd.file, cmd.args, { detached: true, stdio: "ignore" });
+      child = spawn(cmd.file, cmd.args, { detached: true, stdio: "ignore", ...(cmd.cwd !== undefined ? { cwd: cmd.cwd } : {}) });
     } catch {
       resolve(false);
       return;

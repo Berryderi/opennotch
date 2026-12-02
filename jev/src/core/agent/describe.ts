@@ -185,6 +185,8 @@ export function describeCall(call: ToolCall): string {
     }
     case "run_command":
       return `Run this command: ${text(a.command)}`;
+    case "start_claude":
+      return `Start “Claude Code” in ${text(a.folder)}: ${quoted(a.task)}`;
     case "answer":
       return "Answer";
     default:
@@ -229,7 +231,7 @@ export function confirmText(call: ToolCall): { ok: true; text: string } | { ok: 
     if (CONTROL.test(value) || HIDDEN_OR_REORDERING.test(value)) return { ok: false, reason: "unshowable" };
   }
   // power asks as a plain question: "Restart the PC now? Say confirm, or no". Wi-Fi off warns that the phone drops.
-  const shown = call.name === "power" ? `${describeCall(call)} now? Say confirm, or no` : isWifiOff(call) ? `${describeCall(call)}? ${WIFI_OFF_WARNING}${CONFIRM_TAIL}` : `${describeCall(call)}${CONFIRM_TAIL}`;
+  const shown = call.name === "start_claude" ? `${describeCall(call)}. It can change files there${CONFIRM_TAIL}` : call.name === "power" ? `${describeCall(call)} now? Say confirm, or no` : isWifiOff(call) ? `${describeCall(call)}? ${WIFI_OFF_WARNING}${CONFIRM_TAIL}` : `${describeCall(call)}${CONFIRM_TAIL}`;
   return shown.length <= MAX_LONG_PILL_CHARS ? { ok: true, text: shown } : { ok: false, reason: "too_long" };
 }
 
@@ -373,6 +375,7 @@ const WORKING: Record<string, string> = {
   list_folder: "Looking in a folder…",
   make_folder: "Making a folder…",
   run_command: "Running the command…",
+  start_claude: "Starting Claude Code…",
   answer: "Answering…",
 };
 

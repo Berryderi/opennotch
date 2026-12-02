@@ -10,7 +10,7 @@ const quiet: Logger = { info: () => {}, warn: () => {}, error: () => {} };
 const call = (name: string, args: Record<string, unknown> = {}): BrainTurn => ({ call: { name, args } });
 const ANSWER = call("answer", { text: "done" });
 /** A request that says each permanent tool's word (close, delete, move, restart): what the confirm-gate tests need. */
-const ASKED = "close, delete and move it, restart";
+const ASKED = "close, delete and move it, restart, ask claude to fix the test";
 
 /** A brain that plays a fixed script, one turn per call, and remembers what it was shown. */
 function scripted(turns: (BrainTurn | Error)[]) {
@@ -292,6 +292,7 @@ describe("agent loop: the confirm gate", () => {
     move_file: { path: "C:\\a.txt", to: "C:\\b.txt" },
     run_command: { command: "New-Item x", why: "make a folder" },
     power: { action: "restart" },
+    start_claude: { folder: "C:/a", task: "fix the test" },
   };
 
   it("covers every permanent tool in this test", () => {

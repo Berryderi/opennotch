@@ -348,6 +348,7 @@ export async function startJevEngine(options: EngineOptions): Promise<JevEngine>
             // open_with (issue #22): its apps from the catalog, started as <exe> <path>, detached, no shell.
             apps: async () => (await index.current()).catalog.entries,
             // A folder opens only from a fixed drive (security review of #37); null when the helper can't say.
+            elevated: () => helper.elevated(),
             drives: () => helper.sysinfo("disk").then((info) => (info.topic === "disk" ? info.drives : null), () => null),
             launch: async (cmd) => {
               const started = await startDetached(cmd);

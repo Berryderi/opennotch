@@ -15,13 +15,16 @@ export const TERMINAL_PROCESSES: ReadonlySet<string> = new Set([
   "putty", "plink", "ssh", "mobaxterm", "fluentterminal", "fluentterminal.app", "git-bash", "sh", "zsh", "fish", "nu",
   "ubuntu", "ubuntu1804", "ubuntu2004", "ubuntu2204", "ubuntu2404", "debian", "kali", "opensuse-leap-15", "archlinux",
   "python", "python3", "pythonw", "py", "node", "deno", "bun", "ruby", "irb", "perl", "php", "lua", "julia", "ghci",
+  // Claude Code's own console window (start_claude): the window belongs to claude.exe, not to its console host. The
+  // Claude desktop app has the same name, so Enter there asks the same way.
+  "claude",
 ]);
 
 /** How the pill names a terminal: the common ones by their own names, any other by its process name. */
 const TERMINAL_NAMES: Readonly<Record<string, string>> = {
   powershell: "PowerShell", pwsh: "PowerShell", powershell_ise: "PowerShell ISE", cmd: "Command Prompt",
   windowsterminal: "Windows Terminal", conhost: "the console", openconsole: "the console", wsl: "WSL", bash: "Bash",
-  mintty: "Git Bash", "git-bash": "Git Bash", python: "Python", python3: "Python", py: "Python", node: "Node",
+  mintty: "Git Bash", "git-bash": "Git Bash", python: "Python", python3: "Python", py: "Python", node: "Node", claude: "Claude",
 };
 const MAX_NAME = 30;
 

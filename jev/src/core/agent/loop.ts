@@ -9,6 +9,7 @@ import type { Logger } from "../log";
 import { AGENT_RESULT_CHARS, fitHistory, historyBudget } from "./budget";
 import { capText, checkArgs, type ToolImage, type ToolRunner } from "./readTools";
 import { refusalFor } from "./refuse";
+import { CLAUDE_WORDS } from "./router";
 import { needsConfirm, type ToolSpec, TOOLS } from "./tools";
 
 export interface ToolCall {
@@ -140,6 +141,11 @@ function ruleBroken(c: ToolCall, say: string, ran: readonly AgentStep[]): string
   // in notes the owner only asked to summarize) can't even ask. run_command has no single verb: confirm and a setting.
   const asked = PERMANENT_WORDS.get(c.name);
   if (asked !== undefined && !asked.words.test(say)) return `${c.name} only when the owner said ${asked.said}.`;
+  // start_claude hands a task to another AI that edits files: only the owner's own words, so text from a page or a file
+  // can't give it one.
+  if (c.name === "start_claude" && (!typedTextFromUtterance(String(c.args.task), say) || typedPlaceholder(String(c.args.task)))) {
+    return "start_claude: the task may only be the owner's own words, in the order said, nothing added.";
+  }
   // power: the word for that very action (more-tools item 11), so "put it to sleep" can never become a shut down.
   const power = c.name === "power" ? POWER_WORDS.get(String(c.args.action)) : undefined;
   if (power !== undefined && !power.words.test(say)) return `power ${String(c.args.action)} only when the owner said ${power.said}.`;
@@ -175,6 +181,7 @@ const PERMANENT_WORDS: ReadonlyMap<string, { words: RegExp; said: string }> = ne
   ["move_file", { words: /\b(move|rename|put|call it)\b/i, said: "move, rename, put or call it" }],
   ["delete_to_recycle_bin", { words: /\b(delete|remove|trash|recycle|bin|get rid of)\b/i, said: "delete, remove, trash, recycle, bin or get rid of" }],
   ["close_window", { words: /\b(close|quit|exit|shut)\b/i, said: "close, quit, exit or shut" }],
+  ["start_claude", { words: CLAUDE_WORDS, said: "Claude" }],
   ["read_clipboard", { words: /\b(clipboard|copied|paste[ds]?)\b/i, said: "clipboard, copied or paste" }],
   ["set_clipboard", { words: /\b(clipboard|copy)\b/i, said: "clipboard or copy" }],
   ["lock_pc", { words: /\block\b/i, said: "lock" }],

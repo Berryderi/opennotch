@@ -37,6 +37,12 @@ const COMMAND_WINDOW = "Typing or pressing keys into a command window is not all
 /** A paste, or a click, into a terminal: a pasted line break runs at once, with no confirm. */
 const TERMINAL_PASTE =
   "In a command window the agent may type text and press keys, but not paste or click (a pasted line break runs at once): type the line with type_text.";
+/**
+ * In Claude's window the agent may only type the owner's words, press Enter (it asks first) or Escape: shift+tab switches
+ * Claude Code's permission mode, and arrows pick an answer to its questions.
+ */
+const CLAUDE_INPUT: ReadonlySet<string> = new Set(["type", "enter", "escape"]);
+const CLAUDE_KEYS = "In Claude's window only type_text, enter and escape are allowed: anything else is for the owner to do at the PC.";
 const EXPLORER_KEYS = "File Explorer's address bar and Run box are not for the agent: use run_command, which the owner confirms, or open.";
 /**
  * Delete in File Explorer recycles the selected files: a delete around delete_to_recycle_bin and its confirm (the
@@ -53,6 +59,7 @@ const isRunBox = (w: WindowInfo): boolean => processOf(w) === "explorer" && w.ti
 export function inputRefusal(w: WindowInfo, input: string): string | null {
   const proc = processOf(w);
   if (SYSTEM_RUNNERS.has(proc) || isRunBox(w)) return COMMAND_WINDOW;
+  if (proc === "claude" && !CLAUDE_INPUT.has(input)) return CLAUDE_KEYS;
   // "click" is not a free key: a right-click pastes in a classic console.
   if (isTerminal(w)) return input !== "type" && mayPaste(input) ? TERMINAL_PASTE : null;
   if (proc === "explorer" && EXPLORER_BLOCKED_KEYS.has(input)) return EXPLORER_KEYS;

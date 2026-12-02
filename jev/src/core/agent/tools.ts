@@ -40,9 +40,9 @@ export const POWER_ACTIONS = ["sleep", "restart", "shut_down"] as const;
 /**
  * Tools only the cloud brain is shown (SwitchingBrain leaves them out for the local model): look_at_screen (it can't see
  * pictures), and open_with (issue #22), which would take the local model's context below MIN_HISTORY_CHARS beside
- * every tool.
+ * every tool. start_claude for the same reason.
  */
-export const CLOUD_ONLY_TOOLS: readonly string[] = ["look_at_screen", "open_with"];
+export const CLOUD_ONLY_TOOLS: readonly string[] = ["look_at_screen", "open_with", "start_claude"];
 
 export const TOOLS: readonly ToolSpec[] = [
   // ---- read ----
@@ -93,6 +93,7 @@ export const TOOLS: readonly ToolSpec[] = [
   { name: "move_file", risk: "permanent", description: "Move or rename a file or folder found by find_files.", params: obj({ path: str("full path from find_files"), to: str("new full path") }, ["path", "to"]) },
   { name: "power", risk: "permanent", description: "Put the PC to sleep, restart it or shut it down.", params: obj({ action: oneOf("what to do", POWER_ACTIONS) }, ["action"]) },
   { name: "run_command", risk: "permanent", description: "Run a PowerShell command as the user (never as administrator) when no other tool fits. Shown to the user first.", params: obj({ command: str("the exact PowerShell command"), why: str("one line: what it does") }, ["command", "why"]) },
+  { name: "start_claude", risk: "permanent", description: "Start Claude Code (the coding assistant) on a task in one project folder found by find_files or list_folder. It reads and edits files there in its own window and can't run commands. To see how it is doing: list_windows, focus_window on its window, then look_at_screen.", params: obj({ folder: named("full path of the project folder"), task: named("what the owner asked Claude to do, in the owner's own words") }, ["folder", "task"]) },
   // ---- the end of a request ----
   { name: "answer", risk: "read", description: "Finish: tell the user the answer, or what was done.", params: obj({ text: str("under 20 words; more only if asked") }, ["text"]) },
 ];

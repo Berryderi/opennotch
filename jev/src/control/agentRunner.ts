@@ -64,13 +64,13 @@ export function appSlots(p: { read: ToolRunner; act: AgentActRunner; perm: Agent
 }
 
 /**
- * The slots the app offers: run_command only with the voiceAgentCommands setting. Off, it is not in `offered` at all,
- * so the model never sees it (Andrei allowed confirmed commands on 2026-11-11; this keeps them off until he opts in).
+ * The slots the app offers: run_command and start_claude only with the voiceAgentCommands setting. Off, they are not in
+ * `offered` at all, so the model never sees them (Andrei allowed confirmed commands on 2026-11-11; this keeps them off until he opts in).
  */
 export function agentSlots(slots: RunnerSlots, opts: { commands: boolean }): RunnerSlots {
   if (opts.commands || !slots.permanent) return slots;
   const { permanent, ...rest } = slots;
-  const tools = permanent.tools.filter((name) => name !== "run_command");
+  const tools = permanent.tools.filter((name) => name !== "run_command" && name !== "start_claude");
   return tools.length > 0 ? { ...rest, permanent: { ...permanent, tools } } : rest;
 }
 

@@ -92,6 +92,10 @@ export interface AgentMoreDeps {
   systemDrive?: string | null;
   /** What the agent's file tools wrote this engine session, shared with agentPermTools (move_file). Default: its own. */
   writes?: AgentWrites;
+  /** Claude Code's program and the console host its window opens in (claudeFrom(process.env) by default); null: not set up here. */
+  claude?: { exe: string; conhost: string } | null;
+  /** Whether this app runs as administrator: start_claude never does. Absent or failing counts as yes. */
+  elevated?: () => Promise<boolean>;
   log: Logger;
   nowMs?: () => number;
 }
@@ -131,7 +135,7 @@ export const MORE_UNDOABLE_TOOLS = [
   "open_with", "search_web", "set_clipboard", "save_screenshot", "write_note", "copy_file", "rename_file", "zip", "unzip", "media_key", "open_settings",
   "set_timer", "cancel_timer", "lock_pc", "zip_files", "media", "set_radio", "compose_email", "calendar_event",
 ] as const;
-export const MORE_PERM_TOOLS = ["power"] as const;
+export const MORE_PERM_TOOLS = ["power", "start_claude"] as const;
 const MORE_TOOL_NAMES: readonly string[] = [...MORE_READ_TOOLS, ...MORE_UNDOABLE_TOOLS, ...MORE_PERM_TOOLS];
 
 /** A refusal the model can act on. */
@@ -322,6 +326,31 @@ export function tempFoldersFrom(env: Readonly<Record<string, string | undefined>
   return found.filter((p): p is string => typeof p === "string" && /^[A-Za-z]:\\/.test(p));
 }
 
+// ---------- start_claude ----------
+
+/**
+ * How Claude Code starts. It is another AI that edits files while the owner is away, so it gets file tools only and no
+ * shell: text hidden in a project file can't make it run anything or send anything out. acceptEdits lets it write
+ * inside the folder without asking (Claude Code itself still asks outside it, and for .git, .vscode and the like).
+ * --safe-mode and no setting sources: no hooks, plugins or wider permissions from the owner's or the project's setup.
+ */
+export const CLAUDE_ARGS: readonly string[] = [
+  "--safe-mode", "--setting-sources=", "--tools", "Read,Edit,Write,Glob,Grep", "--permission-mode", "acceptEdits",
+  "--append-system-prompt",
+  "You can read and edit the files in this folder; you can't run commands. The owner is away from the PC and asked for this by voice. When you are done, say in one or two short sentences what you changed.",
+];
+
+/** A folder Claude Code may work in holds one of these: a code project, not photos or settings. */
+const PROJECT_MARKERS: readonly string[] = [".git", "package.json", "pyproject.toml", "requirements.txt", "Cargo.toml", "go.mod", "pom.xml", "build.gradle", "Gemfile", "composer.json", "index.html"];
+/** Folders whose files run later by themselves or hold keys (PowerShell profiles, programs), and every dot-folder (.ssh, .claude, .local). */
+const NOT_A_PROJECT = /^(\..*|windowspowershell|powershell|windows|program files( \(x86\))?|programdata)$/i;
+
+/** Claude Code where its Windows installer puts it, and Windows' console host (a window of its own, no shell). */
+export function claudeFrom(env: Readonly<Record<string, string | undefined>>): { exe: string; conhost: string } | null {
+  if (!env.USERPROFILE || !env.SystemRoot) return null;
+  return { exe: `${env.USERPROFILE}\\.local\\bin\\claude.exe`, conhost: `${env.SystemRoot}\\System32\\conhost.exe` };
+}
+
 /** A path as Windows' realpath gives it, for comparing: no \\?\ prefix, no trailing backslash, lower case. */
 const pathKey = (p: string): string => p.replace(/^\\\\\?\\/, "").replace(/\\+$/, "").toLowerCase();
 
@@ -344,6 +373,51 @@ export function agentMoreTools(deps: AgentMoreDeps): ToolRunner {
   const realPath = deps.realPath ?? ((p: string) => realpath(p).catch(() => null));
   const writes = deps.writes ?? new AgentWrites();
 
+  /** Refuses a folder that may have come from somewhere else (folderOpenRefusal), or that the agent itself wrote into. */
+  const ownFolder = async (path: string): Promise<void> => {
+    const appFolders = deps.appFolders ?? appFoldersFrom(process.env);
+    const places = {
+      downloads: deps.folders().downloads,
+      appData: [appFolders.localAppData, appFolders.appData].filter((f): f is string => f !== null),
+      temp: deps.tempFolders ?? tempFoldersFrom(process.env),
+      systemDrive: deps.systemDrive === undefined ? (process.env.SystemDrive ?? null) : deps.systemDrive,
+    };
+    const drives = deps.drives ? await deps.drives().catch(() => null) : null;
+    const unsafe = folderOpenRefusal(path, places, driveKindOf(path, drives));
+    if (unsafe !== null) throw new Refusal(unsafe);
+    if (writes.touches(path)) throw new Refusal("Jev copied, moved or unzipped something into that folder, so it isn't opened in an app this way: open it yourself if you trust it.");
+  };
+
+  /**
+   * start_claude { folder, task }: Claude Code in its own console window, in one project folder. Permanent, so it gets
+   * here only after the owner said "confirm" to this folder and these words; the loop checked the words are theirs.
+   */
+  const startClaude = async (args: Record<string, unknown>): Promise<string> => {
+    const folder = String(args.folder).trim().replace(/\\+$/, "");
+    const task = String(args.task).trim();
+    const claude = deps.claude === undefined ? claudeFrom(process.env) : deps.claude;
+    if (!deps.launch || !claude) throw new Refusal("start_claude is not available here.");
+    // "/…", "!…", "@…", "#…" and "-…" mean something else to Claude Code than a task.
+    if (!/^[\p{L}\p{N}]/u.test(task)) throw new Refusal("The task must start with a word.");
+    // One word could be a command of Claude Code's own ("update", "purge"), which it would run instead of a task.
+    if (!/\s/.test(task)) throw new Refusal("The task must be more than one word: say what Claude should do.");
+    const refused = openWithPathRefusal(folder);
+    if (refused !== null) throw new Refusal(refused);
+    if ((await pathKind(folder)) !== "folder" || !openablePath(folder, true)) throw new Refusal("That is not a project folder: give the folder's full path from find_files.");
+    if (!sameRealPath(folder, await realPath(folder))) throw new Refusal("That path goes through a link (a junction or shortcut folder): links are never opened.");
+    const held = USER_FOLDER_NAMES.find((f) => insideOrSame(deps.folders()[f], folder));
+    if (held) throw new Refusal(`That folder is or holds your ${folderWord(held)} folder: Claude Code starts in one project folder only.`);
+    if (folder.split("\\").some((part) => NOT_A_PROJECT.test(part))) throw new Refusal("Claude Code doesn't start in a system or settings folder, only in a project folder.");
+    const markers = await Promise.all(PROJECT_MARKERS.map((m) => pathKind(`${folder}\\${m}`)));
+    if (markers.every((kind) => kind === null || kind === "link")) throw new Refusal("That folder doesn't look like a code project (no package.json, .git or the like), so Claude Code is not started there.");
+    await ownFolder(folder);
+    // Fails closed, as run_command does: a level that can't be read counts as administrator.
+    if (await (deps.elevated ?? (async () => true))().catch(() => true)) throw new Refusal("The app is running as administrator, so Claude Code is not started.");
+    if ((await pathKind(claude.exe)) !== "file") throw new Refusal("Claude Code isn't installed on this PC (no claude.exe in the .local\\bin folder).");
+    if (!(await deps.launch({ file: claude.conhost, args: [claude.exe, ...CLAUDE_ARGS, "--", task], cwd: folder }))) throw new Refusal("Windows could not start Claude Code.");
+    return `Started Claude Code in ${folder}. It is working in its own window and is not finished yet.`;
+  };
+
   /**
    * open_with { path, app }: one folder or file in one catalog app, as `<the app's own exe> <path>`: the path is the one
    * argument, no shell, no cmd /c. The path is checked as the Explorer open is (openablePath, then lstat: it exists, is
@@ -365,18 +439,7 @@ export function agentMoreTools(deps: AgentMoreDeps): ToolRunner {
     if (!openablePath(path, kind === "folder")) throw new Refusal("Only documents, pictures, music, videos and text files open this way, not that type of file.");
     // lstat sees the last part only: a junction in a parent folder would send the app somewhere else (review round 1).
     if (!sameRealPath(path, await realPath(path))) throw new Refusal("That path goes through a link (a junction or shortcut folder): links are never opened.");
-    if (kind === "folder") {
-      const places = {
-        downloads: deps.folders().downloads,
-        appData: [appFolders.localAppData, appFolders.appData].filter((f): f is string => f !== null),
-        temp: deps.tempFolders ?? tempFoldersFrom(process.env),
-        systemDrive: deps.systemDrive === undefined ? (process.env.SystemDrive ?? null) : deps.systemDrive,
-      };
-      const drives = deps.drives ? await deps.drives().catch(() => null) : null;
-      const unsafe = folderOpenRefusal(path, places, driveKindOf(path, drives));
-      if (unsafe !== null) throw new Refusal(unsafe);
-      if (writes.touches(path)) throw new Refusal("Jev copied, moved or unzipped something into that folder, so it isn't opened in an app this way: open it yourself if you trust it.");
-    }
+    if (kind === "folder") await ownFolder(path);
     let exe: string | null = null;
     for (const candidate of picked.exes) {
       if ((await pathKind(candidate)) === "file" && sameRealPath(candidate, await realPath(candidate))) {
@@ -842,6 +905,7 @@ export function agentMoreTools(deps: AgentMoreDeps): ToolRunner {
     look_at_screen: lookAtScreen,
     lock_pc: lockPc,
     power: powerAction,
+    start_claude: startClaude,
     set_timer: setTimer,
     list_timers: listTimers,
     cancel_timer: cancelTimer,

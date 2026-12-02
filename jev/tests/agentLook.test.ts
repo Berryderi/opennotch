@@ -56,7 +56,7 @@ describe("look_at_screen: the size sent", () => {
 describe("look_at_screen: the tool", () => {
   it("is a read tool that only the cloud brain gets", () => {
     expect(toolByName("look_at_screen")?.risk).toBe("read");
-    expect(CLOUD_ONLY_TOOLS).toEqual(["look_at_screen", "open_with"]);
+    expect(CLOUD_ONLY_TOOLS).toEqual(["look_at_screen", "open_with", "start_claude"]);
     expect(describeCall({ name: "look_at_screen", args: { screen: 2 } })).toBe("Look at screen 2");
     expect(describeCall({ name: "look_at_screen", args: {} })).toBe("Look at the active window");
     expect(workingText("look_at_screen")).toBe("Looking at the screen…");
