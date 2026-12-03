@@ -70,6 +70,7 @@ export function spawnDetached(cmd: Command, onError: (err: Error) => void): void
  * missing or broken program is reported, not claimed done (open_with, review round 1). Argument array, no shell.
  */
 export function startDetached(cmd: Command): Promise<boolean> {
+  if (/(^|[\\/])conhost\.exe$/i.test(cmd.file)) return startConsole(cmd);
   return new Promise((resolve) => {
     let child: ReturnType<typeof spawn>;
     try {
@@ -82,6 +83,37 @@ export function startDetached(cmd: Command): Promise<boolean> {
       child.unref();
       resolve(true);
     });
+    child.once("error", () => resolve(false));
+  });
+}
+
+/** How long a console must stay up to count as started. */
+const CONSOLE_ALIVE_MS = 1000;
+
+/** Fixed text: the program, its arguments and the folder come in as variables, never as PowerShell. */
+const START_CONSOLE = `
+$i = New-Object Diagnostics.ProcessStartInfo $env:OPENNOTCH_LAUNCH_FILE, $env:OPENNOTCH_LAUNCH_ARGS
+$i.UseShellExecute = $true
+if ($env:OPENNOTCH_LAUNCH_CWD) { $i.WorkingDirectory = $env:OPENNOTCH_LAUNCH_CWD }
+Remove-Item Env:OPENNOTCH_LAUNCH_*
+try { $p = [Diagnostics.Process]::Start($i) } catch { exit 1 }
+if ($p.WaitForExit(${CONSOLE_ALIVE_MS})) { exit 1 }
+exit 0`;
+
+/** One argument as Windows programs read it back (CommandLineToArgvW): backslashes count only before a quote. */
+const quoteArg = (arg: string): string => `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1")}"`;
+
+/**
+ * Starts conhost.exe with a window. Given any input and output to use, as spawn always does ("ignore" is NUL), conhost
+ * opens no window, reads the end of that input and quits with its program; Windows' own start (UseShellExecute) gives
+ * it none. Resolves false when it did not start or ended at once.
+ */
+function startConsole(cmd: Command): Promise<boolean> {
+  return new Promise((resolve) => {
+    const powershell = `${process.env.SystemRoot ?? "C:\\Windows"}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+    const env = { ...process.env, OPENNOTCH_LAUNCH_FILE: cmd.file, OPENNOTCH_LAUNCH_ARGS: cmd.args.map(quoteArg).join(" "), OPENNOTCH_LAUNCH_CWD: cmd.cwd ?? "" };
+    const child = spawn(powershell, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(START_CONSOLE, "utf16le").toString("base64")], { env, stdio: "ignore", windowsHide: true });
+    child.once("exit", (code) => resolve(code === 0));
     child.once("error", () => resolve(false));
   });
 }
