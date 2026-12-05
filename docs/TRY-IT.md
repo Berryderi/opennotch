@@ -1,5 +1,7 @@
 # Try OpenNotch
 
+**This is the hackathon demo guide (Mac + VoiceOS, public tunnel). Don't use it to set up your own computer:** a public tunnel leaves only a 6-digit code between the internet and your computer. Use Tailscale as in [DESK.md](DESK.md).
+
 `<your-tunnel-url>` below is the `https://….trycloudflare.com` address that `cloudflared` prints on the Mac (step 4 of the second section). It changes every time the tunnel starts.
 
 ## Judges: try it on your phone

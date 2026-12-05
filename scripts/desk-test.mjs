@@ -1,5 +1,5 @@
 // Desk API test (contract: notes/briefs/desk-lock.md), against a running Next server:
-//   npm run build && npx next start -p 3101   then   BASE_URL=http://localhost:3101 node scripts/desk-test.mjs
+//   npm run build && npx next start -p 3101 -H 127.0.0.1   then   BASE_URL=http://localhost:3101 node scripts/desk-test.mjs
 // Runs the wrong-code lockout LAST (it locks code checks for 60 s; a new session clears it).
 const base = process.env.BASE_URL ?? "http://localhost:3101";
 const assert = (cond, msg) => { if (!cond) throw new Error(`FAIL: ${msg}`); console.log(`ok - ${msg}`); };
