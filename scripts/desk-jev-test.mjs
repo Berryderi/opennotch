@@ -3,7 +3,7 @@
 // Starts `next start` on 127.0.0.1:<DESK_JEV_PORT, default 3201> with JEV_BRIDGE_FILE pointing at a temp bridge.json,
 // plus a fake bridge (node http on 127.0.0.1) that checks the Bearer token. Stops both when done.
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,7 +13,10 @@ const port = Number(process.env.DESK_JEV_PORT ?? 3201);
 const base = `http://localhost:${port}`;
 const token = randomBytes(16).toString("hex");
 const assert = (cond, msg) => { if (!cond) throw new Error(`FAIL: ${msg}`); console.log(`ok - ${msg}`); };
-const req = (path, { code, ...init } = {}) => fetch(`${base}${path}`, { ...init, headers: { ...(code ? { "x-desk-code": code } : {}), ...(init.headers ?? {}) } });
+// The desktop app's key: its window's requests carry it (req). Another program on the PC has none (bare).
+const hostKey = randomBytes(32).toString("hex");
+const bare = (path, { code, ...init } = {}) => fetch(`${base}${path}`, { ...init, headers: { ...(code ? { "x-desk-code": code } : {}), ...(init.headers ?? {}) } });
+const req = (path, init = {}) => bare(path, { ...init, headers: { "x-opennotch-host": hostKey, ...(init.headers ?? {}) } });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** A tiny valid 16 kHz mono PCM16 WAV (header + 0.1 s of silence). */
@@ -50,7 +53,7 @@ writeFileSync(bridgeFile, JSON.stringify({ port: fakePort, token }));
 // ---- the app, started with the temp bridge file
 const nextBin = join(process.cwd(), "node_modules", "next", "dist", "bin", "next");
 const app = spawn(process.execPath, [nextBin, "start", "-p", String(port), "-H", "127.0.0.1"], {
-  env: { ...process.env, JEV_BRIDGE_FILE: bridgeFile, HUB_BACKEND_URL: "http://127.0.0.1:1" }, // the hub is not needed: played{} only warns
+  env: { ...process.env, JEV_BRIDGE_FILE: bridgeFile, OPENNOTCH_HOST_KEY: hostKey, HUB_BACKEND_URL: "http://127.0.0.1:1" }, // the hub is not needed: played{} only warns
   stdio: ["ignore", "pipe", "pipe"],
 });
 let appLog = "";
@@ -97,6 +100,29 @@ try {
   assert((await req("/api/desk/jev", { method: "POST", headers: { "content-type": "audio/wav", ...away }, body: clip })).status === 403, "POST from the tailnet (forwarded headers) -> 403");
   assert((await req("/api/desk/jev", { headers: away })).status === 403, "GET from the tailnet -> 403");
   assert((await req("/api/desk/jev", { method: "POST", headers: { "content-type": "audio/wav", origin: "https://evil.example", "sec-fetch-site": "cross-site" }, body: clip })).status === 403, "POST from another site's page -> 403");
+  // the server proves to the app that it has the key (the app loads its page only then)
+  const nonce = randomBytes(32).toString("hex");
+  const proved = await (await bare("/api/desk/config", { headers: { "x-opennotch-prove": nonce } })).json();
+  assert(proved.proof === createHmac("sha256", hostKey).update(nonce).digest("hex"), "the server proves it has the app's key, without sending it");
+  assert(!("proof" in (await (await bare("/api/desk/config")).json())), "no proof unless asked");
+  // another program on the PC: no key, or a wrong one
+  const tap = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "confirm", expect: "q" }) };
+  assert((await bare("/api/desk/session", { method: "POST" })).status === 403, "a local program without the app's key can't start a session -> 403");
+  assert((await bare("/api/desk/jev", { method: "POST", headers: { "content-type": "audio/wav" }, body: clip })).status === 403, "a local program can't send Jev a clip -> 403");
+  assert((await bare("/api/desk/jev", tap)).status === 403, "a local program can't tap confirm -> 403");
+  assert((await bare("/api/desk/jev")).status === 403, "a local program can't read Jev's health -> 403");
+  assert((await bare("/api/desk/jev", { ...tap, headers: { ...tap.headers, "x-opennotch-host": "0".repeat(64) } })).status === 403, "a wrong key -> 403");
+  assert((await bare("/api/desk/screens", { method: "POST", code: jevCode, headers: { "content-type": "application/json" }, body: "{}" })).status === 403, "the pairing code alone can't name the monitors -> 403");
+  assert((await req("/api/desk/jev", { headers: away })).status === 403, "the key doesn't help from the tailnet -> 403");
+  assert((await bare("/api/desk/status", { code: jevCode })).status === 200, "the phone's routes still need only the code");
+  // an old /desk/host tab in a browser on the PC (no key, a dead code) must not lock the phone out (PR #26)
+  const dead = jevCode === "000000" ? "111111" : "000000";
+  const tries = [];
+  for (let i = 0; i < 6; i++) tries.push((await bare("/api/desk/status", { code: dead })).status);
+  assert(tries.join() === "401,401,401,401,429,429", "a local program's wrong codes lock out local programs: no endless guessing");
+  assert((await bare("/api/desk/status", { code: jevCode })).status === 429, "...also with the right code, for that minute");
+  assert((await bare("/api/desk/status", { code: jevCode, headers: away })).status === 200, "...but never the phone");
+  assert((await req("/api/desk/status", { code: jevCode })).status === 200, "...and never the app's own window");
   assert(seen.length === before, "a refused request never reaches the bridge");
 
   // body checks

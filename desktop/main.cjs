@@ -8,6 +8,7 @@
 "use strict";
 const { app, BrowserWindow, Menu, Tray, desktopCapturer, dialog, ipcMain, nativeImage, screen, session, shell } = require("electron");
 const { spawn } = require("node:child_process");
+const { createHmac, randomBytes } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { moveOldUserData } = require("./migrate.cjs");
@@ -16,6 +17,7 @@ const ROOT = path.join(__dirname, "..");
 const PORT = Number(process.env.OPENNOTCH_PORT) || 3000;
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 const HOST_URL = `${ORIGIN}/desk/host?engine=jev`;
+const HOST_KEY = randomBytes(32).toString("hex"); // new at each start: our window's requests carry it, so the server knows them from other programs on the PC
 const HIDDEN_FLAG = "--hidden"; // started with Windows: stay in the tray
 const LOGIN_NAME = "OpenNotch"; // the name in Windows' startup list (Electron's default would be "electron.app.Electron")
 const OLD_NAME = "pocketnotch"; // the app's name until 2026-11-30: its settings folder; "PocketNotch" in the startup list
@@ -125,15 +127,23 @@ async function serverAnswers() {
   }
 }
 
-async function startServer() {
-  const already = await serverAnswers();
-  if (already === 401) {
-    log("server_reused", { port: PORT });
-    return true;
+/** Whether our own server answers: only it has HOST_KEY, so a program that took the port first can't pass. */
+async function ourServerAnswers() {
+  const nonce = randomBytes(32).toString("hex");
+  try {
+    const res = await fetch(`${ORIGIN}/api/desk/config`, { headers: { "x-opennotch-prove": nonce }, redirect: "error", signal: AbortSignal.timeout(2000) });
+    return (await res.json()).proof === createHmac("sha256", HOST_KEY).update(nonce).digest("hex");
+  } catch {
+    return false;
   }
+}
+
+async function startServer() {
+  // Never a server this app didn't start, even one that answers like ours: the Claude key is pasted on its page.
+  const already = await serverAnswers();
   if (already !== 0) {
     log("server_port_taken", { port: PORT, status: already });
-    dialog.showErrorBox("OpenNotch", `Port ${PORT} is used by another program (maybe an older OpenNotch, or npm run demo). Close it, then start OpenNotch again.`);
+    dialog.showErrorBox("OpenNotch", `Port ${PORT} is used by another program (maybe an older OpenNotch, or npm run demo). Close it, or restart the PC, then start OpenNotch again.`);
     return false;
   }
   if (!fs.existsSync(path.join(ROOT, ".next", "BUILD_ID"))) {
@@ -143,23 +153,29 @@ async function startServer() {
   const out = fs.openSync(path.join(app.getPath("userData"), "server.log"), "a");
   server = spawn(process.execPath, [path.join(ROOT, "node_modules", "next", "dist", "bin", "next"), "start", "-p", String(PORT), "-H", "127.0.0.1"], {
     cwd: ROOT,
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", NODE_ENV: "production", JEV_BRIDGE_FILE: path.join(jevDataDir(), "bridge.json") },
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", NODE_ENV: "production", JEV_BRIDGE_FILE: path.join(jevDataDir(), "bridge.json"), OPENNOTCH_HOST_KEY: HOST_KEY },
     stdio: ["ignore", out, out],
     windowsHide: true,
   });
   server.on("exit", (code) => {
     log("server_exit", { code });
     server = null;
-    if (!quitting) dialog.showErrorBox("OpenNotch", "The OpenNotch server stopped. Start OpenNotch again.");
+    if (quitting) return;
+    // First the window: it must not go on talking to whatever program takes the port next.
+    if (win) win.destroy();
+    win = null;
+    dialog.showErrorBox("OpenNotch", "The OpenNotch server stopped. Start OpenNotch again.");
+    app.quit();
   });
   const until = Date.now() + SERVER_WAIT_MS;
-  while (Date.now() < until) {
-    if ((await serverAnswers()) === 401) {
+  while (Date.now() < until && server) {
+    if (await ourServerAnswers()) {
       log("server_ready", { port: PORT });
       return true;
     }
     await new Promise((r) => setTimeout(r, SERVER_POLL_MS));
   }
+  if (!server) return false; // it exited: its exit handler has said so
   log("server_timeout", { port: PORT });
   dialog.showErrorBox("OpenNotch", "The OpenNotch server didn't start in time.");
   return false;
@@ -281,6 +297,10 @@ if (!app.requestSingleInstanceLock()) {
       done(allowed);
     });
     session.defaultSession.setPermissionCheckHandler((wc, permission, origin, details) => permission === "media" && fromOurPage(origin) && details.mediaType !== "audio");
+    session.defaultSession.webRequest.onBeforeSendHeaders({ urls: [`${ORIGIN}/api/desk/*`] }, (details, done) => {
+      const ours = win && details.webContentsId === win.webContents.id;
+      done({ requestHeaders: ours ? { ...details.requestHeaders, "x-opennotch-host": HOST_KEY } : details.requestHeaders });
+    });
     // The Claude key for Jev's cloud brain: pasted on the PC page, straight to this process (never through the server),
     // encrypted by Windows for this app. The page only ever learns whether one is saved.
     ipcMain.handle("opennotch:claude-key", async (e, action, pasted) => {

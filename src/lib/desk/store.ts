@@ -39,8 +39,7 @@ type DeskStore = {
   hostSeen: number; phoneSeen: number;
   hostPolling: number; phonePolling: number; // open long-polls (they count as online)
   lastSayAt: number | null; lastPlayedAt: number | null; lastReplyAt: number | null;
-  badCodes: number[];
-  lockedUntil: number;
+  guess: Record<"away" | "pc", { badCodes: number[]; lockedUntil: number }>; // wrong codes, counted apart (checkCode)
   screens: Screen[]; // the computer's monitors, left to right (desktop app); empty = one screen, shared from a browser
   screen: number; // the monitor the phone looks at (index into screens)
 };
@@ -50,7 +49,8 @@ function fresh(): DeskStore {
   return {
     code: null, engine: "mac", frame: null, frameTimes: [], clips: [], replies: [], nextReplyId: 1, nextSeq: 1, nextClipId: 1,
     frameWaiters: new Set(), sayWaiters: new Set(), replyWaiters: new Set(),
-    hostSeen: 0, phoneSeen: 0, hostPolling: 0, phonePolling: 0, lastSayAt: null, lastPlayedAt: null, lastReplyAt: null, badCodes: [], lockedUntil: 0,
+    hostSeen: 0, phoneSeen: 0, hostPolling: 0, phonePolling: 0, lastSayAt: null, lastPlayedAt: null, lastReplyAt: null,
+    guess: { away: { badCodes: [], lockedUntil: 0 }, pc: { badCodes: [], lockedUntil: 0 } },
     screens: [], screen: 0,
   };
 }
@@ -68,20 +68,23 @@ export function newSession(engine: Engine = "mac"): string {
 
 export type CodeCheck = "ok" | "bad" | "locked";
 /**
- * `fromPc`: the request came from this computer itself (fromThisMac). Its wrong codes never count and it is never
- * locked out: the lockout stops tailnet guessing, and anyone at the PC can make a new code anyway. Without this, a
- * stale OpenNotch window still polling with a replaced code locked the phone and the PC out over and over.
+ * Who sent the code. "app": the PC's own page (fromThisMac); its wrong codes never count and it is never locked out:
+ * it can make a new code anyway. "pc": another program on this computer, like an old /desk/host tab in a browser.
+ * "away": the phone and the tailnet. Those two are counted apart: without this, a stale page on the PC still polling
+ * with a replaced code locked the phone out over and over.
  */
-export function checkCode(given: string | null, now = Date.now(), fromPc = false): CodeCheck {
-  if (!fromPc && now < desk.lockedUntil) return "locked";
+export type CodeFrom = "app" | "pc" | "away";
+export function checkCode(given: string | null, now = Date.now(), from: CodeFrom = "away"): CodeCheck {
+  const guess = from === "app" ? null : desk.guess[from];
+  if (guess && now < guess.lockedUntil) return "locked";
   const want = desk.code;
   const ok = !!want && !!given && given.length === want.length && timingSafeEqual(Buffer.from(given), Buffer.from(want));
   if (ok) return "ok";
-  if (fromPc) return "bad";
-  desk.badCodes = [...desk.badCodes.filter((t) => now - t < BAD_CODE_WINDOW_MS), now];
-  if (desk.badCodes.length >= MAX_BAD_CODES) {
-    desk.lockedUntil = now + LOCKOUT_MS;
-    desk.badCodes = [];
+  if (!guess) return "bad";
+  guess.badCodes = [...guess.badCodes.filter((t) => now - t < BAD_CODE_WINDOW_MS), now];
+  if (guess.badCodes.length >= MAX_BAD_CODES) {
+    guess.lockedUntil = now + LOCKOUT_MS;
+    guess.badCodes = [];
     return "locked";
   }
   return "bad";

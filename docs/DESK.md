@@ -99,6 +99,8 @@ monitor left to right, and the phone swipes between them (or taps 1 2 3). It liv
 2. `npm run app`. The window shows the code; closing it keeps OpenNotch in the tray (Quit is in the tray menu).
 3. Phone: as in steps 3 and 5 below (`tailscale serve --bg --https=8443 3000`, then the :8443/desk link).
 
+Only the app's own window counts as the PC: it carries a key made new at each start (`OPENNOTCH_HOST_KEY`). While the app runs, /desk/host in a normal browser and scripts that call `/api/desk/session` or `/api/desk/jev` get 403. The app also refuses a server it didn't start.
+
 Jev runs inside the app, phone only (no Jev hotkey, windows or PC microphone); no separate Jev to start. On first start it copies your old Jev setup from %APPDATA%\jev-launcher (the originals stay). For the Claude brain, paste your Claude API key once on the PC page (Windows ties the old saved key to the old app, so it can't be copied). Settings and logs: %APPDATA%\opennotch (`OPENNOTCH_USER_DATA` for another folder, `OPENNOTCH_PORT` for another port).
 
 ## PC + jev-launcher (instead of Mac + VoiceOS)

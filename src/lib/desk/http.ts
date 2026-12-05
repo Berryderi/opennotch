@@ -1,4 +1,5 @@
 // Shared request checks for the /api/desk/* route handlers.
+import { createHash, timingSafeEqual } from "node:crypto";
 import { DESK_CODE_HEADER } from "./client";
 import { checkCode } from "./store";
 
@@ -9,7 +10,7 @@ export const fail = (status: number, error: string) => json({ error }, status);
 /** null when the pairing code (header x-desk-code or ?code=) is right; otherwise the 401/429 to return. */
 export function requireCode(request: Request): Response | null {
   const given = request.headers.get(DESK_CODE_HEADER) ?? new URL(request.url).searchParams.get("code");
-  const result = checkCode(given, Date.now(), fromThisMac(request));
+  const result = checkCode(given, Date.now(), fromThisMac(request) ? "app" : isLocal(request) ? "pc" : "away");
   if (result === "locked") return fail(429, "Too many wrong codes. Wait a minute.");
   return result === "ok" ? null : fail(401, "Wrong or expired pairing code.");
 }
@@ -24,9 +25,26 @@ const LOOPBACK_IPS = new Set(["::1", "127.0.0.1", "::ffff:127.0.0.1"]);
  * Mac's own browser shows ::1. (The Host check alone can be spoofed.)
  */
 export function fromThisMac(request: Request): boolean {
+  return hasHostKey(request) && isLocal(request);
+}
+
+function isLocal(request: Request): boolean {
   const host = (request.headers.get("host") ?? "").replace(/:\d+$/, "").toLowerCase();
   const xff = (request.headers.get("x-forwarded-for") ?? "").trim();
   return LOOPBACK_HOSTS.has(host) && !request.headers.has("tailscale-user-login") && (xff === "" || LOOPBACK_IPS.has(xff)) && !crossSite(request);
+}
+
+/**
+ * The desktop app makes a new random key at each start, gives it to this server (OPENNOTCH_HOST_KEY) and adds it to its
+ * own window's requests (desktop/main.cjs). So another program or Windows account on the PC can't start a session or
+ * command Jev: being on this computer is not enough. Without the variable (npm run demo, a plain browser): not checked.
+ */
+const HOST_KEY_HEADER = "x-opennotch-host";
+function hasHostKey(request: Request): boolean {
+  const want = process.env.OPENNOTCH_HOST_KEY;
+  if (!want) return true;
+  const digest = (s: string) => createHash("sha256").update(s).digest();
+  return timingSafeEqual(digest(request.headers.get(HOST_KEY_HEADER) ?? ""), digest(want));
 }
 
 /** A page from another site in the Mac's browser could POST here (a simple request needs no preflight) and reset
