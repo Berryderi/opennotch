@@ -15,4 +15,4 @@ npm test
 ```
 The phone needs HTTPS for the mic: `tailscale serve --bg 3000`, with Tailscale on the phone too. Never put it on a public address (`tailscale funnel`, a `cloudflared` tunnel): then only a 6-digit code stands between the internet and your computer. The Windows app: [docs/DESK.md](docs/DESK.md), "Desktop app (Windows)".
 
-Dependencies: Next.js 16, React 19, qrcode (plus posthog-js, posthog-node and zod, unused, left over from the original repo). Credits: [CREDITS.md](CREDITS.md).
+Dependencies: Next.js 16, React 19, qrcode, Electron, the Anthropic SDK, node-llama-cpp and sherpa-onnx-node. Credits: [CREDITS.md](CREDITS.md).

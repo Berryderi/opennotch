@@ -22,16 +22,12 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.14.0",
-    "@modelcontextprotocol/sdk": "^1.32.2",
     "next": "16.4.6",
     "node-llama-cpp": "3.22.4",
-    "posthog-js": "^1.455.4",
-    "posthog-node": "^6.2.0",
     "qrcode": "^1.5.4",
     "react": "19.3.0",
     "react-dom": "19.3.0",
-    "sherpa-onnx-node": "1.13.8",
-    "zod": "^4.6.7"
+    "sherpa-onnx-node": "1.13.8"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
