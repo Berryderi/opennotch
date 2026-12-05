@@ -55,6 +55,7 @@ body:has(.pn-landing) { background: #f3f0e8; color-scheme: light; }
 .pn-split { display: grid; gap: 3rem; }
 .pn-split p { color: var(--pn-muted); max-width: 30rem; }
 .pn-split h2 { margin-bottom: 1rem; }
+.pn-landing .pn-split p + p { margin-top: 1rem; }
 .pn-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.75rem; }
 .pn-list li { padding-left: 1.5rem; position: relative; max-width: 30rem; }
 .pn-list li::before { content: ""; position: absolute; left: 0; top: 0.7em; width: 8px; height: 8px; border-radius: 50%; background: var(--pn-accent); }
