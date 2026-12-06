@@ -287,6 +287,10 @@ export function sendConfirmText(call: ToolCall, front: FrontWindow | null): Retu
   if (call.name === "compose_email") {
     // It asks for an address the owner did not say, or a body that goes on the clipboard (sends.ts): nothing is sent.
     head = `${describeCall(call)}${draftNeedsPaste(call.args) ? ", with the message on the clipboard to paste" : ""} (not sent)`;
+  } else if (call.name === "calendar_event") {
+    // Nothing is saved, but the title and details are already in the address that opens (sends.ts).
+    const details = text(call.args.details);
+    head = `${describeCall(call)}${details !== "" ? `, with the details ${quoted(details)}` : ""}: this text goes to Google Calendar's address, not saved`;
   } else if (call.name === "open") {
     head = `Open ${quoted(call.args.what)}: the whole address goes to that site`;
   } else if (call.name === "search_web") {

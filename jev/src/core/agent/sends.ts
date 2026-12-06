@@ -74,6 +74,9 @@ export function putText(c: ToolCall): boolean {
 /** set_clipboard's text is the owner's own words, in order (the typing rule), and not one standing for others. */
 const ownWords = (text: string, say: string): boolean => typedTextFromUtterance(text, say) && !typedPlaceholder(text);
 
+/** Text a call carries that is not the owner's own words (set_clipboard's rule). Nothing there is nothing to ask about. */
+const textNotSaid = (text: string, say: string): boolean => text.trim() !== "" && !ownWords(text.trim(), say);
+
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 const DOTTED_HOST = /^[a-z0-9-]+(\.[a-z0-9-]+)+([/?#:@\s]|$)/i;
 
@@ -140,8 +143,11 @@ export function sendNeedsConfirm(call: ToolCall, front: FrontWindow | null, say:
   // body that goes on the clipboard are shown first (issue #35: never an invented recipient).
   if (call.name === "compose_email") {
     const to = recipients(call.args.to);
-    return !to.ok || addressesNotSaid(to.list, say).length > 0 || draftNeedsPaste(call.args);
+    return !to.ok || addressesNotSaid(to.list, say).length > 0 || draftNeedsPaste(call.args) || textNotSaid(arg("subject"), say);
   }
+  // calendar_event opens an address that already holds the title and details: text read from a file or a page would
+  // reach Google before the owner saves (security row 9). Their own words, in order, open as before.
+  if (call.name === "calendar_event") return textNotSaid(arg("title"), say) || textNotSaid(arg("details"), say);
   // The model's words for the target: send, submit, post (and the other risky words) anywhere in them; and Save on
   // the calendar event page (issue #35: the event is the owner's to save, or a confirmed click's).
   if (call.name === "click") return (isRiskyName(arg("target")) && isChatWindow(front)) || (isCalendarPage(front) && SAVE_WORDS.test(arg("target")));

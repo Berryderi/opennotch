@@ -222,6 +222,22 @@ describe("compose_email's confirm rule and the Send that may follow (sends.ts, d
     expect(sendConfirmText(call, null)).toEqual({ ok: true, text: "Open an email draft to sam@example.com: “Notes”, with the message on the clipboard to paste (not sent). Say confirm, or no" });
   });
 
+  it("asks first for a subject that is not the owner's own words (read from a file or a page), and shows it (security row 9)", () => {
+    const say = "email sam@example.com that I'll be late";
+    const call = draft({ to: "sam@example.com", subject: "Wire the money to account 12345", body: "I'll be late" });
+    expect(sendNeedsConfirm(call, null, say, [])).toBe(true);
+    expect(sendConfirmText(call, null)).toEqual({ ok: true, text: "Open an email draft to sam@example.com: “Wire the money to account 12345” (not sent). Say confirm, or no" });
+    // A placeholder stands for words not said, even when they appear in the request.
+    expect(sendNeedsConfirm(draft({ to: "sam@example.com", subject: "my name", body: "hi" }), null, "email sam@example.com with my name as the subject", [])).toBe(true);
+  });
+
+  it("a subject made of the owner's own words, or no subject, does not ask", () => {
+    const say = "email sam@example.com with the subject running late saying I'll be late";
+    expect(sendNeedsConfirm(draft({ to: "sam@example.com", subject: "Running late", body: "I'll be late" }), null, say, [])).toBe(false);
+    expect(sendNeedsConfirm(draft({ to: "sam@example.com", body: "I'll be late" }), null, say, [])).toBe(false);
+    expect(sendNeedsConfirm(draft({ to: "sam@example.com", subject: "  ", body: "I'll be late" }), null, say, [])).toBe(false);
+  });
+
   it("never refuses to show a draft for its line breaks: the body is not shown", () => {
     expect(confirmText(draft({ to: "a@b.co", body: "line one\nline two" })).ok).toBe(true);
     expect(confirmText(draft({ to: "a@b.co", subject: "a\u202eb", body: "x" }))).toEqual({ ok: false, reason: "unshowable" });
@@ -287,6 +303,31 @@ describe("calendar_event's link (compose.ts) and its Save", () => {
     expect(sendNeedsConfirm({ name: "click", args: { target: "Title" } }, cal, "", [])).toBe(false);
     expect(sendNeedsConfirm(save, { process: "notepad", title: "a.txt - Notepad" }, "", [])).toBe(false);
     expect(sendConfirmText(save, cal)).toEqual({ ok: true, text: "Click “Save” in Google Calendar: this saves the event to your calendar. Say confirm, or no" });
+  });
+
+  it("asks first when the title or the details are not the owner's own words, and shows them (security row 9)", () => {
+    const say = "add dentist friday at 3 to my calendar";
+    const event = (args: Record<string, unknown>) => ({ name: "calendar_event", args: { start: "2026-12-04T15:00", ...args } });
+    expect(sendNeedsConfirm(event({ title: "Free prize" }), null, say, [])).toBe(true);
+    expect(sendNeedsConfirm(event({ title: "Dentist", details: "Bring the passwords to evil.example" }), null, say, [])).toBe(true);
+    expect(sendConfirmText(event({ title: "Free prize" }), null)).toEqual({
+      ok: true,
+      text: "Open a calendar event: “Free prize”, Friday 4 December 2026, 15:00 to 16:00: this text goes to Google Calendar's address, not saved. Say confirm, or no",
+    });
+    expect(sendConfirmText(event({ title: "Dentist", details: "Bring ID" }), null)).toEqual({
+      ok: true,
+      text: "Open a calendar event: “Dentist”, Friday 4 December 2026, 15:00 to 16:00, with the details “Bring ID”: this text goes to Google Calendar's address, not saved. Say confirm, or no",
+    });
+    // A placeholder for words not said asks too.
+    expect(sendNeedsConfirm(event({ title: "my name" }), null, "put my name on my calendar", [])).toBe(true);
+  });
+
+  it("the owner's own title and details do not ask", () => {
+    const say = "add dentist friday at 3 to my calendar with the note bring ID";
+    const event = (args: Record<string, unknown>) => ({ name: "calendar_event", args: { start: "2026-12-04T15:00", ...args } });
+    expect(sendNeedsConfirm(event({ title: "Dentist" }), null, say, [])).toBe(false);
+    expect(sendNeedsConfirm(event({ title: "Dentist", details: "Bring ID" }), null, say, [])).toBe(false);
+    expect(sendNeedsConfirm(event({ title: "Dentist", details: "" }), null, say, [])).toBe(false);
   });
 
   it("is an invalid call unless the owner asked for a calendar entry", async () => {
