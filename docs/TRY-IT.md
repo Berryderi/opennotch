@@ -1,31 +1,56 @@
-# Try OpenNotch
+# Try OpenNotch on your Windows PC
 
-**This is the hackathon demo guide (Mac + VoiceOS, public tunnel). Don't use it to set up your own computer:** a public tunnel leaves only a 6-digit code between the internet and your computer. Use Tailscale as in [DESK.md](DESK.md).
+OpenNotch is early: there is no installer, so you set it up by hand with the steps below. The full runbook with every check is [DESK.md](DESK.md), section "Desktop app (Windows)".
 
-`<your-tunnel-url>` below is the `https://….trycloudflare.com` address that `cloudflared` prints on the Mac (step 4 of the second section). It changes every time the tunnel starts.
+**Keep it on your private network (Tailscale).** Never use a public tunnel or `tailscale funnel`: then only a 6-digit code stands between the internet and your PC's screen.
 
-## Judges: try it on your phone
+## What you need
+- A Windows 11 PC that stays on, with Node.js 20.9 or newer (for `npm`).
+- Tailscale on the PC and on the phone, signed in to the same account. In the Tailscale admin console, MagicDNS and HTTPS Certificates must be on (the phone's microphone only works over HTTPS).
+- A Claude API key, or a local model running in Ollama.
 
-1. Someone at our table has the Mac page open; it shows a 6-digit code in big numbers.
-2. On your phone, open **`<your-tunnel-url>/desk`** in the browser.
-3. Type the 6-digit code from the Mac.
-4. Tap **Enable mic** and allow the microphone.
-5. You now see the Mac's screen live on your phone.
-6. Press and hold **Hold to talk**, say what you want (for example "open the calculator"), then let go.
-7. Watch the Mac do it on your phone. The phone says "Played on Mac" when the Mac has played your voice to VoiceOS.
-8. If VoiceOS answers out loud, the phone plays the answer back to you.
-9. Nothing is installed on your phone: it is just a web page.
+## Set up the PC
+1. In the repo folder, once and after each update:
+   ```
+   npm ci
+   node node_modules/electron/install.js
+   npm run app:build
+   ```
+2. Start the app: `npm run app`. The window shows a 6-digit code. Closing the window keeps OpenNotch in the tray (Quit is in the tray menu).
+3. For the Claude brain, paste your Claude API key once on the PC page. Once it is saved, your request, the titles of your open windows and what OpenNotch reads to answer you (such as a file or a picture of the screen) go to Claude.
+4. Make the PC reachable from your phone, on your private network only:
+   ```
+   tailscale serve --bg --https=8443 3000
+   ```
+5. Check that only the app itself can start a session. From the phone's browser or another device on the tailnet, run:
+   ```
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST https://<pc-name>.<tailnet>.ts.net:8443/api/desk/session
+   ```
+   It must print `403`. If it prints `200`, stop and don't use the phone: anyone on the tailnet could take over the pairing.
 
-## Use it with your own Mac
+## Use it from the phone
+1. On the phone, open `https://<pc-name>.<tailnet>.ts.net:8443/desk` (Wi-Fi or cellular, Tailscale connected).
+2. Type the 6-digit code from the PC.
+3. Tap the big button once (it says **Tap to start**) and allow the microphone.
+4. You now see the PC's screen live. Swipe, or tap 1 2 3, to change monitor.
+5. Now the button says **Hold to talk**. Hold it, say what you want (for example "open the calculator"), then let go.
+6. The phone shows Jev's answer as text and speaks it. For risky actions (moving or deleting a file, running a command, starting Claude Code, turning the PC off) it shows a card with the exact action: tap **Yes** or **No** (or say confirm, or no).
 
-1. You need: a Mac with VoiceOS, Chrome and Homebrew. In Terminal, in this repo: `bash scripts/opennotch-mac-setup.sh` (add `--dry-run` to only see what it checks). It installs BlackHole 2ch only if you answer **y**; restart the Mac after that install.
-2. VoiceOS settings: microphone (input) = **BlackHole 2ch**.
-3. Start the app on the Mac: `npm run build && npx next start -p 3001 -H 127.0.0.1`.
-4. In a second Terminal: `brew install cloudflared`, then `cloudflared tunnel --url http://127.0.0.1:3001`. It prints `<your-tunnel-url>`.
-5. In Chrome on the Mac open **http://localhost:3001/desk/host** (localhost: only the Mac itself can create the code).
-6. Click **Start sharing the screen** and pick **Entire screen**. Set **Play through** to **BlackHole 2ch**, then click **Enable audio / Test**.
-7. On your phone open `<your-tunnel-url>/desk` and type the code the Mac page shows.
-8. While the phone's voice plays on the Mac, a helper holds **Ctrl+Option** (the VoiceOS agent key; fn+space is only dictation). The page waits 0.6 s before each clip, so there is time to press it.
-9. Anyone with the tunnel address and the code can see your screen: stop `cloudflared` (Ctrl+C) when you are done.
+For a friendlier spoken voice, once: `npm run voice:get` (a free voice model, about 350 MB, checksum-checked, runs on the PC). Without it the phone uses its own voice.
 
-Full setup, troubleshooting and plan B details: [`docs/DESK.md`](DESK.md).
+## If something fails
+| Symptom | Fix |
+|---|---|
+| Phone: the mic button does nothing | You are on `http://`. Use the `https://…ts.net:8443` address. |
+| Phone: back to the pair screen, or a code is refused | The app was restarted: it shows a new code. Type that one. |
+| `tailscale serve` prints a login.tailscale.com link and waits | HTTPS certificates are off: open the link and enable them. |
+| `/desk/host` in Chrome opens, but Start fails with 403 | By design: only the app's own window counts as the PC. Use the window the app opens. |
+| The app says "Port 3000 is used by another program (maybe an older OpenNotch, or npm run demo). Close it, or restart the PC, then start OpenNotch again." | Close the other program (an older OpenNotch in the tray, or `npm run demo`), or restart the PC, then run `npm run app` again. |
+| The app says "OpenNotch isn't built yet. Run: npm run app:build" | Run `npm run app:build`, then `npm run app`. |
+| The app says "The OpenNotch server stopped. Start OpenNotch again." and quits | Run `npm run app` again. The server's log is `server.log` in `%APPDATA%\opennotch`. |
+
+## Turn it off
+`tailscale serve --https=8443 off` (only this one; `tailscale serve reset` would also remove other services on the PC). Quit OpenNotch from the tray menu.
+
+## What doesn't work yet
+See "Known not to work yet" in [HANDOFF.md](HANDOFF.md).
