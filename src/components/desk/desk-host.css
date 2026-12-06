@@ -28,7 +28,7 @@
 
 .desk-dots { list-style: none; display: flex; flex-direction: column; gap: var(--space-2); margin-bottom: var(--space-2); }
 .desk-dots li { display: flex; align-items: center; gap: var(--space-3); font-weight: 600; }
-.desk-dot { width: 14px; height: 14px; border-radius: 50%; background: var(--color-text-muted); }
+.desk-dot { width: 14px; height: 14px; flex-shrink: 0; border-radius: 50%; background: var(--color-text-muted); }
 .desk-dots li[data-on="true"] .desk-dot { background: var(--color-live); }
 
 .desk-clips { list-style: none; display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-3); }
@@ -101,3 +101,4 @@ body:has(.desk-host) {
 .desk-details__body { display: grid; gap: var(--space-5); grid-template-columns: 1fr; padding: var(--space-4) var(--space-2); }
 @media (min-width: 1100px) { .desk-details__body { grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; } }
 .desk-details__group { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.desk-key__note { display: block; margin-top: var(--space-1); font-weight: 400; font-size: 1.125rem; color: var(--color-text-muted); }

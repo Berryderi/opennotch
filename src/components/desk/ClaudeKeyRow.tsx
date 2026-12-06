@@ -14,6 +14,13 @@ const RESULT_TEXT: Record<string, string> = {
   removed: "Removed.",
 };
 
+/**
+ * What goes to Anthropic once a key is saved, checked against the engine (context.ts: the request and up to
+ * MAX_CONTEXT_WINDOWS window titles; tools.ts: read_file, read_screen, look_at_screen) and the landing page.
+ */
+export const CLAUDE_KEY_SENDS =
+  "With a key saved, what you ask, the titles of up to 15 open windows (all of them when it checks what is open), and what OpenNotch reads to answer you (the text of a file or a window, the clipboard, the names of files and folders, a picture of your screen) are sent to Anthropic.";
+
 export function ClaudeKeyRow({ api }: { api: Required<Pick<DesktopApi, "claudeKey">> }) {
   const [state, setState] = useState<ClaudeKeyState | null>(null);
   const [typed, setTyped] = useState("");
@@ -60,6 +67,7 @@ export function ClaudeKeyRow({ api }: { api: Required<Pick<DesktopApi, "claudeKe
             Save
           </Button>
           {note ? <span role="status">{note}</span> : null}
+          <small className="desk-key__note">{CLAUDE_KEY_SENDS}</small>
         </form>
       )}
       {state.saved ? (
