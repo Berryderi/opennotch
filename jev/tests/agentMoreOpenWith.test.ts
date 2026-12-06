@@ -499,7 +499,10 @@ describe.skipIf(process.platform !== "win32")("open_with on Windows (real lstat,
       const marker = path.join(root, "argv.json");
       const script = path.join(docs, "run me.txt");
       await writeFile(script, `require("fs").writeFileSync(${JSON.stringify(marker)}, JSON.stringify(process.argv.slice(1)));`);
-      const m = moreSetup({ apps: async () => [app("Visual Studio Code", exe)], launch: startDetached, appFolders: folders });
+      // The broken program is a second file, not an overwrite of Code.exe: Windows still holds Code.exe right after it ran (EBUSY).
+      const broken = path.join(root, "Programs", "Sublime Text", "sublime_text.exe");
+      await mkdir(path.dirname(broken));
+      const m = moreSetup({ apps: async () => [app("Visual Studio Code", exe), app("Sublime Text", broken)], launch: startDetached, appFolders: folders });
       expect(await m.run("open_with", { path: script, app: "Visual Studio Code" })).toEqual({ ok: true, text: `Opened ${script} in Visual Studio Code.` });
       let got: string | null = null;
       for (let i = 0; i < 100 && got === null; i++) {
@@ -508,8 +511,8 @@ describe.skipIf(process.platform !== "win32")("open_with on Windows (real lstat,
       }
       expect(JSON.parse(got ?? "null")).toEqual([script]);
       // A program Windows can't start is reported, not claimed done.
-      await writeFile(exe, "not a program");
-      expect(await m.run("open_with", { path: script, app: "Visual Studio Code" })).toEqual({ ok: false, reason: "Windows could not start Visual Studio Code." });
+      await writeFile(broken, "not a program");
+      expect(await m.run("open_with", { path: script, app: "Sublime Text" })).toEqual({ ok: false, reason: "Windows could not start Sublime Text." });
     } finally {
       await rm(root, { recursive: true, force: true });
     }
