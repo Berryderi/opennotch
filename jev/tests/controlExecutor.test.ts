@@ -215,7 +215,7 @@ function rig(options: { head?: boolean } = {}) {
     clock = end;
     await flush();
   }
-  function start(steps: Step[], source: "grammar" | "ai" = "grammar") {
+  function start(steps: Step[], source: "grammar" | "ai" | "agent" = "grammar") {
     const box: { outcome?: Outcome } = {};
     const promise = exec.run(steps, { source, heardAt: 1234 }).then((o) => {
       box.outcome = o;
@@ -1116,7 +1116,7 @@ describe("window steps", () => {
   });
 });
 
-describe("Delete from an AI plan into File Explorer waits for confirm (follow-up 5.1)", () => {
+describe("Delete into File Explorer waits for confirm, from a plan (follow-up 5.1) and from the owner's own words (security row 7)", () => {
   const EXPLORER_ASK = "Press Delete in File Explorer: this deletes what is selected. Say confirm, or stop";
   const explorer = (r: ReturnType<typeof rig>) => {
     r.helper.wins = [win(1, { x: 0, y: 0, w: 800, h: 600 }, { process: "explorer", title: "Documents", foreground: true })];
@@ -1160,21 +1160,144 @@ describe("Delete from an AI plan into File Explorer waits for confirm (follow-up
     expect(await promise).toEqual({ ok: true });
   });
 
-  it("the owner's own spoken 'press delete', and Delete in other apps or other keys, do not ask", async () => {
-    const spoken = rig();
-    explorer(spoken);
-    expect(await spoken.start([{ op: "press", keys: "delete" }]).promise).toEqual({ ok: true });
-    expect(spoken.helper.keyed).toEqual([{ chord: "delete", hwnd: 1 }]);
+  it("the owner's own spoken 'press delete' into File Explorer asks too, in the same words, and presses only after 'confirm' (security row 7)", async () => {
+    const r = rig();
+    explorer(r);
+    const { promise } = r.start([{ op: "press", keys: "delete" }]);
+    await r.tick(PLAN_PREVIEW_MS + 100);
+    expect(r.exec.awaitingConfirm).toBe(true);
+    expect(r.said.at(-1)).toEqual({ text: EXPLORER_ASK, tone: "warn" });
+    expect(r.helper.keyed).toEqual([]);
+    expect(r.exec.confirm()).toBe(true);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.helper.keyed).toEqual([{ chord: "delete", hwnd: 1 }]);
+  });
+
+  it("a spoken delete answered with 'stop', or not answered in time, presses nothing", async () => {
+    const late = rig();
+    explorer(late);
+    const timed = late.start([{ op: "press", keys: "delete" }]);
+    await late.tick(PLAN_PREVIEW_MS + ANSWER_WAIT_MS + 100);
+    expect(await timed.promise).toEqual({ ok: false, reason: "timeout" });
+    const stopped = rig();
+    explorer(stopped);
+    const run = stopped.start([{ op: "press", keys: "delete" }]);
+    await stopped.tick(PLAN_PREVIEW_MS + 100);
+    stopped.exec.cancel("voice");
+    expect(await run.promise).toEqual({ ok: false, reason: "cancelled" });
+    expect([...late.helper.keyed, ...stopped.helper.keyed]).toEqual([]);
+  });
+
+  it("a spoken delete with no window in front asks too", async () => {
+    const r = rig();
+    r.helper.wins = [win(1, { x: 0, y: 0, w: 800, h: 600 })];
+    const { promise } = r.start([{ op: "press", keys: "delete" }]);
+    await r.tick(PLAN_PREVIEW_MS + 100);
+    expect(r.said.at(-1)).toEqual({ text: "Press Delete with no window in front: it may delete what is selected. Say confirm, or stop", tone: "warn" });
+    expect(r.helper.keyed).toEqual([]);
+    expect(r.exec.confirm()).toBe(true);
+    expect(await promise).toEqual({ ok: true });
+  });
+
+  it("Delete in other apps, and other keys in File Explorer, do not ask", async () => {
     const notepad = rig();
-    const inNotepad = notepad.start([{ op: "press", keys: "delete" }], "ai");
+    const inNotepad = notepad.start([{ op: "press", keys: "delete" }]);
     await notepad.tick(PLAN_PREVIEW_MS + 100);
     expect(await inNotepad.promise).toEqual({ ok: true });
+    expect(notepad.helper.keyed).toEqual([{ chord: "delete", hwnd: 1 }]);
+    const aiNotepad = rig();
+    const aiRun = aiNotepad.start([{ op: "press", keys: "delete" }], "ai");
+    await aiNotepad.tick(PLAN_PREVIEW_MS + 100);
+    expect(await aiRun.promise).toEqual({ ok: true });
     const enter = rig();
     explorer(enter);
-    const other = enter.start([{ op: "press", keys: "backspace" }], "ai");
+    const other = enter.start([{ op: "press", keys: "backspace" }]);
     await enter.tick(PLAN_PREVIEW_MS + 100);
     expect(await other.promise).toEqual({ ok: true });
-    expect(notepad.exec.awaitingConfirm || enter.exec.awaitingConfirm).toBe(false);
+    expect(notepad.exec.awaitingConfirm || aiNotepad.exec.awaitingConfirm || enter.exec.awaitingConfirm).toBe(false);
+  });
+});
+
+describe("Delete paths that stay as they were (review of PR #54)", () => {
+  const EXPLORER_ASK = "Press Delete in File Explorer: this deletes what is selected. Say confirm, or stop";
+  const NO_WINDOW_ASK = "Press Delete with no window in front: it may delete what is selected. Say confirm, or stop";
+  const explorerWin = (process: string) => [win(1, { x: 0, y: 0, w: 800, h: 600 }, { process, title: "Documents", foreground: true })];
+  const asked = (r: ReturnType<typeof rig>) => r.said.some((m) => m.text.startsWith("Press Delete"));
+
+  it("the agent's own Delete asks nothing here, in File Explorer or with no window: its driver confirms and refuses it", async () => {
+    const inExplorer = rig();
+    inExplorer.helper.wins = explorerWin("explorer");
+    const a = inExplorer.start([{ op: "press", keys: "delete" }], "agent");
+    await inExplorer.tick(PLAN_PREVIEW_MS + 100);
+    expect(await a.promise).toEqual({ ok: true });
+    expect(inExplorer.exec.awaitingConfirm).toBe(false);
+    expect(asked(inExplorer)).toBe(false);
+    expect(inExplorer.helper.keyed).toEqual([{ chord: "delete", hwnd: 1 }]);
+    const noWindow = rig();
+    noWindow.helper.wins = [win(1, { x: 0, y: 0, w: 800, h: 600 })];
+    const b = noWindow.start([{ op: "press", keys: "delete" }], "agent");
+    await noWindow.tick(PLAN_PREVIEW_MS + 100);
+    expect(await b.promise).toEqual({ ok: true });
+    expect(noWindow.exec.awaitingConfirm).toBe(false);
+    expect(asked(noWindow)).toBe(false);
+    expect(noWindow.helper.keyed).toHaveLength(1);
+  });
+
+  it("Delete in a PowerShell window, spoken or from a plan, takes the terminal path: no File Explorer ask", async () => {
+    for (const source of ["grammar", "ai"] as const) {
+      const r = rig();
+      r.helper.wins = [win(3, { x: 0, y: 0, w: 800, h: 600 }, { process: "powershell", title: "Windows PowerShell", foreground: true })];
+      const run = r.start([{ op: "press", keys: "delete" }], source);
+      await r.tick(PLAN_PREVIEW_MS + 100);
+      expect(await run.promise, source).toEqual({ ok: true });
+      expect(r.exec.awaitingConfirm, source).toBe(false);
+      expect(asked(r), source).toBe(false);
+      expect(r.helper.keyed, source).toEqual([{ chord: "delete", hwnd: 3 }]);
+    }
+  });
+
+  it("File Explorer is found by its process name in any spelling: Explorer.EXE asks like explorer", async () => {
+    for (const process of ["Explorer.EXE", "EXPLORER", "explorer.exe"]) {
+      const r = rig();
+      r.helper.wins = explorerWin(process);
+      const { promise } = r.start([{ op: "press", keys: "delete" }]);
+      await r.tick(PLAN_PREVIEW_MS + 100);
+      expect(r.exec.awaitingConfirm, process).toBe(true);
+      expect(r.helper.keyed, process).toEqual([]);
+      expect(r.exec.confirm()).toBe(true);
+      expect(await promise, process).toEqual({ ok: true });
+    }
+  });
+
+  it("a confirm counts for one Delete only: the next Delete asks again, and a confirm with nothing waiting does nothing", async () => {
+    const r = rig();
+    r.helper.wins = explorerWin("explorer");
+    const first = r.start([{ op: "press", keys: "delete" }]);
+    await r.tick(PLAN_PREVIEW_MS + 100);
+    expect(r.exec.confirm()).toBe(true);
+    expect(await first.promise).toEqual({ ok: true });
+    expect(r.helper.keyed).toEqual([{ chord: "delete", hwnd: 1 }]);
+    // Nothing is waiting now: the same word again is refused and presses nothing.
+    expect(r.exec.awaitingConfirm).toBe(false);
+    expect(r.exec.confirm()).toBe(false);
+    expect(r.helper.keyed).toHaveLength(1);
+    // A second Delete asks afresh and presses nothing until it is confirmed.
+    const second = r.start([{ op: "press", keys: "delete" }]);
+    await r.tick(PLAN_PREVIEW_MS + 100);
+    expect(r.exec.awaitingConfirm).toBe(true);
+    expect(r.said.at(-1)).toEqual({ text: EXPLORER_ASK, tone: "warn" });
+    expect(r.helper.keyed).toHaveLength(1);
+    expect(r.exec.confirm()).toBe(true);
+    expect(await second.promise).toEqual({ ok: true });
+    expect(r.helper.keyed).toHaveLength(2);
+    // With no window in front the ask is the other text, and it is a fresh ask too.
+    r.helper.wins = [win(1, { x: 0, y: 0, w: 800, h: 600 })];
+    const third = r.start([{ op: "press", keys: "delete" }]);
+    await r.tick(PLAN_PREVIEW_MS + 100);
+    expect(r.said.at(-1)).toEqual({ text: NO_WINDOW_ASK, tone: "warn" });
+    expect(r.helper.keyed).toHaveLength(2);
+    expect(r.exec.confirm()).toBe(true);
+    expect(await third.promise).toEqual({ ok: true });
   });
 });
 

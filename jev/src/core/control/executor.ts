@@ -169,7 +169,7 @@ function needsConfirm(element: Pick<UiElement, "name" | "cut">): boolean {
 }
 
 const CLICK_ASK = "Say confirm to click it, or stop";
-/** An AI plan's Delete, in fixed words (follow-up 5.1). */
+/** A spoken or planned Delete, in fixed words (follow-up 5.1; security row 7). */
 const PLAN_DELETE_ASK = "Press Delete in File Explorer: this deletes what is selected. Say confirm, or stop";
 const PLAN_DELETE_NO_WINDOW_ASK = "Press Delete with no window in front: it may delete what is selected. Say confirm, or stop";
 
@@ -437,10 +437,12 @@ export class Executor {
           await this.terminalKey(s, win, step.keys, opts.source);
           return this.input(s, () => this.ports.helper.keys(step.keys, win.hwnd));
         }
-        if (opts.source === "ai" && step.keys === "delete" && (win === null || isExplorer(win))) {
-          // An AI plan's Delete in File Explorer deletes the selected files (the planner built "open File Explorer,
-          // click the file, press delete" for "delete the file called ..."). Like a risky click, it waits for the
-          // owner's "confirm". The key still goes only to `win` (the helper refuses it once another window is in front).
+        if (opts.source !== "agent" && step.keys === "delete" && (win === null || isExplorer(win))) {
+          // Delete in File Explorer deletes the selected files, from an AI plan (the planner built "open File Explorer,
+          // click the file, press delete" for "delete the file called ...") or from the owner's own spoken "press
+          // delete" (security row 7: a mishearing or a selection they forgot). Like a risky click, it waits for the
+          // owner's "confirm". The agent's own keys are confirmed by its driver. The key still goes only to `win`
+          // (the helper refuses it once another window is in front).
           await this.askConfirm(s, win ? win.rect : null, win ? PLAN_DELETE_ASK : PLAN_DELETE_NO_WINDOW_ASK);
         }
         return this.input(s, () => this.ports.helper.keys(step.keys, win ? win.hwnd : null));
