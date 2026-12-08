@@ -926,7 +926,7 @@ export default function DeskHost() {
             <div className="desk-details__group">
               <p className="desk-label">Connection</p>
               <ul className="desk-dots">
-                <li data-on={!!stat?.hostOnline}><span className="desk-dot" aria-hidden="true" />Mac (this page) {stat?.hostOnline ? "online" : "offline"}</li>
+                <li data-on={!!stat?.hostOnline}><span className="desk-dot" aria-hidden="true" />{jev ? "PC" : "Mac"} (this page) {stat?.hostOnline ? "online" : "offline"}</li>
                 <li data-on={!!stat?.phoneOnline}><span className="desk-dot" aria-hidden="true" />Phone {stat?.phoneOnline ? "online" : "not connected"}</li>
               </ul>
               <p className="desk-muted">Server fps {stat ? stat.fps : "—"} · last frame {ago(stat?.lastFrameAt)} · last clip {ago(stat?.lastSayAt)}</p>
