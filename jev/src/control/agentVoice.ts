@@ -13,7 +13,7 @@ import { AGENT_LIMITS, type AgentLimits, type AgentResult, type AgentStep, type 
 import type { ToolResult, ToolRunner } from "../core/agent/readTools";
 import { refusalFor } from "../core/agent/refuse";
 import { ROUTED_ONLY_TOOLS, routeTools } from "../core/agent/router";
-import { type FrontWindow, sendNeedsConfirm } from "../core/agent/sends";
+import { type FrontWindow, sendNeedsConfirm, TEXT_READS } from "../core/agent/sends";
 import { TOOLS } from "../core/agent/tools";
 import { ANSWER_WAIT_MS, type Executor, MOUSE_MOVED_PX } from "../core/control/executor";
 import type { ControlHelper, ControlHelperPort } from "../core/control/helper";
@@ -112,6 +112,8 @@ interface Request {
   ran: AgentStep[];
   /** Every call that reached a runner, with its result: kept with a question the request ends on (followUp.ts). */
   trail: FollowUpStep[];
+  /** An earlier request in this chain of follow-ups brought text in (TEXT_READS): carried through every question. */
+  carriedRead: boolean;
   /** The phrase that started it. */
   say: string;
   asked: number;
@@ -144,6 +146,13 @@ interface Request {
   line: { hwnd: number; text: string | null } | null;
 }
 
+/** The earlier exchange's calls that brought text in (sends.ts TEXT_READS), as calls: none for a fresh request. */
+function earlierReads(earlier: Exchange | null, carriedRead: boolean): ToolCall[] {
+  const reads = (earlier?.steps ?? []).filter((s) => TEXT_READS.has(s.name)).map((s) => ({ name: s.name, args: {} }));
+  // A read from further back in the chain of follow-ups is no longer a step of the last exchange: stand in for it.
+  return carriedRead && reads.length === 0 ? [{ name: "read_file", args: {} }] : reads;
+}
+
 export class AgentDriver {
   /** The tools that have a runner, plus answer: agent-guards' "tools offered" argument to runAgent takes this. */
   readonly offered: readonly string[];
@@ -154,7 +163,7 @@ export class AgentDriver {
   private shownClose: { key: string; hwnd: number; title: string } | null = null;
   private current: AgentStatus | null = null;
   /** The last request, when it ended asking the owner something, and when (issue #27). Used once, within FOLLOW_UP_MS. */
-  private question: { exchange: Exchange; at: number } | null = null;
+  private question: { exchange: Exchange; at: number; read: boolean } | null = null;
 
   constructor(private readonly ports: AgentDriverPorts) {
     const gate = ports.slots.permanent ? gatePermanent(this.closeOnlyWhatWasShown(ports.slots.permanent)) : null;
@@ -208,6 +217,7 @@ export class AgentDriver {
    */
   start(say: string): void {
     const earlier = this.asking !== null ? this.question!.exchange : null;
+    const carriedRead = this.asking !== null ? this.question!.read : false;
     this.stop("off");
     const req: Request = {
       abort: new AbortController(),
@@ -215,6 +225,7 @@ export class AgentDriver {
       started: this.ports.now(),
       ran: [],
       trail: [],
+      carriedRead,
       say,
       asked: 0,
       approved: 0,
@@ -307,7 +318,9 @@ export class AgentDriver {
         brain: { next: (r) => (this.show(req, THINKING, "doing"), this.ports.brain.next(r).then(resolved)) },
         run: (name, args) => this.runTool(req, name, args),
         confirm: (call) => this.askConfirm(req, call),
-        callNeedsConfirm: (call, earlier) => this.isSend(req, call, say, earlier),
+        // A follow-up also carries the earlier request's text reads: the model's own question may quote what it read
+        // ("The contract says ... Should I email this to Sam?"), and only these are added, so no other rule changes.
+        callNeedsConfirm: (call, tried) => this.isSend(req, call, say, [...earlierReads(earlier, req.carriedRead), ...tried]),
         log: this.ports.log,
         now: () => this.ports.now(),
       },
@@ -326,7 +339,9 @@ export class AgentDriver {
     const answer = result.outcome === "answered" ? (result.answer ?? "") : "";
     if (asksOwner(answer)) {
       // A question: the next phrase, within FOLLOW_UP_MS, is shown to the model with this exchange (issue #27).
-      this.question = { exchange: { say: req.say, steps: req.trail, question: answer }, at: this.ports.now() };
+      // The taint of a read survives any number of questions: a later question may quote what an earlier one read.
+      const read = req.carriedRead || req.trail.some((t) => TEXT_READS.has(t.name));
+      this.question = { exchange: { say: req.say, steps: req.trail, question: answer }, at: this.ports.now(), read };
       // When the pill is the question itself (nothing ran, no note), it says Jev is waiting for an answer.
       if (pill.text === resultPill({ outcome: "answered", answer, steps: [] }).text) pill = { text: askedText(answer), tone: "info", long: true };
     }

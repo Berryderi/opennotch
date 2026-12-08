@@ -10,7 +10,7 @@ import { folderWord } from "./actPaths";
 import { knownFolder } from "./folders";
 import { chatPlace, type FrontWindow, isBrowser, isCalendarPage } from "./sends";
 import { readsOnly } from "./tools";
-import { calendarEvent, draftNeedsPaste, recipients } from "./compose";
+import { calendarEvent, draftNeedsPaste, emailDraft, recipients } from "./compose";
 import { siteDomain, siteSearchGoesTo } from "./web";
 import { SETTINGS_PAGES, type SettingsPage } from "./settingsPages";
 import { durationWords } from "./timers";
@@ -285,8 +285,12 @@ export function sendConfirmText(call: ToolCall, front: FrontWindow | null): Retu
   if (isWifiOff(call)) return plain;
   let head: string;
   if (call.name === "compose_email") {
-    // It asks for an address the owner did not say, or a body that goes on the clipboard (sends.ts): nothing is sent.
-    head = `${describeCall(call)}${draftNeedsPaste(call.args) ? ", with the message on the clipboard to paste" : ""} (not sent)`;
+    // It asks for an address the owner did not say, text read earlier, or a body that goes on the clipboard (sends.ts):
+    // nothing is sent, but a body that fits is in the address that opens, so it reaches Google or the mail app when
+    // the owner says confirm. The body itself is never shown.
+    const made = emailDraft(call.args);
+    const inAddress = made.ok && made.draft.pasteBody === null ? (made.draft.via === "mail_app" ? ", with the message in the link to your mail app" : ", with the message in Gmail's address") : "";
+    head = `${describeCall(call)}${draftNeedsPaste(call.args) ? ", with the message on the clipboard to paste" : inAddress} (not sent)`;
   } else if (call.name === "calendar_event") {
     // Nothing is saved, but the title and details are already in the address that opens (sends.ts).
     const details = text(call.args.details);

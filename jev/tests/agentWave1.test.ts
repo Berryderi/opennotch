@@ -213,7 +213,7 @@ describe("compose_email's confirm rule and the Send that may follow (sends.ts, d
   it("asks first for an address the owner did not say (read off the screen, or made up), and shows it", () => {
     const call = draft({ to: "teacher@school.org", body: "The essay is attached." });
     expect(sendNeedsConfirm(call, null, "email my teacher that the essay is attached", [])).toBe(true);
-    expect(sendConfirmText(call, null)).toEqual({ ok: true, text: "Open an email draft to teacher@school.org (not sent). Say confirm, or no" });
+    expect(sendConfirmText(call, null)).toEqual({ ok: true, text: "Open an email draft to teacher@school.org, with the message in Gmail's address (not sent). Say confirm, or no" });
   });
 
   it("asks first when the body goes on the clipboard, and says so", () => {
@@ -226,7 +226,7 @@ describe("compose_email's confirm rule and the Send that may follow (sends.ts, d
     const say = "email sam@example.com that I'll be late";
     const call = draft({ to: "sam@example.com", subject: "Wire the money to account 12345", body: "I'll be late" });
     expect(sendNeedsConfirm(call, null, say, [])).toBe(true);
-    expect(sendConfirmText(call, null)).toEqual({ ok: true, text: "Open an email draft to sam@example.com: “Wire the money to account 12345” (not sent). Say confirm, or no" });
+    expect(sendConfirmText(call, null)).toEqual({ ok: true, text: "Open an email draft to sam@example.com: “Wire the money to account 12345”, with the message in Gmail's address (not sent). Say confirm, or no" });
     // A placeholder stands for words not said, even when they appear in the request.
     expect(sendNeedsConfirm(draft({ to: "sam@example.com", subject: "my name", body: "hi" }), null, "email sam@example.com with my name as the subject", [])).toBe(true);
   });
@@ -236,6 +236,34 @@ describe("compose_email's confirm rule and the Send that may follow (sends.ts, d
     expect(sendNeedsConfirm(draft({ to: "sam@example.com", subject: "Running late", body: "I'll be late" }), null, say, [])).toBe(false);
     expect(sendNeedsConfirm(draft({ to: "sam@example.com", body: "I'll be late" }), null, say, [])).toBe(false);
     expect(sendNeedsConfirm(draft({ to: "sam@example.com", subject: "  ", body: "I'll be late" }), null, say, [])).toBe(false);
+  });
+
+  it("asks first after a read that brings text in (file, clipboard, window text, screen picture): the body may carry it (internal-note)", () => {
+    const say = "email sam@example.com a summary of that file";
+    const call = draft({ to: "sam@example.com", body: "Summary: the contract ends in May." });
+    for (const read of ["read_file", "read_clipboard", "read_screen", "look_at_screen"]) {
+      expect(sendNeedsConfirm(call, null, say, [{ name: read, args: {} }]), read).toBe(true);
+    }
+    // Any one of them among other calls is enough.
+    expect(sendNeedsConfirm(call, null, say, [{ name: "find_files", args: {} }, { name: "read_file", args: {} }, { name: "open", args: {} }])).toBe(true);
+    // What it shows is the same as for any asking draft: the address and subject, never the body.
+    expect(sendConfirmText(draft({ to: "sam@example.com", subject: "Summary", body: "Summary: the contract ends in May." }), null)).toEqual({
+      ok: true,
+      text: "Open an email draft to sam@example.com: “Summary”, with the message in Gmail's address (not sent). Say confirm, or no",
+    });
+    // Said once per way the draft opens (the body goes into the address either way), and for a command's output too.
+    expect(sendConfirmText(draft({ to: "sam@example.com", via: "mail_app", body: "Summary" }), null)).toEqual({
+      ok: true,
+      text: "Open an email draft to sam@example.com in your mail app, with the message in the link to your mail app (not sent). Say confirm, or no",
+    });
+    expect(sendNeedsConfirm(call, null, say, [{ name: "run_command", args: {} }])).toBe(true);
+  });
+
+  it("a plain request stays one step, and so does one after calls that bring no text in (list_windows, find_files, open)", () => {
+    const say = "email sam@example.com that I'll be late";
+    const call = draft({ to: "sam@example.com", body: "I'll be late" });
+    expect(sendNeedsConfirm(call, null, say, [])).toBe(false);
+    expect(sendNeedsConfirm(call, null, say, [{ name: "list_windows", args: {} }, { name: "find_files", args: {} }, { name: "open", args: {} }])).toBe(false);
   });
 
   it("never refuses to show a draft for its line breaks: the body is not shown", () => {

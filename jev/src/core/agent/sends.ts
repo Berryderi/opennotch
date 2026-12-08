@@ -74,6 +74,12 @@ export function putText(c: ToolCall): boolean {
 /** set_clipboard's text is the owner's own words, in order (the typing rule), and not one standing for others. */
 const ownWords = (text: string, say: string): boolean => typedTextFromUtterance(text, say) && !typedPlaceholder(text);
 
+/**
+ * The calls that bring text from a file, a page or window, the clipboard or a command's output into the model: a body
+ * written after one may carry it. run_command only exists when commands are turned on.
+ */
+export const TEXT_READS: ReadonlySet<string> = new Set(["read_file", "read_clipboard", "read_screen", "look_at_screen", "run_command"]);
+
 /** Text a call carries that is not the owner's own words (set_clipboard's rule). Nothing there is nothing to ask about. */
 const textNotSaid = (text: string, say: string): boolean => text.trim() !== "" && !ownWords(text.trim(), say);
 
@@ -143,7 +149,9 @@ export function sendNeedsConfirm(call: ToolCall, front: FrontWindow | null, say:
   // body that goes on the clipboard are shown first (issue #35: never an invented recipient).
   if (call.name === "compose_email") {
     const to = recipients(call.args.to);
-    return !to.ok || addressesNotSaid(to.list, say).length > 0 || draftNeedsPaste(call.args) || textNotSaid(arg("subject"), say);
+    return !to.ok || addressesNotSaid(to.list, say).length > 0 || draftNeedsPaste(call.args) || textNotSaid(arg("subject"), say)
+      // Text read earlier in this request may be in the body, and the body goes into the address (internal-note).
+      || earlier.some((c) => TEXT_READS.has(c.name));
   }
   // calendar_event opens an address that already holds the title and details: text read from a file or a page would
   // reach Google before the owner saves (security row 9). Their own words, in order, open as before.
