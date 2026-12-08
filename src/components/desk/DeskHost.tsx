@@ -833,7 +833,7 @@ export default function DeskHost() {
             </div>
           )}
 
-          {codeError ? <p className="desk-error" role="alert">{codeError}. Open this page on the Mac at http://localhost:3000/desk/host.</p> : null}
+          {codeError ? <p className="desk-error" role="alert">{codeError}</p> : null}
           {host.joinError ? <p className="desk-error" role="alert">Can&apos;t join: {host.joinError}. Use ?join= with the 6-digit code from the audio host.</p> : null}
           {wrongCode ? (
             <p className="desk-error" role="alert">Wrong code: there is no session {code}. Check the code on the audio host and reload with the right ?join=.</p>

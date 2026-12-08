@@ -108,6 +108,8 @@ try {
   // another program on the PC: no key, or a wrong one
   const tap = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "confirm", expect: "q" }) };
   assert((await bare("/api/desk/session", { method: "POST" })).status === 403, "a local program without the app's key can't start a session -> 403");
+  const noKey = await bare("/api/desk/session", { method: "POST" });
+  assert((await noKey.json()).error === "Start a session from the OpenNotch app window on the PC.", "the 403 names the app window, not the Mac");
   assert((await bare("/api/desk/jev", { method: "POST", headers: { "content-type": "audio/wav" }, body: clip })).status === 403, "a local program can't send Jev a clip -> 403");
   assert((await bare("/api/desk/jev", tap)).status === 403, "a local program can't tap confirm -> 403");
   assert((await bare("/api/desk/jev")).status === 403, "a local program can't read Jev's health -> 403");

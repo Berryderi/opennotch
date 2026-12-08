@@ -59,8 +59,8 @@ export default function OpenNotchPage() {
             <h2 id="pn-private">You stay in charge</h2>
             <p>
               OpenNotch asks for your yes on the phone before it moves or deletes a file, runs a command, starts Claude
-              Code or turns the PC off. Direct commands such as &ldquo;close this window&rdquo; or &ldquo;press
-              delete&rdquo; can happen straight away.
+              Code or turns the PC off. Direct commands such as &ldquo;close this window&rdquo; can happen straight
+              away; &ldquo;press delete&rdquo; asks first in File Explorer.
             </p>
             <p>
               Your voice is turned into text on your PC. If you use a Claude key, your request, the titles of your open

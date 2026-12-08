@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 export function POST(request: Request) {
-  if (!fromThisMac(request)) return fail(403, "Start a session on the Mac itself (open http://localhost:3000/desk/host).");
+  if (!fromThisMac(request)) return fail(403, "Start a session from the OpenNotch app window on the PC.");
   const engine = new URL(request.url).searchParams.get("engine") === "jev" ? "jev" : "mac";
   const code = newSession(engine);
   // Load the voice and make "Working on it…" before the first clip, so the phone's first answer isn't kept waiting.

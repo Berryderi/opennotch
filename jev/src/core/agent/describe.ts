@@ -289,7 +289,7 @@ export function sendConfirmText(call: ToolCall, front: FrontWindow | null): Retu
     // nothing is sent, but a body that fits is in the address that opens, so it reaches Google or the mail app when
     // the owner says confirm. The body itself is never shown.
     const made = emailDraft(call.args);
-    const inAddress = made.ok && made.draft.pasteBody === null ? (made.draft.via === "mail_app" ? ", with the message in the link to your mail app" : ", with the message in Gmail's address") : "";
+    const inAddress = made.ok && made.draft.pasteBody === null ? (made.draft.via === "mail_app" ? ", with the message in the link" : ", with the message in Gmail's address") : "";
     head = `${describeCall(call)}${draftNeedsPaste(call.args) ? ", with the message on the clipboard to paste" : inAddress} (not sent)`;
   } else if (call.name === "calendar_event") {
     // Nothing is saved, but the title and details are already in the address that opens (sends.ts).

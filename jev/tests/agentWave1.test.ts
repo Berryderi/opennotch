@@ -254,7 +254,7 @@ describe("compose_email's confirm rule and the Send that may follow (sends.ts, d
     // Said once per way the draft opens (the body goes into the address either way), and for a command's output too.
     expect(sendConfirmText(draft({ to: "sam@example.com", via: "mail_app", body: "Summary" }), null)).toEqual({
       ok: true,
-      text: "Open an email draft to sam@example.com in your mail app, with the message in the link to your mail app (not sent). Say confirm, or no",
+      text: "Open an email draft to sam@example.com in your mail app, with the message in the link (not sent). Say confirm, or no",
     });
     expect(sendNeedsConfirm(call, null, say, [{ name: "run_command", args: {} }])).toBe(true);
   });
