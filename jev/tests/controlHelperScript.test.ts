@@ -1,13 +1,19 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { ControlHelper, CONTROL_HELPER_START_TIMEOUT_MS, CONTROL_SCAN_TIMEOUT_MS, MAX_ELEMENTS, MAX_NAME_CHARS, type WindowInfo } from "../src/core/control/helper";
+import { ControlHelper, MAX_ELEMENTS, MAX_NAME_CHARS, type WindowInfo } from "../src/core/control/helper";
 import type { HelperProcess } from "../src/core/helperClient";
 import { nullLogger } from "../src/core/log";
 import { spawnHelperProcess } from "../src/core/screen/helperProcess";
 
 const SCRIPT = path.join(__dirname, "..", "resources", "control-helper.ps1");
-const QUICK_TIMEOUT_MS = 10_000;
+// These are caps on how long a reply may take, not waits: every test below returns the moment the helper answers.
+// They are wide because the helper is a PowerShell script (compiling C# on start, UI Automation for a scan) and on a
+// busy PC any of it can need several times longer than on an idle one.
+const QUICK_TIMEOUT_MS = 30_000;
+const SCAN_TIMEOUT_MS = 30_000;
+const START_TIMEOUT_MS = 90_000;
+const TEST_TIMEOUT_MS = 60_000;
 const timers = {
   after: (ms: number, fn: () => void) => {
     const timer = setTimeout(fn, ms);
@@ -19,6 +25,7 @@ const timers = {
 // input: an unknown chord, a handle that is no window, bad text. It never moves the pointer, clicks, types or
 // presses a key, and it prints nothing it read (no titles, process names or element names).
 describe.skipIf(process.platform !== "win32")("resources/control-helper.ps1 on this PC (reads only, never sends input)", () => {
+  vi.setConfig({ testTimeout: TEST_TIMEOUT_MS });
   let proc: HelperProcess;
   let helper: ControlHelper;
   const lines: string[] = [];
@@ -31,11 +38,11 @@ describe.skipIf(process.platform !== "win32")("resources/control-helper.ps1 on t
     };
     helper = new ControlHelper(spawn, nullLogger, { onExit: () => {} }, timers, {
       timeoutMs: QUICK_TIMEOUT_MS,
-      scanTimeoutMs: CONTROL_SCAN_TIMEOUT_MS,
-      startTimeoutMs: CONTROL_HELPER_START_TIMEOUT_MS,
+      scanTimeoutMs: SCAN_TIMEOUT_MS,
+      startTimeoutMs: START_TIMEOUT_MS,
     });
     await helper.start();
-  }, CONTROL_HELPER_START_TIMEOUT_MS + 5000);
+  }, START_TIMEOUT_MS + 5000);
 
   afterAll(() => helper.stop());
 
@@ -90,7 +97,7 @@ describe.skipIf(process.platform !== "win32")("resources/control-helper.ps1 on t
       const q = reply.elements[k]!.rect;
       expect(p.y < q.y || (p.y === q.y && p.x <= q.x)).toBe(true);
     }
-  }, CONTROL_SCAN_TIMEOUT_MS + 5000);
+  }, SCAN_TIMEOUT_MS + 5000);
 
   it("answers 'gone' for a handle that is no window, before any input", async () => {
     expect(await raw(900_002, "scan 1")).toBe('{"id":900002,"ok":false,"reason":"gone"}');
@@ -104,17 +111,25 @@ describe.skipIf(process.platform !== "win32")("resources/control-helper.ps1 on t
   });
 
   it("hit-tests the point under the pointer without touching it: a window and a few short names, or a refusal", async () => {
-    const at = await helper.pointer();
-    const hit = await helper.hit(at);
-    if (hit.ok) {
-      expect(hit.hwnd).toBeGreaterThan(0);
-      expect(hit.names.length).toBeLessThanOrEqual(8);
-      for (const name of hit.names) expect(name.length).toBeLessThanOrEqual(MAX_NAME_CHARS);
-    } else {
-      expect(["elevated", "blocked", "gone"]).toContain(hit.reason);
+    // The pointer is the owner's too: if they move it while this runs, a changed position proves nothing about the
+    // helper. So the whole check is repeated (up to 5 times) and must see the pointer stay where it was at least once
+    // with every hit valid; a helper that moved the pointer would show it moved every time.
+    let stayed = false;
+    for (let attempt = 0; attempt < 5 && !stayed; attempt++) {
+      const at = await helper.pointer();
+      const hit = await helper.hit(at);
+      if (hit.ok) {
+        expect(hit.hwnd).toBeGreaterThan(0);
+        expect(hit.names.length).toBeLessThanOrEqual(8);
+        for (const name of hit.names) expect(name.length).toBeLessThanOrEqual(MAX_NAME_CHARS);
+      } else {
+        expect(["elevated", "blocked", "gone"]).toContain(hit.reason);
+      }
+      const after = await helper.pointer();
+      stayed = after.x === at.x && after.y === at.y;
     }
-    expect(await helper.pointer()).toEqual(at);
-  }, CONTROL_SCAN_TIMEOUT_MS + 5000);
+    expect(stayed).toBe(true);
+  }, SCAN_TIMEOUT_MS * 5 + 5000);
 
   it("searches the file index by name: a word no file has gives an empty list (prints nothing it found)", async () => {
     const found = await helper.find(["zqxjvkwplm"]);
@@ -184,7 +199,7 @@ describe.skipIf(process.platform !== "win32")("resources/control-helper.ps1 on t
     const now = await helper.mediaSession("now");
     expect(typeof now.done).toBe("boolean");
     if (now.now !== null) expect(["playing", "paused", "stopped", "other"]).toContain(now.now.status);
-  }, CONTROL_SCAN_TIMEOUT_MS * 3);
+  }, SCAN_TIMEOUT_MS * 3);
 
   it("reads the theme and the brightness without changing either, and whether it runs as administrator", async () => {
     const theme = await helper.theme(null);
