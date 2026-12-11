@@ -119,7 +119,7 @@ export function rotatePairCode(): void {
 export type DeviceCheck =
   | { result: "ok"; device: { id: string; name: string }; refreshCookie: boolean }
   | { result: "gone"; reason: "removed" | "expired" }
-  | { result: "bad" } | { result: "locked" };
+  | { result: "bad"; keepCookie: boolean } | { result: "locked" };
 /**
  * A paired phone's token (from its cookie), sent by the Tailscale account `login`. No token ever counts toward the
  * lockout: it holds 256 random bits, so counting wrong ones only let a stale phone block new pairings. The lockout
@@ -130,7 +130,8 @@ export function checkDevice(token: string, now: number, from: CodeFrom, login: s
   if (v.ok) return { result: "ok", device: v.device, refreshCookie: v.refreshCookie };
   if (v.reason === "removed" || v.reason === "expired") return { result: "gone", reason: v.reason };
   if (from !== "app" && now < desk.guess[from].lockedUntil) return { result: "locked" };
-  return { result: "bad" };
+  // A right token from the wrong account is refused but not thrown away: a passing header fault must not unpair a phone.
+  return { result: "bad", keepCookie: v.reason === "account" };
 }
 
 /** Someone lost access (a phone removed, a code used up): wake every long-poll, so each re-checks and ends if refused. */

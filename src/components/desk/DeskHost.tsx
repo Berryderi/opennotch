@@ -13,6 +13,7 @@ import type { DeskClip, DeskDevice, DeskStatus } from "@/lib/desk/client";
 import { JEV_WORKING_TEXT, jevReply, replyBody, type ReplyCard } from "@/lib/desk/jev";
 import { clipToWav16k } from "@/lib/desk/jevAudio";
 import { clampScreen } from "@/lib/desk/screens";
+import { newPhones } from "./deskLogic";
 import { captureAppScreen, desktopApi, type DesktopApi } from "./desktopCapture";
 import { ClaudeKeyRow } from "./ClaudeKeyRow";
 import { autoOutput, parseHostParams, parsePredelay, playsAudio, showsScreen } from "./hostParams";
@@ -1021,9 +1022,12 @@ function DesktopKeyRow() {
 function PairedPhones() {
   const [list, setList] = useState<{ devices: DeskDevice[]; persistent: boolean; unsaved?: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [fresh, setFresh] = useState<DeskDevice[]>([]); // paired in the last few minutes
   const refresh = useCallback(async () => {
     try {
-      setList(await getDevices());
+      const next = await getDevices();
+      setList(next);
+      setFresh(newPhones(next.devices, Date.now()));
       setError(null);
     } catch (err) {
       setList(null);
@@ -1049,6 +1053,13 @@ function PairedPhones() {
   return (
     <section className="desk-details__group desk-phones" aria-label="Paired phones">
       <p className="desk-label">Paired phones</p>
+      {list
+        ? fresh.map((d) => (
+            <p key={d.id} className="desk-warn" role="alert">
+              New phone paired: {d.name}. Remove it if that wasn&apos;t you.
+            </p>
+          ))
+        : null}
       {phones.length ? (
         <ul className="desk-dots desk-phones__list">
           {phones.map((d) => (

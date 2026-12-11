@@ -351,7 +351,7 @@ test("only the Tailscale account that paired a phone can use it", () => {
   assert.equal(r.verify(token, "andrei@example.com").ok, true);
   c.t += 60_000;
   for (const other of ["someone@else.com", "ANDREI@example.com", null, undefined, ""]) {
-    assert.deepEqual(r.verify(token, other), { ok: false, reason: "wrong" }, String(other));
+    assert.deepEqual(r.verify(token, other), { ok: false, reason: "account" }, String(other));
   }
   assert.equal(r.list()[0].lastSeenAt, c.t - 60_000, "a refused account does not count as the phone being seen");
   assert.ok(q.events.some((e) => e.event === "desk.device_login_mismatch" && e.id === device.id));
@@ -364,14 +364,14 @@ test("a phone paired with no account (a tagged device) works only with no accoun
   const { token } = r.pair("tagged", null);
   assert.equal(r.verify(token, null).ok, true);
   assert.equal(r.verify(token).ok, true);
-  assert.deepEqual(r.verify(token, "someone@else.com"), { ok: false, reason: "wrong" });
+  assert.deepEqual(r.verify(token, "someone@else.com"), { ok: false, reason: "account" });
 });
 
 test("the paired account survives a restart; a record without one counts as no account", () => {
   const dir = tmp();
   const { token } = createDeviceRegistry({ dir, log: quiet().log }).pair("iPhone", "andrei@example.com");
   const again = createDeviceRegistry({ dir, log: quiet().log });
-  assert.deepEqual(again.verify(token, "someone@else.com"), { ok: false, reason: "wrong" });
+  assert.deepEqual(again.verify(token, "someone@else.com"), { ok: false, reason: "account" });
   assert.equal(again.verify(token, "andrei@example.com").ok, true);
 
   const file = path.join(dir, "devices.json");

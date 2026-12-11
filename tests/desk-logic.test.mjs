@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cleanCode, fmtTimer, fpsFrom, level, linkState, macHeard, pickMime } from "../src/components/desk/deskLogic.ts";
+import { cleanCode, fmtTimer, fpsFrom, level, linkState, macHeard, NEW_PHONE_MS, newPhones, pickMime } from "../src/components/desk/deskLogic.ts";
 
 test("pairing code keeps only 6 digits", () => {
   assert.equal(cleanCode("123 456"), "123456");
@@ -70,4 +70,13 @@ test("refused pairing: a clear message per reason", async () => {
   assert.match(refusedNotice("removed"), /removed on your PC/);
   assert.match(refusedNotice("expired"), /90 days/);
   assert.match(refusedNotice(undefined), /pair again/);
+});
+
+test("the PC flags a phone paired in the last few minutes, and only those", () => {
+  const now = 10_000_000;
+  const phone = (name, pairedAt) => ({ id: name, name, pairedAt, lastSeenAt: now, online: true });
+  const list = [phone("old", now - NEW_PHONE_MS), phone("just", now - 1000), phone("edge", now - NEW_PHONE_MS + 1)];
+  assert.deepEqual(newPhones(list, now).map((d) => d.name), ["just", "edge"]);
+  assert.deepEqual(newPhones([], now), []);
+  assert.equal(NEW_PHONE_MS, 5 * 60 * 1000);
 });

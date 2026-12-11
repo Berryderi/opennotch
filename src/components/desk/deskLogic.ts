@@ -206,3 +206,7 @@ export function tapOutcome(httpStatus: number | null): TapOutcome {
   if (httpStatus === null) return "sent";
   return httpStatus === 409 ? "stale" : "retry";
 }
+
+/** The PC page points out a pairing for this long, so one the owner did not make is noticed. */
+export const NEW_PHONE_MS = 5 * 60 * 1000;
+export const newPhones = <T extends { pairedAt: number }>(devices: T[], now: number): T[] => devices.filter((d) => now - d.pairedAt < NEW_PHONE_MS);

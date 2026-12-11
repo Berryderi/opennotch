@@ -29,8 +29,9 @@ const TOKEN_LEN = 32 + 1 + 43;
 export type DeviceRecord = { id: string; name: string; login?: string | null; hash: string; pairedAt: number; lastSeenAt: number | null };
 export type RemovedRecord = { id: string; at: number; reason: "removed" | "expired" };
 export type DeviceView = { id: string; name: string; pairedAt: number; lastSeenAt: number | null };
-/** Why a token was refused. removed/expired are told to the phone; the rest read as "not paired". None counts toward the lockout. */
-export type RefuseReason = "malformed" | "unknown" | "wrong" | "removed" | "expired";
+/** Why a token was refused. removed/expired are told to the phone; the rest read as "not paired". None counts toward the
+ *  lockout. "account": a right token from another Tailscale account (the phone keeps its cookie). */
+export type RefuseReason = "malformed" | "unknown" | "wrong" | "account" | "removed" | "expired";
 export type Verify = { ok: true; device: { id: string; name: string }; refreshCookie: boolean } | { ok: false; reason: RefuseReason };
 
 /** The parts of node:fs the registry uses (tests pass a fake one). */
@@ -250,7 +251,7 @@ export function createDeviceRegistry(opts: { dir: string | null; now?: () => num
       if (!secretMatches(parts.secret, device.hash)) return { ok: false, reason: "wrong" };
       if ((device.login ?? null) !== login) {
         log("desk.device_login_mismatch", { id: device.id });
-        return { ok: false, reason: "wrong" };
+        return { ok: false, reason: "account" };
       }
       device.lastSeenAt = t;
       activeAt.set(device.id, t);

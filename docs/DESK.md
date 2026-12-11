@@ -62,8 +62,12 @@ If the first one returns 200, `tailscale serve` is presenting the request as loc
 - The computer page lists **Paired phones** (name, paired on, last seen, online) with **Remove** and **Remove all**: the
   phone is refused at once. On the phone, **Disconnect** stops it (the pairing stays) and **Forget this PC** unpairs it.
 - Pairings survive a server restart only when `DESK_DATA_DIR` is set (the desktop app sets it to its data folder:
-  `devices.json` holds only hashes of the phones' tokens). Without it (`npm run demo`) they live in memory only, and the
+  `devices.json` holds no tokens, only their hashes, plus each phone's name, dates and Tailscale login, see below).
+  Without it (`npm run demo`) they live in memory only, and the
   computer page says so. At most 10 phones; a phone unused for 90 days must pair again.
+- `devices.json` also holds each phone's Tailscale login, in plain text next to the token hash. It is protected by the
+  Windows per-user permissions of the app's data folder.
+- After a phone pairs, the computer page says "New phone paired: <name>. Remove it if that wasn't you." for 5 minutes.
 - iPhone: a Home Screen icon keeps its own cookies, separate from the Safari tab: pair from the one you will use.
   Clearing Safari's website data unpairs the phone. Pairing belongs to the address: a new Tailscale machine name or a
   `cloudflared` quick tunnel (a new name each time) means pairing once more.

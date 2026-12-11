@@ -55,7 +55,7 @@ export function requireAuth(request: Request): Auth | Response {
   const result = checkDevice(token, Date.now(), codeSource(request), tailscaleLogin(request));
   if (result.result === "locked") return fail(429, "Too many wrong codes. Wait a minute.");
   if (result.result === "gone") return deviceRefused(result.reason, true);
-  if (result.result === "bad") return deviceRefused("unknown", true);
+  if (result.result === "bad") return deviceRefused("unknown", !result.keepCookie);
   const { id } = result.device;
   return {
     device: result.device,

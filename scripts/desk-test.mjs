@@ -265,6 +265,9 @@ async function stayPaired() {
     // internal-note (a): only the Tailscale account that paired a phone can use it.
     const other = await preq("/api/desk/status", { token: one.token, headers: { "tailscale-user-login": "someone@else.com" } });
     assert(other.status === 401, "a paired phone's cookie from another Tailscale account -> 401");
+    assert(other.headers.getSetCookie().length === 0, "... and the phone keeps its cookie, so a passing header fault doesn't unpair it");
+    const badSecret = await preq("/api/desk/status", { token: randomToken(one.token.split(".")[0]) });
+    assert(badSecret.status === 401 && clears(badSecret), "a wrong secret still gets the cookie cleared");
     assert((await preq("/api/desk/status", { token: one.token, tailnet: false, headers: { "x-forwarded-for": "100.64.0.9" } })).status === 401, "... and with no account at all -> 401");
     assert((await preq("/api/desk/status", { token: one.token })).status === 200, "... while the account that paired it still works");
     const tagged = await fetch(`${pbase}/api/desk/pair`, { method: "POST", headers: { "x-forwarded-for": "100.64.0.11", "x-desk-code": await shown(pcode), "content-type": "application/json" }, body: JSON.stringify({ name: "Tagged" }) });
