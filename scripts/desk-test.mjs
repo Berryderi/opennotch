@@ -129,4 +129,371 @@ assert((await req("/api/desk/status", { code: code2b, headers: tailnet })).statu
 assert((await req("/api/desk/status", { code: code2b })).status === 200, "locked by a tailnet guesser: the PC's own right code still works");
 const { code: code3 } = await (await req("/api/desk/session", { method: "POST" })).json();
 assert((await req("/api/desk/status", { code: code3, headers: tailnet })).status === 200, "a new session on the Mac clears the lockout");
+
+await stayPaired();
 console.log("ALL OK");
+
+// ---- Stay paired (#30, docs/notes/10-stay-paired-design.md section 11). Runs its OWN `next start` (the same build) on
+// PAIR_PORT (default 3107) with a temporary DESK_DATA_DIR, so it can restart the server and read everything it logs.
+async function stayPaired() {
+  const { spawn } = await import("node:child_process");
+  const { createHash } = await import("node:crypto");
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const port = Number(process.env.PAIR_PORT ?? 3107);
+  const pbase = `http://127.0.0.1:${port}`;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "desk-pair-"));
+  const devicesFile = path.join(dir, "devices.json");
+  const { fileURLToPath } = await import("node:url");
+  const nextBin = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "node_modules", "next", "dist", "bin", "next");
+  let logs = "";
+  let server = null;
+  const start = async (extraEnv = {}) => {
+    const env = { ...process.env, DESK_DATA_DIR: dir, ...extraEnv };
+    if (!extraEnv.OPENNOTCH_HOST_KEY) delete env.OPENNOTCH_HOST_KEY;
+    server = spawn(process.execPath, [nextBin, "start", "-p", String(port), "-H", "127.0.0.1"], { env, stdio: ["ignore", "pipe", "pipe"] });
+    server.stdout.on("data", (d) => (logs += d));
+    server.stderr.on("data", (d) => (logs += d));
+    const until = Date.now() + 30_000;
+    let last = "";
+    while (Date.now() < until) {
+      try {
+        const res = await fetch(`${pbase}/api/desk/config`);
+        if (res.ok) return;
+        last = `HTTP ${res.status}`;
+      } catch (error) {
+        last = error.cause?.code ?? error.message;
+      }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    throw new Error(`FAIL: the pairing test server did not start on ${pbase} (last: ${last}; exit ${server.exitCode}/${server.signalCode}). Its output ended:\n${logs.slice(-1500)}`);
+  };
+  // `child`, not `server`: the forced kill must only ever hit the one being stopped. It used to read `server` 5 s later,
+  // and a child ended by a signal keeps exitCode null, so it SIGKILLed whatever had been started since (ECONNRESET,
+  // anywhere in the next 5 s). The next stop() then waited for an "exit" that had already fired: no error, just
+  // "unsettled top-level await".
+  const stop = () => new Promise((resolve) => {
+    const child = server;
+    if (!child || child.exitCode !== null || child.signalCode !== null) return resolve();
+    const force = setTimeout(() => child.kill("SIGKILL"), 5_000); // open long-polls delay a graceful stop
+    force.unref();
+    child.once("exit", () => {
+      clearTimeout(force);
+      resolve();
+    });
+    child.kill("SIGTERM");
+  });
+  const COOKIE = "__Host-opennotch-device";
+  const tailnetH = { "x-forwarded-for": "100.64.0.9", "tailscale-user-login": "phone@example.com" };
+  const sameOrigin = { "sec-fetch-site": "same-origin" };
+  // A phone request: its cookie + the custom header, from our own page (Sec-Fetch-Site), through the tailnet by default.
+  const preq = (p, { token, code, device = !!token, tailnet = true, headers = {}, ...init } = {}) =>
+    fetch(`${pbase}${p}`, {
+      ...init,
+      headers: {
+        ...(tailnet ? tailnetH : {}),
+        ...(device ? { "x-opennotch-device": "1", ...sameOrigin } : {}),
+        ...(token ? { cookie: `${COOKIE}=${token}` } : {}),
+        ...(code ? { "x-desk-code": code } : {}),
+        ...headers,
+      },
+    });
+  const newCode = async () => (await (await fetch(`${pbase}/api/desk/session`, { method: "POST" })).json()).code;
+  const pairWith = async (c, name) => {
+    const res = await preq("/api/desk/pair", { code: c, method: "POST", headers: { ...sameOrigin, "content-type": "application/json" }, body: JSON.stringify(name ? { name } : {}) });
+    const text = await res.text();
+    const cookie = res.headers.getSetCookie()[0] ?? "";
+    const token = cookie.startsWith(`${COOKIE}=`) ? cookie.slice(COOKIE.length + 1).split(";")[0] : null;
+    return { res, text, cookie, token };
+  };
+  /** The pairing code the PC page shows now (it changes after every pairing). `pc`: the PC's own session code. */
+  const shown = async (pc, extra = {}) => (await (await fetch(`${pbase}/api/desk/status`, { headers: { "x-desk-code": pc, ...extra } })).json()).pairCode;
+  const clears = (res) => res.headers.getSetCookie().some((c) => c.startsWith(`${COOKIE}=;`) && /Max-Age=0/.test(c));
+  const reasonOf = async (res) => (await res.json().catch(() => ({}))).reason;
+  const secretOf = (token) => token.split(".")[1];
+  const randomToken = (id) => `${id ?? Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("hex")}.${Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url")}`;
+
+  console.log(`stay paired (own server ${pbase}, DESK_DATA_DIR ${dir})`);
+  try {
+    await start();
+    let pcode = await newCode();
+
+    // 1. Pair with the right code: the cookie and its flags; the body never holds the token.
+    const one = await pairWith(pcode, "Test phone 1");
+    assert(one.res.status === 200 && one.token, "pair with the right code -> 200 + a device cookie");
+    assert(/; Path=\/;/.test(one.cookie) && /; Secure/.test(one.cookie) && /; HttpOnly/.test(one.cookie) && /; SameSite=Strict/.test(one.cookie) && /; Max-Age=7776000/.test(one.cookie) && !/Domain=/i.test(one.cookie), `cookie: __Host-, Path=/, Secure, HttpOnly, SameSite=Strict, Max-Age 90 days, no Domain`);
+    const body1 = JSON.parse(one.text);
+    assert(!one.text.includes(secretOf(one.token)) && Object.keys(body1).sort().join() === "device,pcName" && body1.device.name === "Test phone 1", "pair body is {device: {id, name}, pcName}, no token");
+    assert(/^[0-9a-f]{32}\.[A-Za-z0-9_-]{43}$/.test(one.token), "token = 16-byte hex id . 32-byte base64url secret");
+    assert((await pairWith(pcode === "000000" ? "111111" : "000000")).res.status === 401, "pair with a wrong code -> 401");
+
+    // 2. Cookie + header -> 200; without the header, or from another site -> refused. No token in any URL.
+    const st1 = await preq("/api/desk/status", { token: one.token });
+    const st1b = await st1.json();
+    assert(st1.status === 200 && typeof st1b.pcName === "string" && st1b.device?.id === body1.device.id, `cookie + x-opennotch-device -> status 200, pcName "${st1b.pcName}", its device`);
+    assert((await preq("/api/desk/status", { token: one.token, device: false, tailnet: false })).status === 401, "cookie without x-opennotch-device -> 401");
+    assert((await preq("/api/desk/status", { token: one.token, headers: { "sec-fetch-site": "cross-site" } })).status === 403, "cookie + header from another site (Sec-Fetch-Site cross-site) -> 403");
+    assert((await preq("/api/desk/status", { token: one.token, headers: { "sec-fetch-site": "same-site" } })).status === 403, "... from a sibling site (same-site) -> 403");
+    assert((await preq("/api/desk/status", { token: one.token, device: false, headers: { "x-opennotch-device": "1", origin: "https://evil.example" } })).status === 403, "... an old browser with a foreign Origin -> 403");
+    const noCookie = await preq("/api/desk/status", { device: true });
+    assert(noCookie.status === 401 && (await reasonOf(noCookie)) === "unknown", "header but no cookie (never paired) -> 401 reason unknown");
+    assert((await preq(`/api/desk/status?code=${encodeURIComponent(one.token)}`, { tailnet: false })).status === 401, "a token in ?code= is never accepted");
+
+    // internal-note (b): a pairing code pairs one phone. The PC page shows the next one; its own session keeps working.
+    const next = await shown(pcode);
+    assert(/^\d{6}$/.test(next) && next !== pcode, "after a phone pairs, the PC is given a new pairing code");
+    assert((await pairWith(pcode, "Second try")).res.status === 401, "the used code pairs nobody else -> 401");
+    assert((await preq("/api/desk/status", { code: pcode })).status === 401, "the used code from the tailnet -> 401");
+    const away = await preq("/api/desk/status", { code: next });
+    assert(away.status === 200 && !("pairCode" in (await away.json())), "the new code works from the tailnet, and is never sent there");
+    assert(!("pairCode" in (await (await preq("/api/desk/status", { token: one.token })).json())), "a paired phone is never sent the pairing code");
+    assert((await fetch(`${pbase}/api/desk/status`, { headers: { "x-desk-code": pcode } })).status === 200, "the PC's own page keeps working with its session code");
+    assert((await fetch(`${pbase}/api/desk/pair`, { method: "POST", headers: { "x-desk-code": pcode } })).status === 401, "... but that session code pairs nobody, even from the PC");
+    // A code-only request already waiting from the tailnet ends when the code is used up; the PC's own keeps waiting.
+    const strangerWait = preq("/api/desk/frame?after=999999", { code: next });
+    const pcWait = fetch(`${pbase}/api/desk/frame?after=999999`, { headers: { "x-desk-code": pcode } });
+    await new Promise((r) => setTimeout(r, 400));
+    const tStale = Date.now();
+    const two = await pairWith(next, "");
+    assert(two.res.status === 200 && two.token && two.token !== one.token, `a second phone pairs with the new code (named "${JSON.parse(two.text).device.name}" from its browser)`);
+    const strangerEnded = await strangerWait;
+    assert(strangerEnded.status === 401 && Date.now() - tStale < 2_000, `a tailnet long-poll on the used code ended at once (${Date.now() - tStale} ms) with 401`);
+    assert((await pcWait).status === 204, "the PC's long-poll was not cut off");
+
+    pcode = await newCode(); // a fresh lockout count: the codes refused above are not part of what follows
+    // internal-note (a): only the Tailscale account that paired a phone can use it.
+    const other = await preq("/api/desk/status", { token: one.token, headers: { "tailscale-user-login": "someone@else.com" } });
+    assert(other.status === 401, "a paired phone's cookie from another Tailscale account -> 401");
+    assert((await preq("/api/desk/status", { token: one.token, tailnet: false, headers: { "x-forwarded-for": "100.64.0.9" } })).status === 401, "... and with no account at all -> 401");
+    assert((await preq("/api/desk/status", { token: one.token })).status === 200, "... while the account that paired it still works");
+    const tagged = await fetch(`${pbase}/api/desk/pair`, { method: "POST", headers: { "x-forwarded-for": "100.64.0.11", "x-desk-code": await shown(pcode), "content-type": "application/json" }, body: JSON.stringify({ name: "Tagged" }) });
+    const taggedToken = (tagged.headers.getSetCookie()[0] ?? "").split(";")[0].split("=")[1];
+    const asTagged = (login) => preq("/api/desk/status", { token: taggedToken, tailnet: false, headers: { "x-forwarded-for": "100.64.0.11", ...(login ? { "tailscale-user-login": login } : {}) } });
+    assert(tagged.status === 200 && (await asTagged()).status === 200, "a device with no account (tagged) can pair and use it");
+    assert((await asTagged("phone@example.com")).status === 401, "... but its cookie is refused from any account");
+    await fetch(`${pbase}/api/desk/devices?id=${(await tagged.json()).device.id}`, { method: "DELETE" });
+
+    // Review finding 5: no body and no content-type is "nothing", not 415. Raw socket: fetch would add a length.
+    const net = await import("node:net");
+    const bare = await new Promise((resolve, reject) => {
+      let got = "";
+      shown(pcode).then((c) => {
+        const s = net.connect(port, "127.0.0.1", () => s.write(`POST /api/desk/pair HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nx-desk-code: ${c}\r\nConnection: close\r\n\r\n`));
+        s.on("data", (d) => (got += d));
+        s.on("end", () => resolve(got));
+        s.on("error", reject);
+      }, reject);
+    });
+    assert(bare.startsWith("HTTP/1.1 200") && /set-cookie: __Host-opennotch-device=/i.test(bare), `pair with no body and no content-type -> ${bare.split("\r\n")[0]}`);
+    const bareId = JSON.parse(bare.slice(bare.indexOf("{"), bare.lastIndexOf("}") + 1)).device.id;
+    await fetch(`${pbase}/api/desk/devices?id=${bareId}`, { method: "DELETE" });
+
+    // 3. The token works across a server restart.
+    await stop();
+    await start();
+    assert((await preq("/api/desk/status", { token: one.token })).status === 200, "after a server restart (same DESK_DATA_DIR) the phone is still paired: 200, no code");
+    pcode = await newCode();
+
+    // 4. A removed phone is refused at once, including a long-poll that was already waiting; the 401 clears the cookie.
+    const t0 = Date.now();
+    const waiting = preq("/api/desk/frame?after=999999", { token: two.token });
+    await new Promise((r) => setTimeout(r, 400));
+    const forgot = await preq("/api/desk/forget", { token: two.token, method: "POST" });
+    assert(forgot.status === 200 && clears(forgot), "Forget this PC -> 200 and the cookie cleared");
+    const ended = await waiting;
+    const endedMs = Date.now() - t0;
+    assert(ended.status === 401 && clears(ended) && (await reasonOf(ended)) === "removed" && endedMs < 2_000, `its waiting frame long-poll ended at once (${endedMs} ms) with 401 removed + cookie cleared`);
+    const after = await preq("/api/desk/status", { token: two.token });
+    assert(after.status === 401 && clears(after) && (await reasonOf(after)) === "removed", "the removed phone's next request -> 401 reason removed + cookie cleared");
+    assert((await preq("/api/desk/status", { token: one.token })).status === 200, "the other phone is not affected");
+
+    // 5. Lockout. Wrong tokens from the PC never count; a removed phone polling never counts.
+    const fromPc = [];
+    for (let i = 0; i < 12; i++) fromPc.push((await preq("/api/desk/status", { token: randomToken(), tailnet: false })).status);
+    assert(fromPc.every((s) => s === 401), `12 wrong tokens from the PC -> ${fromPc.join(",")} (never 429)`);
+    const removedPolls = [];
+    for (let i = 0; i < 12; i++) removedPolls.push((await preq("/api/desk/status", { token: two.token })).status);
+    assert(removedPolls.every((s) => s === 401), `12 polls from the removed phone over the tailnet -> ${removedPolls.join(",")} (never 429)`);
+    assert((await preq("/api/desk/status", { code: await shown(pcode) })).status === 200, "after those, the right code from the tailnet still works (nothing counted)");
+    // internal-note (c): wrong pairings from the tailnet never count toward "too many wrong codes".
+    const forged = [];
+    for (let i = 0; i < 4; i++) {
+      forged.push((await preq("/api/desk/status", { token: randomToken() })).status); // unknown id
+      forged.push((await preq("/api/desk/status", { token: randomToken(one.token.split(".")[0]) })).status); // known id, wrong secret
+      forged.push((await preq("/api/desk/status", { token: "not-a-token" })).status); // malformed
+    }
+    assert(forged.every((s) => s === 401), `12 wrong pairings from the tailnet -> ${forged.join(",")} (never 429)`);
+    const current = await shown(pcode);
+    assert((await preq("/api/desk/status", { code: current })).status === 200, "... and the right code still works");
+    const wrongCode = ["000000", "111111", "222222"].find((c) => c !== pcode && c !== current);
+    const guesses = [];
+    for (let i = 0; i < 5; i++) guesses.push((await preq("/api/desk/status", { code: wrongCode })).status);
+    assert(guesses.slice(0, 4).every((s) => s === 401) && guesses[4] === 429, `5 wrong codes from the tailnet -> ${guesses.join(",")}`);
+    assert((await preq("/api/desk/status", { code: current })).status === 429, "locked: the right code from the tailnet -> 429");
+    assert((await preq("/api/desk/status", { token: randomToken() })).status === 429, "locked: a wrong pairing -> 429");
+    assert((await preq("/api/desk/status", { token: one.token })).status === 200, "locked: a VALID token still works (200)");
+    assert((await pairWith(current)).res.status === 429, "locked: pairing (a code check) -> 429");
+    pcode = await newCode();
+    assert((await preq("/api/desk/status", { code: pcode })).status === 200, "a new session on the PC clears the lockout");
+
+    // 8. The PC's list: "New code" keeps phones; Remove is instant (long-poll too); 11th phone -> 409; PC only.
+    const local = (p, init = {}) => fetch(`${pbase}${p}`, init);
+    pcode = await newCode();
+    assert((await preq("/api/desk/status", { token: one.token })).status === 200, '"New code" on the PC does not unpair phones');
+    for (const h of [tailnetH, { origin: "https://evil.example", "sec-fetch-site": "cross-site" }]) {
+      assert((await local("/api/desk/devices", { headers: h })).status === 403 && (await local("/api/desk/devices?all=1", { method: "DELETE", headers: h })).status === 403, `devices list/remove from ${h.origin ? "another site's page" : "the tailnet"} -> 403`);
+    }
+    const listed = await (await local("/api/desk/devices")).json();
+    assert(listed.persistent === true && listed.devices.length === 1 && listed.devices[0].id === body1.device.id && listed.devices[0].online === true && !JSON.stringify(listed).includes(secretOf(one.token)) && !("hash" in listed.devices[0]), "GET devices (PC): the paired phone, online, persistent, no token or hash");
+    const three = await pairWith(await shown(pcode), "Test phone 3");
+    const id3 = JSON.parse(three.text).device.id;
+    const t1 = Date.now();
+    const waiting3 = preq("/api/desk/reply?after=999999", { token: three.token });
+    await new Promise((r) => setTimeout(r, 400));
+    assert((await local(`/api/desk/devices?id=${id3}`, { method: "DELETE" })).status === 200, "Remove on the PC -> 200");
+    const ended3 = await waiting3;
+    assert(ended3.status === 401 && clears(ended3) && Date.now() - t1 < 2_000, `the removed phone's waiting reply long-poll ended at once (${Date.now() - t1} ms) with 401`);
+    assert((await preq("/api/desk/status", { token: three.token })).status === 401, "the removed phone is refused at once");
+    assert((await local(`/api/desk/devices?id=${id3}`, { method: "DELETE" })).status === 404, "removing it again -> 404");
+    const extra = [];
+    for (let i = 0; i < 9; i++) extra.push(await pairWith(await shown(pcode), `Extra ${i}`));
+    assert(extra.every((x) => x.res.status === 200), "phones 2-10 pair");
+    const eleventh = await pairWith(await shown(pcode), "Eleven");
+    assert(eleventh.res.status === 409 && !eleventh.token, "an 11th phone -> 409, no cookie");
+    const all = await (await local("/api/desk/devices?all=1", { method: "DELETE" })).json();
+    assert(all.removed === 10 && (await preq("/api/desk/status", { token: one.token })).status === 401 && (await preq("/api/desk/status", { token: extra[8].token })).status === 401, "Remove all -> 10 removed, every phone refused at once");
+    const back = await pairWith(await shown(pcode), "Test phone 1 again");
+    assert(back.res.status === 200, "a removed phone pairs again with the code");
+
+    // Review round 1 (PR #40). 2: a phone removed while its upload is still arriving is refused, nothing is queued.
+    // 3: a pairing whose code is replaced while its body arrives gets no cookie. 1: a removal that can't be saved fails
+    // visibly (500), stays removed at once, is saved when the disk works again, and never comes back after a restart.
+    const http = await import("node:http");
+    const slowPost = (p, headers, body, during) => new Promise((resolve, reject) => {
+      const half = Math.floor(body.length / 2);
+      const r = http.request(`${pbase}${p}`, { method: "POST", headers: { ...headers, "content-length": String(body.length) } }, (res) => {
+        let text = "";
+        res.on("data", (d) => (text += d));
+        res.on("end", () => resolve({ status: res.statusCode, text, setCookie: res.headers["set-cookie"] ?? [] }));
+      });
+      r.on("error", reject);
+      r.write(body.subarray(0, half));
+      setTimeout(async () => {
+        await during();
+        r.end(body.subarray(half));
+      }, 300);
+    });
+    const phoneH = (token, type) => ({ ...tailnetH, "x-opennotch-device": "1", ...sameOrigin, cookie: `${COOKIE}=${token}`, "content-type": type });
+    const statusNow = async () => (await fetch(`${pbase}/api/desk/status`, { headers: { "x-desk-code": pcode } })).json();
+    for (const [route, type, body, field] of [
+      ["/api/desk/say", "audio/webm", Buffer.alloc(200_000, 7), "lastSayAt"],
+      ["/api/desk/frame", "image/jpeg", Buffer.alloc(200_000, 0xff), "lastFrameAt"],
+      ["/api/desk/reply", "application/json", Buffer.from(JSON.stringify({ text: "x".repeat(2000) })), "lastReplyAt"],
+    ]) {
+      const victim = await pairWith(await shown(pcode), `Slow ${route}`);
+      const vid = JSON.parse(victim.text).device.id;
+      const before = (await statusNow())[field];
+      const slow = await slowPost(route, phoneH(victim.token, type), body, () => local(`/api/desk/devices?id=${vid}`, { method: "DELETE" }));
+      const afterField = (await statusNow())[field];
+      assert(slow.status === 401 && afterField === before, `${route}: phone removed while its body was arriving -> ${slow.status}, nothing queued (${field} ${afterField === before ? "unchanged" : "CHANGED"})`);
+    }
+    // #38 card taps from a paired phone (cookie, no code), and from a removed one (refused, nothing queued).
+    const cardQ = "Close the window of the Store app “Calculator”. Say confirm, or no";
+    const postCard = async () => (await (await fetch(`${pbase}/api/desk/reply`, { method: "POST", headers: { "x-desk-code": pcode, "content-type": "application/json" }, body: JSON.stringify({ text: cardQ, card: { kind: "confirm", title: "Close Calculator?", no: "no" } }) })).json()).id;
+    const tapper = await pairWith(await shown(pcode), "Tapping phone");
+    const cardId = await postCard();
+    const seenCard = await (await preq(`/api/desk/reply?after=${cardId - 1}`, { token: tapper.token })).json();
+    assert(seenCard.card?.kind === "confirm" && seenCard.text === cardQ, "paired phone (cookie, no code) gets the card reply");
+    const tapRes = await preq("/api/desk/say", { token: tapper.token, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "confirm", replyId: cardId }) });
+    const tapId = (await tapRes.json()).id;
+    const tapClip = await (await fetch(`${pbase}/api/desk/say?after=${tapId - 1}`, { headers: { "x-desk-code": pcode } })).json();
+    assert(tapRes.status === 200 && tapClip.text === "confirm" && tapClip.expect === cardQ, "paired phone (cookie, no code) taps confirm -> 200, host gets {text: confirm, expect: the question}");
+    const tapperId = JSON.parse(tapper.text).device.id;
+    await local(`/api/desk/devices?id=${tapperId}`, { method: "DELETE" });
+    const sayBefore = (await statusNow()).lastSayAt;
+    const goneTap = await preq("/api/desk/say", { token: tapper.token, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "confirm", replyId: await postCard() }) });
+    assert(goneTap.status === 401 && (await reasonOf(goneTap)) === "removed" && (await statusNow()).lastSayAt === sayBefore, "a removed phone's card tap -> 401 removed, nothing queued");
+    const slowTapper = await pairWith(await shown(pcode), "Slow tapper");
+    const slowTapperId = JSON.parse(slowTapper.text).device.id;
+    const slowCard = await postCard();
+    const sayBefore2 = (await statusNow()).lastSayAt;
+    const slowTap = await slowPost("/api/desk/say", phoneH(slowTapper.token, "application/json"), Buffer.from(JSON.stringify({ text: "confirm", replyId: slowCard })), () => local(`/api/desk/devices?id=${slowTapperId}`, { method: "DELETE" }));
+    assert(slowTap.status === 401 && (await statusNow()).lastSayAt === sayBefore2, `a phone removed while its tap body was arriving -> ${slowTap.status}, nothing queued`);
+
+    const devCount = async () => (await (await local("/api/desk/devices")).json()).devices.length;
+    const countBefore = await devCount();
+    let replaced = pcode;
+    const slowPair = await slowPost("/api/desk/pair", { ...tailnetH, ...sameOrigin, "x-desk-code": await shown(pcode), "content-type": "application/json" }, Buffer.from(JSON.stringify({ name: "Slow pair" })), async () => {
+      replaced = await newCode();
+    });
+    assert(slowPair.status === 401 && !slowPair.setCookie.some((c) => c.startsWith(COOKIE)) && (await devCount()) === countBefore, `pairing whose code was replaced while its body arrived -> ${slowPair.status}, no cookie, no new phone`);
+    pcode = replaced;
+    if (process.platform !== "win32") {
+      const kept = await pairWith(await shown(pcode), "Kept through a failed save");
+      const keptId = JSON.parse(kept.text).device.id;
+      fs.chmodSync(dir, 0o500); // devices.json can't be replaced now
+      try {
+        const del = await local(`/api/desk/devices?id=${keptId}`, { method: "DELETE" });
+        const delBody = await del.json();
+        assert(del.status === 500 && /restart/i.test(delBody.error ?? ""), `Remove that can't be saved -> ${del.status} "${delBody.error}"`);
+        assert((await preq("/api/desk/status", { token: kept.token })).status === 401, "... but the phone is refused at once anyway");
+        assert((await (await local("/api/desk/devices")).json()).unsaved === true, "... and the PC list says the change isn't saved");
+        const noPair = await pairWith(await shown(pcode), "Not saved");
+        assert(noPair.res.status === 500 && !noPair.token, `pairing that can't be saved -> ${noPair.res.status}, no cookie (fail closed)`);
+      } finally {
+        fs.chmodSync(dir, 0o700);
+      }
+      await new Promise((r) => setTimeout(r, 5_500)); // finding 6: after a failed write, retries pause for 5 s
+      assert((await (await local("/api/desk/devices")).json()).unsaved === false, "the disk works again: the next use saves the removal");
+      await stop();
+      await start();
+      assert((await preq("/api/desk/status", { token: kept.token })).status === 401, "after a restart the removed phone stays removed (never resurrected)");
+      assert((await preq("/api/desk/status", { token: back.token })).status === 200, "... and the other phone is still paired");
+      pcode = await newCode();
+    }
+
+    // 6. The token never appears in the server's output, and devices.json holds only its hash (mode 0600).
+    await stop();
+    const saved = fs.readFileSync(devicesFile, "utf8");
+    for (const [label, token] of [["phone 1", one.token], ["phone 2", two.token], ["phone 3", three.token], ["the re-paired phone", back.token], ...extra.map((x, i) => [`extra phone ${i}`, x.token])]) {
+      assert(!logs.includes(secretOf(token)) && !saved.includes(secretOf(token)), `${label}'s secret is in no server log line (${logs.length} bytes) and not in devices.json`);
+    }
+    assert(saved.includes(createHash("sha256").update(secretOf(back.token)).digest("hex")), "devices.json holds sha256(secret) of the paired phone");
+    if (process.platform !== "win32") assert((fs.statSync(devicesFile).mode & 0o777) === 0o600, "devices.json is mode 0600");
+
+    // 8. A corrupt devices.json: the server starts with no phones (and keeps the file as .bad), it does not crash.
+    fs.writeFileSync(devicesFile, "{ this is not json");
+    logs = "";
+    await start();
+    const afterBad = await preq("/api/desk/status", { token: back.token });
+    const emptyList = await (await fetch(`${pbase}/api/desk/devices`)).json();
+    assert(afterBad.status === 401 && emptyList.devices.length === 0 && fs.existsSync(`${devicesFile}.bad`) && logs.includes("desk.devices_file_unreadable"), "corrupt devices.json -> starts with no phones, logs it, keeps devices.json.bad");
+    pcode = await newCode();
+    assert((await pairWith(pcode)).res.status === 200 && JSON.parse(fs.readFileSync(devicesFile, "utf8")).devices.length === 1, "... and pairing works again");
+
+    // 9. As the desktop app runs it (OPENNOTCH_HOST_KEY): only the app's window is "the PC"; other programs are not.
+    await stop();
+    const key = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex");
+    await start({ OPENNOTCH_HOST_KEY: key });
+    const app = { "x-opennotch-host": key };
+    const session = (await (await fetch(`${pbase}/api/desk/session`, { method: "POST", headers: app })).json()).code;
+    assert((await local("/api/desk/devices")).status === 403 && (await local("/api/desk/devices", { headers: app })).status === 200, "devices list: 403 without the app's key, 200 with it");
+    const program = (c) => local("/api/desk/status", { headers: { "x-desk-code": c } });
+    assert(!("pairCode" in (await (await program(session)).json())), "a keyless program on the PC is never sent the pairing code");
+    const used = await shown(session, app);
+    assert(used === session && (await pairWith(used, "Keyed phone")).res.status === 200, "a phone pairs with the code the app shows");
+    const fresh = await shown(session, app);
+    assert(fresh !== used && (await program(used)).status === 401, "the used code is dead for a keyless program too");
+    assert((await local("/api/desk/status", { headers: { "x-desk-code": session, ...app } })).status === 200, "the app's window keeps working");
+    const guess = ["000000", "111111", "222222"].find((c) => c !== session && c !== fresh);
+    const keyless = [];
+    for (let i = 0; i < 5; i++) keyless.push((await program(guess)).status);
+    assert(keyless[4] === 429 && (await preq("/api/desk/status", { code: fresh })).status === 200, `keyless wrong codes (${keyless.join(",")}) lock only the PC's other programs, not the phone`);
+    const mine = [];
+    for (let i = 0; i < 12; i++) mine.push((await local("/api/desk/status", { headers: { "x-desk-code": guess, ...app } })).status);
+    assert(mine.every((s) => s === 401), "the app window's wrong codes never count");
+  } finally {
+    await stop();
+  }
+}

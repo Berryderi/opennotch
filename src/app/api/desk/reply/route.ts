@@ -4,7 +4,7 @@
 // phone shows it (a confirm, numbered choices, or done) and is kept only when valid. It is stored as the JSON body itself, so
 // the GET serves it with content-type application/json and the same x-id / x-say-id headers.
 // GET  /api/desk/reply?after=<id> (phone) -> long-poll <= 25 s: 200 audio (original type) or JSON + x-id + x-say-id, or 204.
-import { afterParam, fail, json, readBytes, requireCode } from "@/lib/desk/http";
+import { afterParam, fail, json, readBytes, requireAuth } from "@/lib/desk/http";
 import { cleanCard } from "@/lib/desk/jev";
 import { speechFor } from "@/lib/desk/kokoro";
 import { desk, MAX_REPLY_TEXT_BYTES, MAX_SAY_BYTES, putReply, replyAfter, SAY_WAIT_MS, seen, waitFor } from "@/lib/desk/store";
@@ -26,8 +26,8 @@ function textOf(body: Uint8Array): { text: string; card?: ReturnType<typeof clea
 }
 
 export async function POST(request: Request) {
-  const denied = requireCode(request);
-  if (denied) return denied;
+  const auth = requireAuth(request);
+  if (auth instanceof Response) return auth;
   seen("host");
   const rawSayId = request.headers.get("x-say-id");
   const sayId = rawSayId === null ? null : Number(rawSayId);
@@ -35,6 +35,7 @@ export async function POST(request: Request) {
   if ((request.headers.get("content-type") ?? "").startsWith("application/json")) {
     const body = await readBytes(request, MAX_REPLY_TEXT_BYTES, "application/json");
     if (body instanceof Response) return body;
+    if (!auth.allowed()) return auth.gone(); // removed on the PC while the body was arriving: nothing is queued
     const reply = textOf(body);
     if (reply === null) return fail(400, 'Send {"text":"..."} with a non-empty text.');
     const text = reply.text;
@@ -45,16 +46,18 @@ export async function POST(request: Request) {
   }
   const bytes = await readBytes(request, MAX_SAY_BYTES, "audio/");
   if (bytes instanceof Response) return bytes;
+  if (!auth.allowed()) return auth.gone(); // removed on the PC while the body was arriving: nothing is queued
   const type = (request.headers.get("content-type") ?? "audio/webm").split(";")[0].trim();
   return json({ id: putReply(bytes, type, sayId) });
 }
 
 export async function GET(request: Request) {
-  const denied = requireCode(request);
-  if (denied) return denied;
+  const auth = requireAuth(request);
+  if (auth instanceof Response) return auth;
   seen("phone");
   const after = afterParam(request);
-  const reply = await waitFor(desk.replyWaiters, () => replyAfter(after), SAY_WAIT_MS, "phone", request.signal);
+  const reply = await waitFor(desk.replyWaiters, () => replyAfter(after), SAY_WAIT_MS, "phone", request.signal, auth.allowed, auth.device?.id ?? null);
+  if (!auth.allowed()) return auth.gone(); // removed on the PC while waiting: refused at once
   if (!reply) return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
   const headers: Record<string, string> = { "content-type": reply.type, "x-id": String(reply.id), "cache-control": "no-store" };
   if (reply.sayId !== null) headers["x-say-id"] = String(reply.sayId);

@@ -153,7 +153,7 @@ async function startServer() {
   const out = fs.openSync(path.join(app.getPath("userData"), "server.log"), "a");
   server = spawn(process.execPath, [path.join(ROOT, "node_modules", "next", "dist", "bin", "next"), "start", "-p", String(PORT), "-H", "127.0.0.1"], {
     cwd: ROOT,
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", NODE_ENV: "production", JEV_BRIDGE_FILE: path.join(jevDataDir(), "bridge.json"), OPENNOTCH_HOST_KEY: HOST_KEY },
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", NODE_ENV: "production", JEV_BRIDGE_FILE: path.join(jevDataDir(), "bridge.json"), OPENNOTCH_HOST_KEY: HOST_KEY, DESK_DATA_DIR: app.getPath("userData") },
     stdio: ["ignore", out, out],
     windowsHide: true,
   });

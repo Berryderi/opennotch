@@ -83,6 +83,18 @@ export function silentWav(samples = 800, rate = 8000): Uint8Array {
 /** Only answers to clips this phone sent in this session are played (old replies on the server are skipped). */
 export const isOurReply = (sayId: number | null, sent: ReadonlySet<number>): boolean => sayId !== null && sent.has(sayId);
 
+export const BACKOFF_MIN_MS = 2_000;
+export const BACKOFF_MAX_MS = 30_000;
+/** Reconnect wait after a failed request: 2 s, then doubling up to 30 s (0 = the last request worked). */
+export const nextBackoff = (ms: number): number => (ms > 0 ? Math.min(BACKOFF_MAX_MS, ms * 2) : BACKOFF_MIN_MS);
+
+/** What the phone says when the PC refuses its pairing (DeskError.reason from the 401). */
+export function refusedNotice(reason: string | undefined): string {
+  if (reason === "removed") return "This phone was removed on your PC. Enter a new code to pair again.";
+  if (reason === "expired") return "This pairing expired after 90 days unused. Enter a new code to pair again.";
+  return "Your PC doesn't know this phone any more. Enter the code on your PC to pair again.";
+}
+
 /* ---- Phone mic (#28): on only while talking ---- */
 /** After a recording the mic stays open this long, so a quick follow-up starts at once. Never longer. */
 export const MIC_WARM_MS = 3_000;

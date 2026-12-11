@@ -102,3 +102,6 @@ body:has(.desk-host) {
 @media (min-width: 1100px) { .desk-details__body { grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; } }
 .desk-details__group { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
 .desk-key__note { display: block; margin-top: var(--space-1); font-weight: 400; font-size: 1.125rem; color: var(--color-text-muted); }
+.desk-phones { margin-top: var(--space-4); }
+.desk-phones__list li { font-weight: 400; }
+.desk-phones__name { flex: 1; min-width: 0; overflow-wrap: anywhere; }

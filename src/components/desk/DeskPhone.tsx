@@ -1,20 +1,19 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { DeskError, chooseScreen, fetchSpeech, nextFrame, nextReply, postSay, postSayText, status as getStatus } from "@/lib/desk/client";
+import { DeskError, PAIRED, chooseScreen, fetchSpeech, forgetThisPc, nextFrame, nextReply, pair, postSay, postSayText, status as getStatus } from "@/lib/desk/client";
 import { swipeTo } from "@/lib/desk/screens";
 import type { DeskStatus } from "@/lib/desk/client";
 import { choicesQuestion, replacesSpeech, type ReplyCard } from "@/lib/desk/jev";
-import { clipFate, CODE_LEN, cleanCode, fmtTimer, fpsFrom, goesQuiet, isOurReply, level as levelOf, linkState, macHeard, MAX_CLIP_MS, MIC_KEY, micAllowed, micKeeper, pickMime, silentWav, startOrRelease, tapOutcome, type TapOutcome } from "./deskLogic";
+import { clipFate, CODE_LEN, cleanCode, fmtTimer, fpsFrom, goesQuiet, isOurReply, level as levelOf, linkState, macHeard, MAX_CLIP_MS, MIC_KEY, micAllowed, micKeeper, nextBackoff, pickMime, refusedNotice, silentWav, startOrRelease, tapOutcome, type TapOutcome } from "./deskLogic";
 import "./desk.css";
 
-const KEY = "desk-code";
 const STATUS_MS = 1500;
-const RETRY_MS = 1000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const noop = () => () => {};
-/** 401: the code is wrong, or the Mac started a new session that replaced it. */
+/** 401: the code is wrong, or this phone's pairing was removed (or expired) on the PC. */
 const isAuth = (e: unknown) => e instanceof DeskError && e.status === 401;
+/** The notice for the pair screen after a 401 (DeskError.reason says removed / expired / unknown). */
+const noticeFor = (e: unknown) => refusedNotice(e instanceof DeskError ? e.reason : undefined);
 const MIC_CONSTRAINTS: MediaStreamConstraints = { audio: { echoCancellation: true, noiseSuppression: true } };
 
 /* The "Mic on/off" switch, remembered on this phone (localStorage). Other tabs hear a change through the "storage"
@@ -63,28 +62,36 @@ function MicIcon() {
 }
 
 /* ---------------- Pair ---------------- */
-function PairScreen({ onPaired, notice }: { onPaired: (code: string) => void; notice: string }) {
+function PairScreen({ onPaired, notice }: { onPaired: (pcName: string) => void; notice: string }) {
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(notice);
+  const inFlight = useRef(false); // the 6th digit and Enter can both submit before `busy` re-renders: pair only once
 
   async function tryCode(code: string) {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     setError("");
     try {
-      await getStatus(code);
-      sessionStorage.setItem(KEY, code);
-      onPaired(code);
+      // The server sets this phone's pairing cookie (HttpOnly: this page never sees it). One time only.
+      const paired = await pair(code);
+      onPaired(paired.pcName);
     } catch (e) {
       setError(
         isAuth(e)
           ? "That code didn't work. Check the number on your computer."
           : e instanceof DeskError && e.status === 429
             ? "Too many wrong codes. Wait a minute, then try again."
-            : "Can't reach your computer. Is it online?",
+            : e instanceof DeskError && e.status === 409
+              ? "Your PC already has 10 phones. Remove one on the PC first."
+              : e instanceof DeskError && e.status === 500
+                ? e.message // the PC couldn't save the pairing
+                : "Can't reach your computer. Is it online?",
       );
       setValue("");
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   }
@@ -113,7 +120,7 @@ function PairScreen({ onPaired, notice }: { onPaired: (code: string) => void; no
         }}
       >
         <label htmlFor="desk-code" className="desk-pair__label">
-          Enter the code on your computer
+          Enter the code on your computer (only once)
         </label>
         <div className="desk-code" data-busy={busy || undefined}>
           <input
@@ -210,7 +217,7 @@ function playReply(audio: HTMLAudioElement, blob: Blob): Promise<void> {
 }
 type Phase = "idle" | "arming" | "recording" | "sending";
 
-function useTalk(code: string, statusRef: React.RefObject<DeskStatus | null>, onAuthFail: () => void, micOn: boolean) {
+function useTalk(statusRef: React.RefObject<DeskStatus | null>, onAuthFail: (e: unknown) => void, micOn: boolean) {
   const [phase, setPhase] = useState<Phase>("idle");
   const [elapsed, setElapsed] = useState(0);
   const [lvl, setLvl] = useState(0);
@@ -276,14 +283,14 @@ function useTalk(code: string, statusRef: React.RefObject<DeskStatus | null>, on
       setPhase("sending");
       const prevSayAt = statusRef.current?.lastSayAt ?? null;
       try {
-        const { id } = clip instanceof Blob ? await postSay(code, clip) : await postSayText(code, clip.word, clip.replyId);
+        const { id } = clip instanceof Blob ? await postSay(PAIRED, clip) : await postSayText(PAIRED, clip.word, clip.replyId);
         sentIds.current.add(id);
         setSent({ prevSayAt });
         setPhase("idle");
         return tapOutcome(null);
       } catch (e) {
         if (isAuth(e)) {
-          onAuthFail();
+          onAuthFail(e);
           return "stale";
         }
         const outcome = tapOutcome(e instanceof DeskError ? e.status : 0);
@@ -292,7 +299,7 @@ function useTalk(code: string, statusRef: React.RefObject<DeskStatus | null>, on
         return outcome;
       }
     },
-    [code, statusRef, onAuthFail],
+    [statusRef, onAuthFail],
   );
 
   const stop = useCallback(() => {
@@ -434,27 +441,27 @@ function useTalk(code: string, statusRef: React.RefObject<DeskStatus | null>, on
 }
 
 /* ---------------- Live ---------------- */
-function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: string) => void }) {
+function LiveScreen({ pcName, onUnpair, onDisconnect }: { pcName: string; onUnpair: (notice: string) => void; onDisconnect: () => void }) {
   const [frame, setFrame] = useState<string | null>(null);
   const [status, setStatus] = useState<DeskStatus | null>(null);
   const [now, setNow] = useState(0);
   const [mode, setMode] = useState<"hold" | "tap">("hold");
   const [frameTimes, setFrameTimes] = useState<number[]>([]);
   const statusRef = useRef<DeskStatus | null>(null);
-  const expired = useCallback(() => {
-    sessionStorage.removeItem(KEY);
-    onUnpair("Your computer started a new session. Enter the new code.");
-  }, [onUnpair]);
+  // A 401 means this phone's pairing is gone (removed or expired on the PC): back to the pair screen, saying why.
+  const expired = useCallback((e: unknown) => onUnpair(noticeFor(e)), [onUnpair]);
 
   // Frame loop: long-poll the next frame, swap the object URL, free the old one.
   useEffect(() => {
     const ac = new AbortController();
     let after = 0;
     let shown: string | null = null;
+    let backoff = 0;
     void (async () => {
       while (!ac.signal.aborted) {
         try {
-          const f = await nextFrame(code, after, ac.signal);
+          const f = await nextFrame(PAIRED, after, ac.signal);
+          backoff = 0;
           if (!f) continue;
           after = Number.isFinite(f.seq) ? f.seq : after + 1;
           const url = URL.createObjectURL(f.blob);
@@ -465,8 +472,10 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
           setFrameTimes((ts) => [...ts.filter((x) => t - x <= 2000), t]);
         } catch (e) {
           if (ac.signal.aborted) return;
-          if (isAuth(e)) return expired();
-          await sleep(RETRY_MS);
+          if (isAuth(e)) return expired(e);
+          // The PC or the app is restarting (or the network dropped): try again, 2 s doubling up to 30 s.
+          backoff = nextBackoff(backoff);
+          await sleep(backoff);
         }
       }
     })();
@@ -474,19 +483,19 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
       ac.abort();
       if (shown) URL.revokeObjectURL(shown);
     };
-  }, [code, expired]);
+  }, [expired]);
 
   // Status poll (online dots, "Played on Mac") + a clock for the live chip.
   useEffect(() => {
     let stop = false;
     const poll = async () => {
       try {
-        const s = await getStatus(code);
+        const s = await getStatus(PAIRED);
         if (stop) return;
         statusRef.current = s;
         setStatus(s);
       } catch (e) {
-        if (!stop && isAuth(e)) expired();
+        if (!stop && isAuth(e)) expired(e);
       }
     };
     void poll();
@@ -497,10 +506,10 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
       clearInterval(id);
       clearInterval(clock);
     };
-  }, [code, expired]);
+  }, [expired]);
 
   const micOn = micAllowed(useSyncExternalStore(subscribeMicSetting, readMicSetting, () => null));
-  const talk = useTalk(code, statusRef, expired, micOn);
+  const talk = useTalk(statusRef, expired, micOn);
   const [picked, setPicked] = useState<{ index: number; at: number } | null>(null); // the monitor just tapped or swiped to
   const swipeStart = useRef<{ x: number; y: number } | null>(null);
   const [answering, setAnswering] = useState(false);
@@ -518,10 +527,12 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
     let queue = Promise.resolve();
     let spokenSayId: number | null | undefined = null; // the clip whose text reply was spoken last
     let voiceTurn = 0; // goes up when a newer clip's answer arrives: older queued voices are then skipped
+    let backoff = 0;
     void (async () => {
       while (!ac.signal.aborted) {
         try {
-          const r = await nextReply(code, after, ac.signal);
+          const r = await nextReply(PAIRED, after, ac.signal);
+          backoff = 0;
           if (!r) continue;
           after = Number.isFinite(r.id) ? r.id : after + 1;
           const audio = audioRef.current;
@@ -539,7 +550,7 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
             spokenSayId = r.sayId;
             const turn = voiceTurn;
             // The friendly voice is made on the computer while earlier replies play; without it, the phone's own voice.
-            const voice = fetchSpeech(code, r.id, ac.signal);
+            const voice = fetchSpeech(PAIRED, r.id, ac.signal);
             queue = queue.then(async () => {
               const blob = await voice;
               if (ac.signal.aborted || turn !== voiceTurn || document.visibilityState !== "visible") return;
@@ -556,8 +567,9 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
           });
         } catch (e) {
           if (ac.signal.aborted) return;
-          if (isAuth(e)) return expired();
-          await sleep(RETRY_MS);
+          if (isAuth(e)) return expired(e);
+          backoff = nextBackoff(backoff);
+          await sleep(backoff);
         }
       }
     })();
@@ -566,7 +578,7 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
       el?.pause();
       if ("speechSynthesis" in window) window.speechSynthesis.cancel();
     };
-  }, [code, micReady, audioRef, sentIds, expired]);
+  }, [micReady, audioRef, sentIds, expired]);
   const lastFrameAt = frameTimes.at(-1) ?? 0;
   const link = linkState(status, lastFrameAt, now);
   const fps = fpsFrom(frameTimes, now);
@@ -593,7 +605,7 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
   const pickScreen = (index: number) => {
     if (index === shown || index < 0 || index >= screens.length) return;
     setPicked({ index, at: now }); // the page clock (ticks with the status poll): close enough for a 4 s hold
-    chooseScreen(code, index).catch(() => setPicked(null));
+    chooseScreen(PAIRED, index).catch(() => setPicked(null));
   };
   const swipeProps =
     screens.length > 1
@@ -642,20 +654,13 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
   return (
     <main className="desk-live" data-recording={recording || undefined} data-answering={(answering && !recording) || undefined}>
       <header className="desk-bar">
-        <span className="desk-bar__brand">OpenNotch</span>
+        <span className="desk-bar__brand">{`Connected to ${status?.pcName || pcName || "your computer"}`}</span>
         <span className="desk-chip" data-link={link} role="status">
           <span className="desk-chip__dot" aria-hidden="true" />
           {link === "live" ? `Live · ${fps} fps` : link === "offline" ? `${device} offline` : "Reconnecting"}
         </span>
-        <button
-          type="button"
-          className="desk-bar__unpair"
-          onClick={() => {
-            sessionStorage.removeItem(KEY);
-            onUnpair("");
-          }}
-        >
-          Unpair
+        <button type="button" className="desk-bar__unpair" onClick={onDisconnect}>
+          Disconnect
         </button>
       </header>
 
@@ -817,21 +822,120 @@ function LiveScreen({ code, onUnpair }: { code: string; onUnpair: (notice: strin
   );
 }
 
-/** /desk: the phone side of Desk. Pair with the Mac's 6-digit code, watch its screen live, hold to talk to VoiceOS. */
-export default function DeskPhone() {
-  // sessionStorage is read after hydration (server snapshot null) so the first paint matches the server.
-  const stored = useSyncExternalStore(
-    noop,
-    () => sessionStorage.getItem(KEY),
-    () => null,
+/* ---------------- Disconnected / reconnecting ---------------- */
+/** The phone is paired but not connected: Disconnect was pressed, or the PC can't be reached right now. */
+function OffScreen({ pcName, reconnecting, onConnect, onForget }: { pcName: string; reconnecting: boolean; onConnect: () => void; onForget: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  return (
+    <main className="desk-pair">
+      <div className="desk-pair__brand">
+        <span className="desk-logo" aria-hidden="true">
+          <MicIcon />
+        </span>
+        <h1 className="desk-pair__title">OpenNotch</h1>
+        <p className="desk-pair__tag" role="status">
+          {reconnecting ? `Reconnecting to ${pcName || "your computer"}…` : `Disconnected from ${pcName || "your computer"}. This phone stays paired.`}
+        </p>
+      </div>
+      <div className="desk-pair__form">
+        {reconnecting ? (
+          <p className="desk-pair__help">Is the computer on, with OpenNotch running? This page keeps trying by itself.</p>
+        ) : (
+          <button type="button" className="ui-button ui-button--primary" onClick={onConnect}>
+            Connect
+          </button>
+        )}
+        <button
+          type="button"
+          className="desk-bar__unpair"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            setError("");
+            try {
+              await forgetThisPc();
+              onForget();
+            } catch (e) {
+              if (isAuth(e)) onForget(); // already gone on the PC
+              else if (e instanceof DeskError && e.status === 500) {
+                setError(e.message); // forgotten here and refused by the PC, but not saved there: say so
+                setTimeout(onForget, 4000);
+              } else setError("Can't reach your computer to forget it. Remove this phone on the PC instead.");
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          Forget this PC
+        </button>
+        {error ? <p className="desk-pair__error" role="alert">{error}</p> : null}
+      </div>
+    </main>
   );
-  const [override, setOverride] = useState<{ code: string | null; notice: string } | null>(null);
-  const code = override ? override.code : stored && stored.length === CODE_LEN ? stored : null;
-  const unpair = useCallback((notice: string) => setOverride({ code: null, notice }), []);
+}
+
+type View = { at: "checking" } | { at: "pair"; notice: string } | { at: "live"; pcName: string } | { at: "off"; pcName: string; reconnecting: boolean };
+
+/** /desk: the phone side of Desk. Pair once with the PC's 6-digit code, then it reconnects by itself (a cookie the
+ *  server set), watch its screen live, hold to talk. */
+export default function DeskPhone() {
+  const [view, setView] = useState<View>({ at: "checking" });
+  const [tries, setTries] = useState(0); // bumps to ask the server again (Connect, or a retry while reconnecting)
+  const pcName = view.at === "live" || view.at === "off" ? view.pcName : "";
+
+  // Am I paired? Only the server knows (the cookie is HttpOnly): 200 -> connected, 401 -> pair screen, else retry.
+  const checking = view.at === "checking" || (view.at === "off" && view.reconnecting);
+  useEffect(() => {
+    if (!checking) return;
+    let stop = false;
+    let backoff = 0;
+    void (async () => {
+      while (!stop) {
+        try {
+          const s = await getStatus(PAIRED);
+          if (!stop) setView({ at: "live", pcName: s.pcName ?? "" });
+          return;
+        } catch (e) {
+          if (stop) return;
+          if (isAuth(e)) {
+            setView({ at: "pair", notice: e instanceof DeskError && e.reason && e.reason !== "unknown" ? noticeFor(e) : "" });
+            return;
+          }
+          setView((v) => (v.at === "off" ? v : { at: "off", pcName: "", reconnecting: true }));
+          backoff = nextBackoff(backoff);
+          await sleep(backoff);
+        }
+      }
+    })();
+    return () => {
+      stop = true;
+    };
+  }, [checking, tries]);
+
+  const unpair = useCallback((notice: string) => setView({ at: "pair", notice }), []);
 
   return (
     <div className="desk">
-      {code ? <LiveScreen key={code} code={code} onUnpair={unpair} /> : <PairScreen onPaired={(c) => setOverride({ code: c, notice: "" })} notice={override?.notice ?? ""} />}
+      {view.at === "live" ? (
+        <LiveScreen pcName={view.pcName} onUnpair={unpair} onDisconnect={() => setView({ at: "off", pcName: view.pcName, reconnecting: false })} />
+      ) : view.at === "pair" ? (
+        <PairScreen onPaired={(name) => setView({ at: "live", pcName: name })} notice={view.notice} />
+      ) : view.at === "off" ? (
+        <OffScreen
+          pcName={pcName}
+          reconnecting={view.reconnecting}
+          onConnect={() => {
+            setView({ at: "off", pcName: view.pcName, reconnecting: true });
+            setTries((n) => n + 1);
+          }}
+          onForget={() => unpair("")}
+        />
+      ) : (
+        <main className="desk-pair" aria-busy="true">
+          <p className="desk-pair__help">Connecting…</p>
+        </main>
+      )}
     </div>
   );
 }

@@ -8,8 +8,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useSearchParams } from "next/navigation";
 import { Button, Stage } from "@/components/ui";
-import { DESK_CODE_HEADER, DeskError, createSession, jevHealth, markPlayed, nextSay, postFrame, postJev, postJevText, postReply, postReplyText, postScreens, status as getStatus } from "@/lib/desk/client";
-import type { DeskClip, DeskStatus } from "@/lib/desk/client";
+import { DESK_CODE_HEADER, DeskError, createSession, devices as getDevices, jevHealth, markPlayed, nextSay, postFrame, postJev, postJevText, postReply, postReplyText, postScreens, removeAllDevices, removeDevice, status as getStatus } from "@/lib/desk/client";
+import type { DeskClip, DeskDevice, DeskStatus } from "@/lib/desk/client";
 import { JEV_WORKING_TEXT, jevReply, replyBody, type ReplyCard } from "@/lib/desk/jev";
 import { clipToWav16k } from "@/lib/desk/jevAudio";
 import { clampScreen } from "@/lib/desk/screens";
@@ -48,6 +48,7 @@ const JEV_SUBTITLE: Record<HostRole, string> = {
   screen: "Screen only: keep this tab open. It shares this screen; the audio host sends the phone's voice to jev.",
   audio: "Audio only: keep this tab open. It sends the phone's voice to jev and jev's answer back.",
 };
+const DEVICES_EVERY_MS = 3000;
 const REPLY_CHUNK_MS = 100;
 const MAX_REPLY_BYTES = 3 * 1024 * 1024;
 
@@ -77,6 +78,7 @@ const noSubscribe = () => () => {};
 const toJpeg = (canvas: HTMLCanvasElement, q: number) => new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", q));
 const ago = (at: number | null | undefined) => (at ? `${Math.max(0, Math.round((Date.now() - at) / 1000))} s ago` : "never");
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
+const day = (at: number) => new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 
 /** The phone address the server knows (GET /api/desk/config, no code needed), or null. Not in @/lib/desk/client. */
 async function getConfig(code: string | null): Promise<string | null> {
@@ -110,6 +112,9 @@ function beepWav(): Blob {
 
 export default function DeskHost() {
   const [code, setCode] = useState<string | null>(null);
+  // The code to type on the next phone. It changes after each pairing, while this page keeps its own `code`.
+  const [rotated, setRotated] = useState<{ session: string; pairCode: string } | null>(null);
+  const shownCode = rotated && rotated.session === code ? rotated.pairCode : code;
   const [codeError, setCodeError] = useState<string | null>(null);
   const [share, setShare] = useState<Share>("off");
   const [shareError, setShareError] = useState<string | null>(null);
@@ -211,6 +216,7 @@ export default function DeskHost() {
       getStatus(code).then(
         (s) => {
           setStat(s);
+          setRotated(s.pairCode ? { session: code, pairCode: s.pairCode } : null);
           setWrongCode(false);
         },
         (err: unknown) => {
@@ -822,8 +828,8 @@ export default function DeskHost() {
           ) : (
             <div className="desk-hero__paired" data-sharing={share}>
               <div className="desk-hero__code">
-                <p className="desk-label">Code for the phone</p>
-                <p className="desk-code" aria-live="polite">{code ? code.split("").join(" ") : "· · · · · ·"}</p>
+                <p className="desk-label">Code to pair a phone</p>
+                <p className="desk-code" aria-live="polite">{shownCode ? shownCode.split("").join(" ") : "· · · · · ·"}</p>
                 <p className="desk-label">On the phone, open</p>
                 {phoneLink ? <p className="desk-link">{phoneLink}</p> : <p className="desk-muted">Set the phone address in Details below.</p>}
               </div>
@@ -901,6 +907,8 @@ export default function DeskHost() {
             <Button variant="ghost" onClick={() => retryRef.current?.("skip")}>Skip</Button>
           </div>
         ) : null}
+
+        <PairedPhones />
 
         <details className="desk-details">
           <summary>Details</summary>
@@ -1004,4 +1012,75 @@ function DesktopKeyRow() {
   const claudeKey = api?.claudeKey;
   if (!api || !claudeKey) return null;
   return <ClaudeKeyRow api={{ claudeKey: claudeKey.bind(api) }} />;
+}
+
+/**
+ * "Paired phones": every phone that paired once and reconnects without a code (docs/notes/10-stay-paired-design.md).
+ * Remove / Remove all take effect at once. Only the PC itself can see this list (the server refuses anyone else).
+ */
+function PairedPhones() {
+  const [list, setList] = useState<{ devices: DeskDevice[]; persistent: boolean; unsaved?: boolean } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const refresh = useCallback(async () => {
+    try {
+      setList(await getDevices());
+      setError(null);
+    } catch (err) {
+      setList(null);
+      setError(err instanceof DeskError && err.status === 403 ? null : message(err)); // 403: not the PC itself, hide it
+    }
+  }, []);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a poll: its state updates land after each request
+    void refresh();
+    const timer = setInterval(() => void refresh(), DEVICES_EVERY_MS);
+    return () => clearInterval(timer);
+  }, [refresh]);
+  const remove = async (run: () => Promise<unknown>) => {
+    try {
+      await run();
+    } catch (err) {
+      setError(message(err));
+    }
+    await refresh();
+  };
+  if (!list && !error) return null;
+  const phones = list?.devices ?? [];
+  return (
+    <section className="desk-details__group desk-phones" aria-label="Paired phones">
+      <p className="desk-label">Paired phones</p>
+      {phones.length ? (
+        <ul className="desk-dots desk-phones__list">
+          {phones.map((d) => (
+            <li key={d.id} data-on={d.online}>
+              <span className="desk-dot" aria-hidden="true" />
+              <span className="desk-phones__name">
+                {d.name}
+                <span className="desk-muted">
+                  {" "}· paired {day(d.pairedAt)} · {d.online ? "online" : `last seen ${ago(d.lastSeenAt)}`}
+                </span>
+              </span>
+              <Button variant="ghost" onClick={() => void remove(() => removeDevice(d.id))} aria-label={`Remove ${d.name}`}>
+                Remove
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="desk-muted">No phones yet. Enter the code on a phone once: it then reconnects by itself.</p>
+      )}
+      {phones.length ? (
+        <div className="desk-row">
+          <Button variant="secondary" onClick={() => void remove(removeAllDevices)}>Remove all</Button>
+        </div>
+      ) : null}
+      {list?.unsaved ? (
+        <p className="desk-error" role="alert">
+          A removal isn&apos;t saved yet (devices.json can&apos;t be written): restarting OpenNotch now could bring that phone back.
+        </p>
+      ) : null}
+      {list && !list.persistent ? <p className="desk-muted">Pairings are kept in memory only (no DESK_DATA_DIR): a server restart forgets them.</p> : null}
+      {error ? <p className="desk-error" role="alert">Paired phones: {error}</p> : null}
+    </section>
+  );
 }

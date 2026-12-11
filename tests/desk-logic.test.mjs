@@ -58,3 +58,16 @@ test("only answers to our own clips are played", async () => {
   assert.equal(isOurReply(2, new Set([3])), false);
   assert.equal(isOurReply(null, new Set([3])), false);
 });
+test("reconnect backoff: 2 s, doubling, at most 30 s", async () => {
+  const { nextBackoff } = await import("../src/components/desk/deskLogic.ts");
+  const seen = [];
+  let ms = 0;
+  for (let i = 0; i < 7; i++) seen.push((ms = nextBackoff(ms)));
+  assert.deepEqual(seen, [2000, 4000, 8000, 16000, 30000, 30000, 30000]);
+});
+test("refused pairing: a clear message per reason", async () => {
+  const { refusedNotice } = await import("../src/components/desk/deskLogic.ts");
+  assert.match(refusedNotice("removed"), /removed on your PC/);
+  assert.match(refusedNotice("expired"), /90 days/);
+  assert.match(refusedNotice(undefined), /pair again/);
+});

@@ -1,6 +1,6 @@
 // POST /api/desk/played {id} (host, after playback) -> {ok}
 // Also tells the hub (fire-and-forget) so VoiceOS shows a "Command from your phone" toast.
-import { fail, json, requireCode } from "@/lib/desk/http";
+import { fail, json, requireAuth } from "@/lib/desk/http";
 import { markPlayed, seen } from "@/lib/desk/store";
 
 export const dynamic = "force-dynamic";
@@ -24,10 +24,11 @@ function notifyHub() {
 }
 
 export async function POST(request: Request) {
-  const denied = requireCode(request);
-  if (denied) return denied;
+  const auth = requireAuth(request);
+  if (auth instanceof Response) return auth;
   seen("host");
   const body = (await request.json().catch(() => null)) as { id?: unknown } | null;
+  if (!auth.allowed()) return auth.gone(); // removed on the PC while the body was arriving: nothing is queued
   const id = Number(body?.id);
   if (!Number.isInteger(id) || id < 1) return fail(400, "Send {id}: the clip that finished playing.");
   if (!markPlayed(id)) return fail(404, "That clip is gone (only the last 10 are kept).");

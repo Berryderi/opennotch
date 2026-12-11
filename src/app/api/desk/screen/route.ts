@@ -1,6 +1,6 @@
 // POST /api/desk/screen (phone, needs the code) {index} -> {screen}: show that monitor. The host sees the choice in
 // GET /api/desk/status and switches what it streams. 400 when there's no such monitor (or only one, from a browser).
-import { fail, json, readBytes, requireCode } from "@/lib/desk/http";
+import { fail, json, readBytes, requireAuth } from "@/lib/desk/http";
 import { screenIndex } from "@/lib/desk/screens";
 import { desk, seen, setScreen } from "@/lib/desk/store";
 
@@ -10,11 +10,12 @@ export const runtime = "nodejs";
 const MAX_BODY_BYTES = 256;
 
 export async function POST(request: Request) {
-  const denied = requireCode(request);
-  if (denied) return denied;
+  const auth = requireAuth(request);
+  if (auth instanceof Response) return auth;
   seen("phone");
   const body = await readBytes(request, MAX_BODY_BYTES, "application/json");
   if (body instanceof Response) return body;
+  if (!auth.allowed()) return auth.gone(); // removed on the PC while the body was arriving: nothing is queued
   let parsed: unknown = null;
   try {
     parsed = JSON.parse(new TextDecoder().decode(body));

@@ -30,7 +30,7 @@ OpenNotch is early: there is no installer, so you set it up by hand with the ste
 
 ## Use it from the phone
 1. On the phone, open `https://<pc-name>.<tailnet>.ts.net:8443/desk` (Wi-Fi or cellular, Tailscale connected).
-2. Type the 6-digit code from the PC.
+2. Type the 6-digit code from the PC. Only once: the phone stays paired, and the PC shows a new code for the next phone.
 3. Tap the big button once (it says **Tap to start**) and allow the microphone.
 4. You now see the PC's screen live. Swipe, or tap 1 2 3, to change monitor.
 5. Now the button says **Hold to talk**. Hold it, say what you want (for example "open the calculator"), then let go.
@@ -42,7 +42,7 @@ For a friendlier spoken voice, once: `npm run voice:get` (a free voice model, ab
 | Symptom | Fix |
 |---|---|
 | Phone: the mic button does nothing | You are on `http://`. Use the `https://…ts.net:8443` address. |
-| Phone: back to the pair screen, or a code is refused | The app was restarted: it shows a new code. Type that one. |
+| Phone: back to the pair screen, or a code is refused | Type the code the PC shows now: it changes after every pairing and at every restart. The phone was removed on the PC, unused for 90 days, or is on another Tailscale account. |
 | `tailscale serve` prints a login.tailscale.com link and waits | HTTPS certificates are off: open the link and enable them. |
 | `/desk/host` in Chrome opens, but Start fails with 403 | By design: only the app's own window counts as the PC. Use the window the app opens. |
 | The app says "Port 3000 is used by another program (maybe an older OpenNotch, or npm run demo). Close it, or restart the PC, then start OpenNotch again." | Close the other program (an older OpenNotch in the tray, or `npm run demo`), or restart the PC, then run `npm run app` again. |

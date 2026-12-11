@@ -1,19 +1,116 @@
 // Shared request checks for the /api/desk/* route handlers.
 import { createHash, timingSafeEqual } from "node:crypto";
-import { DESK_CODE_HEADER } from "./client";
-import { checkCode } from "./store";
+import { hostname } from "node:os";
+import { DESK_CODE_HEADER, DEVICE_HEADER } from "./client";
+import { DEVICE_COOKIE, DEVICE_IDLE_EXPIRY_MS, deviceRegistry } from "./devices";
+import { checkCode, checkDevice, codeMatches, desk, type CodeFrom } from "./store";
 
 export const json = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { "cache-control": "no-store" } });
 export const fail = (status: number, error: string) => json({ error }, status);
 
-/** null when the pairing code (header x-desk-code or ?code=) is right; otherwise the 401/429 to return. */
-export function requireCode(request: Request): Response | null {
-  const given = request.headers.get(DESK_CODE_HEADER) ?? new URL(request.url).searchParams.get("code");
-  const result = checkCode(given, Date.now(), fromThisMac(request) ? "app" : isLocal(request) ? "pc" : "away");
+const WRONG_CODE = "Wrong or expired pairing code.";
+const givenCode = (request: Request) => request.headers.get(DESK_CODE_HEADER) ?? new URL(request.url).searchParams.get("code");
+/** The account `tailscale serve` says is asking (it drops any value a client sends), or null: tagged device, or no serve. */
+export const tailscaleLogin = (request: Request) => request.headers.get("tailscale-user-login");
+
+/** null when the pairing code (header x-desk-code or ?code=) is right; otherwise the 401/429 to return.
+ *  `pairing`: only the code the PC shows now will do (see codeMatches in ./store). */
+export function requireCode(request: Request, pairing = false): Response | null {
+  const result = checkCode(givenCode(request), Date.now(), codeSource(request), pairing);
   if (result === "locked") return fail(429, "Too many wrong codes. Wait a minute.");
-  return result === "ok" ? null : fail(401, "Wrong or expired pairing code.");
+  return result === "ok" ? null : fail(401, WRONG_CODE);
 }
+
+/** Who made an allowed request: the code holder, or a paired phone (its cookie). */
+export type Auth = {
+  device: { id: string; name: string } | null;
+  /** Still allowed? false once the phone is removed or the code used up (long-polls ask this when they end). */
+  allowed: () => boolean;
+  /** The 401 for access lost while the request was waiting. */
+  gone: () => Response;
+  /** Set-Cookie to re-send (at most once a day, from GET /api/desk/status), or null. */
+  refreshCookie: string | null;
+};
+/** A code holder. It loses access when its code is used up; a new session ends its waits by itself (204). */
+function codeAuth(request: Request): Auth {
+  const code = givenCode(request);
+  const from = codeSource(request);
+  const session = desk.code;
+  return { device: null, allowed: () => desk.code !== session || codeMatches(code, from), gone: () => fail(401, WRONG_CODE), refreshCookie: null };
+}
+
+/**
+ * null when the request may go on, else the 401/403/429 to return. Allowed when EITHER
+ * - the pairing code (header x-desk-code or ?code=) is right (unchanged: the PC page and the test scripts use it), OR
+ * - the device cookie is valid AND the request has `x-opennotch-device: 1` AND it comes from our own page
+ *   (Sec-Fetch-Site same-origin or absent): the CSRF guard of design doc section 4. Tokens are never read from a URL.
+ */
+export function requireAuth(request: Request): Auth | Response {
+  if (givenCode(request) !== null || !request.headers.has(DEVICE_HEADER)) return requireCode(request) ?? codeAuth(request);
+  if (request.headers.get(DEVICE_HEADER) !== "1" || !ownPage(request)) return fail(403, "Only the OpenNotch page itself can use this phone's pairing.");
+  const token = readCookie(request, DEVICE_COOKIE);
+  // No cookie: a phone that never paired (or cleared its data). Not a guess, so it never counts toward the lockout.
+  if (!token) return deviceRefused("unknown", false);
+  const result = checkDevice(token, Date.now(), codeSource(request), tailscaleLogin(request));
+  if (result.result === "locked") return fail(429, "Too many wrong codes. Wait a minute.");
+  if (result.result === "gone") return deviceRefused(result.reason, true);
+  if (result.result === "bad") return deviceRefused("unknown", true);
+  const { id } = result.device;
+  return {
+    device: result.device,
+    allowed: () => deviceRegistry().isActive(id),
+    gone: () => deviceRefused("removed", true),
+    refreshCookie: result.refreshCookie ? deviceCookie(token) : null,
+  };
+}
+
+const REFUSED: Record<"removed" | "expired" | "unknown", string> = {
+  removed: "This phone was removed on your PC. Enter a new code to pair again.",
+  expired: "This pairing expired (90 days unused). Enter a new code to pair again.",
+  unknown: "This phone isn't paired. Enter the code on your PC.",
+};
+/** 401 {error, reason}; `clear`: also clear the cookie, so a removed phone stops sending it. */
+export function deviceRefused(reason: "removed" | "expired" | "unknown", clear: boolean): Response {
+  const res = json({ error: REFUSED[reason], reason }, 401);
+  if (clear) res.headers.append("set-cookie", clearDeviceCookie());
+  return res;
+}
+
+/** The cookie flags of design doc section 3: host-only (__Host-), HTTPS only, invisible to scripts, never cross-site. */
+const COOKIE_FLAGS = "Path=/; Secure; HttpOnly; SameSite=Strict";
+export const deviceCookie = (token: string) => `${DEVICE_COOKIE}=${token}; ${COOKIE_FLAGS}; Max-Age=${Math.floor(DEVICE_IDLE_EXPIRY_MS / 1000)}`;
+export const clearDeviceCookie = () => `${DEVICE_COOKIE}=; ${COOKIE_FLAGS}; Max-Age=0`;
+
+/** One cookie's value from the Cookie header (parsed by hand: no cookie library), or null. */
+export function readCookie(request: Request, name: string): string | null {
+  for (const part of (request.headers.get("cookie") ?? "").split(";")) {
+    const at = part.indexOf("=");
+    if (at > 0 && part.slice(0, at).trim() === name) return part.slice(at + 1).trim() || null;
+  }
+  return null;
+}
+
+/**
+ * A cookie request must come from our own page. Sec-Fetch-Site (set by the browser, can't be faked by a page) must be
+ * same-origin when present. Browsers too old to send it: an Origin, when sent, must match the Host (or the
+ * X-Forwarded-Host a proxy set). The custom header already forces a CORS preflight that this server never answers.
+ */
+function ownPage(request: Request): boolean {
+  const site = request.headers.get("sec-fetch-site");
+  if (site) return site === "same-origin";
+  const origin = request.headers.get("origin");
+  if (!origin) return true;
+  try {
+    const host = new URL(origin).host;
+    return host === request.headers.get("host") || host === request.headers.get("x-forwarded-host");
+  } catch {
+    return false;
+  }
+}
+
+/** This computer's name for the phone ("Connected to <PC name>"). */
+export const pcName = () => hostname().split(".")[0] || "your computer";
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 const LOOPBACK_IPS = new Set(["::1", "127.0.0.1", "::ffff:127.0.0.1"]);
@@ -27,6 +124,9 @@ const LOOPBACK_IPS = new Set(["::1", "127.0.0.1", "::ffff:127.0.0.1"]);
 export function fromThisMac(request: Request): boolean {
   return hasHostKey(request) && isLocal(request);
 }
+
+/** Where a code or token came from, for the lockout (see CodeFrom in ./store). */
+export const codeSource = (request: Request): CodeFrom => (fromThisMac(request) ? "app" : isLocal(request) ? "pc" : "away");
 
 function isLocal(request: Request): boolean {
   const host = (request.headers.get("host") ?? "").replace(/:\d+$/, "").toLowerCase();

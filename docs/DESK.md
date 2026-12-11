@@ -47,8 +47,35 @@ If the first one returns 200, `tailscale serve` is presenting the request as loc
 3. Click Start, choose **Entire Screen**.
 4. **Check:** the page shows a 6-digit code and an fps above 0.
 5. On the phone open `https://<mac-name>.<tailnet>.ts.net/desk` (type it; the link the host page shows may say localhost,
-   which the phone cannot open), enter the code.
-6. **Check:** the phone shows the Mac's screen moving.
+   which the phone cannot open), enter the code. **Only once:** the phone is now paired with this computer.
+6. **Check:** the phone shows "Connected to <computer name>" and the Mac's screen moving.
+
+### Stay paired (no code after the first time)
+- The phone keeps a pairing cookie (HttpOnly, `__Host-`, 90 days, renewed while in use). Opening `/desk` again, after a
+  restart of the app, the server or the phone, goes straight to "Connected". "New code" on the computer doesn't unpair it.
+- **A code pairs one phone.** As soon as it does, the computer shows a new code for the next one.
+- **A pairing belongs to the Tailscale account that made it.** The same cookie from another account is refused. A tagged
+  device has no account: its pairing works only with no account, so it is not tied to that one device.
+- **Don't serve other apps under this computer's name** (for example another `tailscale serve` port). Browsers send the
+  pairing cookie to every port of the same name, so a program behind another port can read it and act as your phone.
+  The account check does not stop a program running on this computer.
+- The computer page lists **Paired phones** (name, paired on, last seen, online) with **Remove** and **Remove all**: the
+  phone is refused at once. On the phone, **Disconnect** stops it (the pairing stays) and **Forget this PC** unpairs it.
+- Pairings survive a server restart only when `DESK_DATA_DIR` is set (the desktop app sets it to its data folder:
+  `devices.json` holds only hashes of the phones' tokens). Without it (`npm run demo`) they live in memory only, and the
+  computer page says so. At most 10 phones; a phone unused for 90 days must pair again.
+- iPhone: a Home Screen icon keeps its own cookies, separate from the Safari tab: pair from the one you will use.
+  Clearing Safari's website data unpairs the phone. Pairing belongs to the address: a new Tailscale machine name or a
+  `cloudflared` quick tunnel (a new name each time) means pairing once more.
+
+**Live test (phone + desktop app, before merging #30):**
+1. Start the OpenNotch app. On the phone open the `https://…ts.net…/desk` address, enter the code. Check: "Connected to <PC>",
+   and the PC page now shows a different code.
+2. Quit the app completely (tray → Quit) and start it again. Check: the phone comes back by itself (or on reload) with **no code**.
+3. Close the phone's tab, open `/desk` again. Check: straight to "Connected", no code.
+4. On the PC page, **Paired phones** → **Remove** on that phone. Check: the phone at once shows "This phone was removed on your PC".
+5. Pair again, then on the phone **Disconnect** → **Connect** (no code), then **Forget this PC**: the phone shows the pair screen and the PC list is empty.
+6. Optional (iPhone): add the page to the Home Screen and pair from the icon; it shows as a second phone in the list.
 
 ## 6. Plan B only: a virtual mic (BlackHole) when step 1 failed
 BlackHole 2ch (Existential Audio, open source, free). **It needs a Mac restart after installing**: budget 5 minutes.
@@ -80,7 +107,9 @@ Turn-based, about 2 s behind. No system-audio capture.
 | Symptom | Fix |
 |---|---|
 | Phone: mic button does nothing / permission error | You are on `http://`. Use the `https://…ts.net` address. |
-| Phone: 401 / back to the pair screen | The host page was restarted (new code). Enter the new code. |
+| Phone: back to the pair screen, "removed on your PC" | The phone was removed in Paired phones. Enter the current code to pair again. |
+| Phone: back to the pair screen after a restart | Pairings were memory-only (no `DESK_DATA_DIR`), the phone's site data was cleared, or the address changed. Pair once more. |
+| Phone: "Reconnecting…" that never ends | The computer is off or OpenNotch isn't running; the phone keeps trying (every 2 s, slowing to 30 s). |
 | `tailscale serve` prints a login.tailscale.com link and waits | HTTPS certificates are off: open the link and enable them. |
 | Host: black or frozen frames | Chrome lacks Screen Recording permission, or sharing stopped: grant it, reopen Chrome, Start again. |
 | VoiceOS hears the clip but does nothing | Speak a command VoiceOS already handles from the Mac's own mic; check Hands-Free is on. |
@@ -111,7 +140,7 @@ back to the phone as a caption that the phone speaks. No BlackHole, no mic recor
    (port + token, local only). Another place: set `JEV_BRIDGE_FILE=<path>` before starting the app.
    Once, for the friendly voice: `npm run voice:get` (Kokoro v1.0, a free open-source voice model from k2-fsa/sherpa-onnx; 350 MB, checksum-checked; runs on the PC, nothing is sent anywhere). Without it the phone uses its own voice. `OPENNOTCH_VOICE=off` turns it off.
 2. `npm run demo` (serves http://127.0.0.1:3000).
-3. `tailscale serve --bg --https=8443 3000` (port 8443, so an existing `tailscale serve` on 443 keeps working; the phone opens `https://<pc>.<tailnet>.ts.net:8443/desk`). Never `tailscale funnel`.
+3. `tailscale serve --bg --https=8443 3000` (port 8443, so an existing `tailscale serve` on 443 keeps working; the phone opens `https://<pc>.<tailnet>.ts.net:8443/desk`). Never `tailscale funnel`. Anything else served under this name also receives the phone's pairing cookie: see "Stay paired".
 4. On the PC open **http://localhost:3000/desk/host?engine=jev**, press Start, share the screen.
    **Check:** the page says "Jev ready". If it says "Jev isn't running", step 1 is not done.
 5. On the phone open `https://<pc-name>.<tailnet>.ts.net:8443/desk`, enter the code, hold the button and speak.

@@ -1,6 +1,8 @@
 // Desk in-memory store: one singleton on globalThis, so it survives route-module reloads in dev and is shared by
 // every /api/desk/* handler in this server process. Nothing is written to disk: frames and clips live only in RAM.
+// (Paired phones live in ./devices.ts, outside this store: a new session does not unpair them.)
 import { randomInt, timingSafeEqual } from "node:crypto";
+import { deviceRegistry } from "./devices";
 import { clampScreen, type Screen } from "./screens";
 
 export const MAX_FRAME_BYTES = 600 * 1024;
@@ -24,7 +26,8 @@ type Waiter = () => void;
 export type Engine = "mac" | "jev";
 
 type DeskStore = {
-  code: string | null;
+  code: string | null; // the session's first code: the PC page keeps using it for its own uploads
+  pairCode: string | null; // the code the PC shows, replaced after every pairing (the same as `code` until then)
   engine: Engine; // who answers the phone's clips; set by the host when it creates the session
   frame: Frame | null;
   frameTimes: number[]; // upload times inside the fps window
@@ -47,7 +50,7 @@ type DeskStore = {
 const g = globalThis as typeof globalThis & { __desk?: DeskStore };
 function fresh(): DeskStore {
   return {
-    code: null, engine: "mac", frame: null, frameTimes: [], clips: [], replies: [], nextReplyId: 1, nextSeq: 1, nextClipId: 1,
+    code: null, pairCode: null, engine: "mac", frame: null, frameTimes: [], clips: [], replies: [], nextReplyId: 1, nextSeq: 1, nextClipId: 1,
     frameWaiters: new Set(), sayWaiters: new Set(), replyWaiters: new Set(),
     hostSeen: 0, phoneSeen: 0, hostPolling: 0, phonePolling: 0, lastSayAt: null, lastPlayedAt: null, lastReplyAt: null,
     guess: { away: { badCodes: [], lockedUntil: 0 }, pc: { badCodes: [], lockedUntil: 0 } },
@@ -56,11 +59,14 @@ function fresh(): DeskStore {
 }
 export const desk: DeskStore = (g.__desk ??= fresh());
 
+const sixDigits = () => String(randomInt(0, 1_000_000)).padStart(6, "0");
+
 /** A new session replaces the old one: old code, frames and clips are dropped, open long-polls end (204). */
 export function newSession(engine: Engine = "mac"): string {
   const waiters = [...desk.frameWaiters, ...desk.sayWaiters, ...desk.replyWaiters];
   Object.assign(desk, fresh());
-  desk.code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+  desk.code = sixDigits();
+  desk.pairCode = desk.code;
   desk.engine = engine;
   for (const wake of waiters) wake();
   return desk.code;
@@ -74,12 +80,10 @@ export type CodeCheck = "ok" | "bad" | "locked";
  * with a replaced code locked the phone out over and over.
  */
 export type CodeFrom = "app" | "pc" | "away";
-export function checkCode(given: string | null, now = Date.now(), from: CodeFrom = "away"): CodeCheck {
+export function checkCode(given: string | null, now = Date.now(), from: CodeFrom = "away", pairing = false): CodeCheck {
   const guess = from === "app" ? null : desk.guess[from];
   if (guess && now < guess.lockedUntil) return "locked";
-  const want = desk.code;
-  const ok = !!want && !!given && given.length === want.length && timingSafeEqual(Buffer.from(given), Buffer.from(want));
-  if (ok) return "ok";
+  if (codeMatches(given, from, pairing)) return "ok";
   if (!guess) return "bad";
   guess.badCodes = [...guess.badCodes.filter((t) => now - t < BAD_CODE_WINDOW_MS), now];
   if (guess.badCodes.length >= MAX_BAD_CODES) {
@@ -88,6 +92,52 @@ export function checkCode(given: string | null, now = Date.now(), from: CodeFrom
     return "locked";
   }
   return "bad";
+}
+
+/**
+ * Is `given` right? The code shown now is. The session's first code stays good only for the PC itself, so its page keeps
+ * working after a phone pairs; it pairs nothing (`pairing`). Counts nothing: checkCode does that.
+ */
+export function codeMatches(given: string | null, from: CodeFrom, pairing = false): boolean {
+  const is = (want: string | null) => {
+    if (!want || !given) return false;
+    const a = Buffer.from(given);
+    const b = Buffer.from(want);
+    return a.length === b.length && timingSafeEqual(a, b);
+  };
+  return is(desk.pairCode) || (!pairing && from === "app" && is(desk.code));
+}
+
+/** A code pairs one phone: the PC shows a new one, and requests still waiting on the used one end. */
+export function rotatePairCode(): void {
+  let next = sixDigits();
+  while (next === desk.pairCode || next === desk.code) next = sixDigits();
+  desk.pairCode = next;
+  wakeEveryone();
+}
+
+export type DeviceCheck =
+  | { result: "ok"; device: { id: string; name: string }; refreshCookie: boolean }
+  | { result: "gone"; reason: "removed" | "expired" }
+  | { result: "bad" } | { result: "locked" };
+/**
+ * A paired phone's token (from its cookie), sent by the Tailscale account `login`. No token ever counts toward the
+ * lockout: it holds 256 random bits, so counting wrong ones only let a stale phone block new pairings. The lockout
+ * protects the 6-digit code. A valid token works during a lockout; a wrong one gets 429 while its bucket is locked.
+ */
+export function checkDevice(token: string, now: number, from: CodeFrom, login: string | null): DeviceCheck {
+  const v = deviceRegistry().verify(token, login);
+  if (v.ok) return { result: "ok", device: v.device, refreshCookie: v.refreshCookie };
+  if (v.reason === "removed" || v.reason === "expired") return { result: "gone", reason: v.reason };
+  if (from !== "app" && now < desk.guess[from].lockedUntil) return { result: "locked" };
+  return { result: "bad" };
+}
+
+/** Someone lost access (a phone removed, a code used up): wake every long-poll, so each re-checks and ends if refused. */
+export function wakeEveryone() {
+  wakeAll(desk.frameWaiters);
+  wakeAll(desk.sayWaiters);
+  wakeAll(desk.replyWaiters);
 }
 
 export const seen = (who: "host" | "phone", now = Date.now()) => {
@@ -138,13 +188,23 @@ function wakeAll(waiters: Set<Waiter>) {
 
 /**
  * Long-poll helper: resolves with `pick()` as soon as it returns something, or null after `ms` (or when the
- * client goes away, or a new session starts). `who` counts as online while it waits.
+ * client goes away, a new session starts, or `allowed()` turns false: a removed phone or a used-up code).
+ * `who` counts as online while it waits; `deviceId`, a paired phone, too (the PC's phone list).
  */
-export async function waitFor<T>(waiters: Set<Waiter>, pick: () => T | null, ms: number, who: "host" | "phone", signal?: AbortSignal): Promise<T | null> {
+export async function waitFor<T>(
+  waiters: Set<Waiter>,
+  pick: () => T | null,
+  ms: number,
+  who: "host" | "phone",
+  signal?: AbortSignal,
+  allowed: () => boolean = () => true,
+  deviceId: string | null = null,
+): Promise<T | null> {
   const now = pick();
   if (now) return now;
   const polling = who === "host" ? "hostPolling" : "phonePolling";
   desk[polling]++;
+  if (deviceId) deviceRegistry().pollStart(deviceId);
   try {
     return await new Promise<T | null>((resolve) => {
       const session = desk.code;
@@ -152,10 +212,10 @@ export async function waitFor<T>(waiters: Set<Waiter>, pick: () => T | null, ms:
         clearTimeout(timer);
         waiters.delete(wake);
         signal?.removeEventListener("abort", done);
-        resolve(desk.code === session ? pick() : null);
+        resolve(desk.code === session && allowed() ? pick() : null);
       };
       const wake = () => {
-        if (desk.code !== session || pick()) done();
+        if (desk.code !== session || !allowed() || pick()) done();
       };
       const timer = setTimeout(done, ms);
       waiters.add(wake);
@@ -165,6 +225,7 @@ export async function waitFor<T>(waiters: Set<Waiter>, pick: () => T | null, ms:
     });
   } finally {
     desk[polling]--;
+    if (deviceId) deviceRegistry().pollEnd(deviceId);
     seen(who);
   }
 }

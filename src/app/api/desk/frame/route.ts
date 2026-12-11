@@ -1,26 +1,28 @@
 // POST /api/desk/frame (host, image/jpeg <= 600 KB) -> {seq}
 // GET  /api/desk/frame?after=<seq> (phone) -> long-poll <= 5 s: 200 image/jpeg + x-seq, or 204.
-import { afterParam, json, readBytes, requireCode } from "@/lib/desk/http";
+import { afterParam, json, readBytes, requireAuth } from "@/lib/desk/http";
 import { desk, FRAME_WAIT_MS, frameAfter, MAX_FRAME_BYTES, putFrame, seen, waitFor } from "@/lib/desk/store";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 export async function POST(request: Request) {
-  const denied = requireCode(request);
-  if (denied) return denied;
+  const auth = requireAuth(request);
+  if (auth instanceof Response) return auth;
   seen("host");
   const bytes = await readBytes(request, MAX_FRAME_BYTES, "image/jpeg");
   if (bytes instanceof Response) return bytes;
+  if (!auth.allowed()) return auth.gone(); // removed on the PC while the body was arriving: nothing is queued
   return json({ seq: putFrame(bytes) });
 }
 
 export async function GET(request: Request) {
-  const denied = requireCode(request);
-  if (denied) return denied;
+  const auth = requireAuth(request);
+  if (auth instanceof Response) return auth;
   seen("phone");
   const after = afterParam(request);
-  const frame = await waitFor(desk.frameWaiters, () => frameAfter(after), FRAME_WAIT_MS, "phone", request.signal);
+  const frame = await waitFor(desk.frameWaiters, () => frameAfter(after), FRAME_WAIT_MS, "phone", request.signal, auth.allowed, auth.device?.id ?? null);
+  if (!auth.allowed()) return auth.gone(); // removed on the PC while waiting: refused at once
   if (!frame) return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
   return new Response(frame.bytes as BodyInit, { headers: { "content-type": "image/jpeg", "x-seq": String(frame.seq), "cache-control": "no-store" } });
 }

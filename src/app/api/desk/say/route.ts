@@ -4,7 +4,7 @@
 // reply's exact question, which jev checks is still the one open before it acts (a stale card can't answer a new one).
 // 409: that card is gone or the word doesn't answer it.
 // GET  /api/desk/say?after=<id> (host) -> long-poll <= 25 s: 200 audio (original type) or that JSON + x-id, or 204.
-import { afterParam, fail, json, readBytes, requireCode } from "@/lib/desk/http";
+import { afterParam, fail, json, readBytes, requireAuth } from "@/lib/desk/http";
 import { cleanCard, isTapAnswer, tapFits } from "@/lib/desk/jev";
 import { clipAfter, desk, MAX_SAY_BYTES, putClip, SAY_WAIT_MS, seen, waitFor } from "@/lib/desk/store";
 
@@ -26,12 +26,13 @@ function cardReply(id: number): { text: string; card: NonNullable<ReturnType<typ
 }
 
 export async function POST(request: Request) {
-  const denied = requireCode(request);
-  if (denied) return denied;
+  const auth = requireAuth(request);
+  if (auth instanceof Response) return auth;
   seen("phone");
   if ((request.headers.get("content-type") ?? "").startsWith("application/json")) {
     const body = await readBytes(request, MAX_TAP_BYTES, "application/json");
     if (body instanceof Response) return body;
+    if (!auth.allowed()) return auth.gone(); // removed on the PC while the body was arriving: nothing is queued
     let tap: { text?: unknown; replyId?: unknown } | null;
     try {
       tap = JSON.parse(new TextDecoder().decode(body)) as { text?: unknown; replyId?: unknown } | null;
@@ -49,16 +50,18 @@ export async function POST(request: Request) {
   }
   const bytes = await readBytes(request, MAX_SAY_BYTES, "audio/");
   if (bytes instanceof Response) return bytes;
+  if (!auth.allowed()) return auth.gone(); // removed on the PC while the body was arriving: nothing is queued
   const type = (request.headers.get("content-type") ?? "audio/webm").split(";")[0].trim();
   return json({ id: putClip(bytes, type) });
 }
 
 export async function GET(request: Request) {
-  const denied = requireCode(request);
-  if (denied) return denied;
+  const auth = requireAuth(request);
+  if (auth instanceof Response) return auth;
   seen("host");
   const after = afterParam(request);
-  const clip = await waitFor(desk.sayWaiters, () => clipAfter(after), SAY_WAIT_MS, "host", request.signal);
+  const clip = await waitFor(desk.sayWaiters, () => clipAfter(after), SAY_WAIT_MS, "host", request.signal, auth.allowed, auth.device?.id ?? null);
+  if (!auth.allowed()) return auth.gone(); // removed on the PC while waiting: refused at once
   if (!clip) return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
   return new Response(clip.bytes as BodyInit, { headers: { "content-type": clip.type, "x-id": String(clip.id), "x-at": String(clip.at), "cache-control": "no-store" } });
 }
