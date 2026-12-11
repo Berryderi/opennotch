@@ -1,6 +1,7 @@
 // OpenNotch desktop app (Windows first; Andrei, 2026-11-29: "make pocketnotch a whole desktop app ... work on however
 // many monitors the user has"). It runs the OpenNotch server itself, shows the PC page (/desk/host?engine=jev) in its
-// own window, gives that page every monitor (no Chrome picker) and lives in the tray, starting with Windows.
+// own window, gives that page every monitor (no Chrome picker) and lives in the tray. It starts with Windows if the
+// owner says yes (asked on the first start).
 //   npm run app:build   once (and after updates), then   npm run app
 // The phone side is unchanged: the /desk web page, reached through `tailscale serve` as before.
 // Jev runs inside it (Andrei, 2026-11-29: Jev is a function of OpenNotch, phone only): jev/dist/engine.js, built by
@@ -110,10 +111,33 @@ function applyStartWithWindows(on) {
   app.setLoginItemSettings({ ...loginItem, openAtLogin: false, name: OLD_LOGIN_NAME });
 }
 
-function setStartWithWindows(on) {
-  applyStartWithWindows(on);
+function saveStartWithWindows(on) {
   fs.writeFileSync(settingsFile(), JSON.stringify({ ...readSettings(), startWithWindows: on }, null, 2));
   log("start_with_windows", { on });
+}
+
+function setStartWithWindows(on) {
+  applyStartWithWindows(on);
+  saveStartWithWindows(on);
+}
+
+/** The first start's question. Off unless the answer is Yes: Enter, Esc and closing the box all mean No. */
+async function askStartWithWindows(parent) {
+  const question = {
+    type: "question",
+    title: "OpenNotch",
+    message: "Start OpenNotch when Windows starts?",
+    detail: "It then waits in the tray after you sign in, so your paired phone can see this PC's screen and talk to it. You can change this any time from the tray icon.",
+    buttons: ["Yes", "No"],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+  };
+  const { response } = await (parent ? dialog.showMessageBox(parent, question) : dialog.showMessageBox(question));
+  const on = response === 0;
+  // "No" from a second copy or a test run (its own settings folder) is only noted: it must not remove the real entry.
+  if (!on && process.env.OPENNOTCH_USER_DATA) saveStartWithWindows(false);
+  else setStartWithWindows(on);
 }
 
 // ---- the server: `next start` on 127.0.0.1 with Electron's own Node (no separate Node install needed)
@@ -319,14 +343,20 @@ if (!app.requestSingleInstanceLock()) {
       return list;
     });
     const startWithWindows = readSettings().startWithWindows;
-    if (startWithWindows === undefined) setStartWithWindows(true); // first run: on, like jev-launcher
-    // Re-applied only when on (keeps the entry pointing here); "off" is changed only from the tray, so a second copy or a
-    // test run with its own settings never removes the real entry.
-    else if (startWithWindows === true) applyStartWithWindows(true);
+    // Re-applied only when on (keeps the entry pointing here); "off" is changed only from the tray or the first-start
+    // question, so a second copy or a test run with its own settings never removes the real entry.
+    if (startWithWindows === true) applyStartWithWindows(true);
     jevEnginePromise = startJev().then((engine) => (jev = engine));
     if (!(await startServer())) return app.quit();
     buildTray();
-    createWindow(process.argv.includes(HIDDEN_FLAG));
+    const hidden = process.argv.includes(HIDDEN_FLAG);
+    createWindow(hidden);
+    // Never chosen yet: ask, over the window once it shows. Not awaited, so the phone can connect while it waits.
+    if (typeof startWithWindows !== "boolean") {
+      const ask = (parent) => askStartWithWindows(parent).catch((err) => log("start_with_windows_ask_failed", { error: String(err?.message ?? err).slice(0, 200) }));
+      if (hidden) void ask(null);
+      else win.once("ready-to-show", () => void ask(win));
+    }
   });
   app.on("window-all-closed", () => {
     /* stays in the tray */

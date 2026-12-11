@@ -35,7 +35,8 @@ export async function POST(request: Request) {
   if ((request.headers.get("content-type") ?? "").startsWith("application/json")) {
     const body = await readBytes(request, MAX_REPLY_TEXT_BYTES, "application/json");
     if (body instanceof Response) return body;
-    if (!auth.allowed()) return auth.gone(); // removed on the PC while the body was arriving: nothing is queued
+    const refused = auth.refuseStore(); // removed on the PC, or a new session, while the body arrived
+    if (refused) return refused; // nothing is queued
     const reply = textOf(body);
     if (reply === null) return fail(400, 'Send {"text":"..."} with a non-empty text.');
     const text = reply.text;
@@ -46,7 +47,8 @@ export async function POST(request: Request) {
   }
   const bytes = await readBytes(request, MAX_SAY_BYTES, "audio/");
   if (bytes instanceof Response) return bytes;
-  if (!auth.allowed()) return auth.gone(); // removed on the PC while the body was arriving: nothing is queued
+  const refused = auth.refuseStore(); // removed on the PC, or a new session, while the body arrived
+  if (refused) return refused; // nothing is queued
   const type = (request.headers.get("content-type") ?? "audio/webm").split(";")[0].trim();
   return json({ id: putReply(bytes, type, sayId) });
 }

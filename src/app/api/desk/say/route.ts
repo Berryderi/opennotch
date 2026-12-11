@@ -32,7 +32,8 @@ export async function POST(request: Request) {
   if ((request.headers.get("content-type") ?? "").startsWith("application/json")) {
     const body = await readBytes(request, MAX_TAP_BYTES, "application/json");
     if (body instanceof Response) return body;
-    if (!auth.allowed()) return auth.gone(); // removed on the PC while the body was arriving: nothing is queued
+    const refused = auth.refuseStore(); // removed on the PC, or a new session, while the body arrived
+    if (refused) return refused; // nothing is queued
     let tap: { text?: unknown; replyId?: unknown } | null;
     try {
       tap = JSON.parse(new TextDecoder().decode(body)) as { text?: unknown; replyId?: unknown } | null;
@@ -50,7 +51,8 @@ export async function POST(request: Request) {
   }
   const bytes = await readBytes(request, MAX_SAY_BYTES, "audio/");
   if (bytes instanceof Response) return bytes;
-  if (!auth.allowed()) return auth.gone(); // removed on the PC while the body was arriving: nothing is queued
+  const refused = auth.refuseStore(); // removed on the PC, or a new session, while the body arrived
+  if (refused) return refused; // nothing is queued
   const type = (request.headers.get("content-type") ?? "audio/webm").split(";")[0].trim();
   return json({ id: putClip(bytes, type) });
 }

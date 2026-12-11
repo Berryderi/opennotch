@@ -34,7 +34,7 @@ export type DeskReply = DeskClip & { sayId: number | null; text?: string; card?:
 /** Why a paired phone got a 401: removed on the PC, unused for 90 days, or not paired at all. */
 export type DeskRefusal = "removed" | "expired" | "unknown";
 /** status 401 = wrong/expired code or a removed phone (go back to pairing; `reason` says which for a phone),
- *  403 = not from the Mac, 409 = too many phones, 413 = too big. */
+ *  403 = not from the Mac, 409 = too many phones, 410 = a new session started while an upload arrived, 413 = too big. */
 export class DeskError extends Error {
   constructor(public status: number, message: string, public reason?: DeskRefusal) {
     super(message);

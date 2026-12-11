@@ -15,7 +15,8 @@ export async function POST(request: Request) {
   seen("phone");
   const body = await readBytes(request, MAX_BODY_BYTES, "application/json");
   if (body instanceof Response) return body;
-  if (!auth.allowed()) return auth.gone(); // removed on the PC while the body was arriving: nothing is queued
+  const refused = auth.refuseStore(); // removed on the PC, or a new session, while the body arrived
+  if (refused) return refused; // nothing is queued
   let parsed: unknown = null;
   try {
     parsed = JSON.parse(new TextDecoder().decode(body));

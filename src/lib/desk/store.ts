@@ -99,12 +99,9 @@ export function checkCode(given: string | null, now = Date.now(), from: CodeFrom
  * working after a phone pairs; it pairs nothing (`pairing`). Counts nothing: checkCode does that.
  */
 export function codeMatches(given: string | null, from: CodeFrom, pairing = false): boolean {
-  const is = (want: string | null) => {
-    if (!want || !given) return false;
-    const a = Buffer.from(given);
-    const b = Buffer.from(want);
-    return a.length === b.length && timingSafeEqual(a, b);
-  };
+  // Six ASCII digits or it is simply wrong: other scripts' digits are longer in bytes, which timingSafeEqual throws on.
+  if (!given || !/^[0-9]{6}$/.test(given)) return false;
+  const is = (want: string | null) => !!want && timingSafeEqual(Buffer.from(given), Buffer.from(want));
   return is(desk.pairCode) || (!pairing && from === "app" && is(desk.code));
 }
 

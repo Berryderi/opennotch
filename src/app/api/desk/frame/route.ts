@@ -12,7 +12,8 @@ export async function POST(request: Request) {
   seen("host");
   const bytes = await readBytes(request, MAX_FRAME_BYTES, "image/jpeg");
   if (bytes instanceof Response) return bytes;
-  if (!auth.allowed()) return auth.gone(); // removed on the PC while the body was arriving: nothing is queued
+  const refused = auth.refuseStore(); // removed on the PC, or a new session, while the body arrived
+  if (refused) return refused; // nothing is queued
   return json({ seq: putFrame(bytes) });
 }
 

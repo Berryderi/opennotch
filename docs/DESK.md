@@ -125,8 +125,8 @@ Automated check (this laptop, no Mac needed): `node scripts/desk-e2e.mjs` (see t
 
 ## Desktop app (Windows): every monitor, no browser tab
 The PC side as its own app: it runs the OpenNotch server, shares the screen by itself (no Chrome picker), lists every
-monitor left to right, and the phone swipes between them (or taps 1 2 3). It lives in the tray and starts with Windows
-(tray menu: Start with Windows). The phone side is the same /desk page.
+monitor left to right, and the phone swipes between them (or taps 1 2 3). It lives in the tray. On the first start it asks
+whether to start with Windows (off unless you say yes; change it later in the tray menu: Start with Windows). The phone side is the same /desk page.
 
 1. Once, and after each update: `npm ci`, `node node_modules/electron/install.js` (Electron 44.9.1's program files, checked against its own checksums), `npm run app:build`.
 2. `npm run app`. The window shows the code; closing it keeps OpenNotch in the tray (Quit is in the tray menu).

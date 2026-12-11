@@ -130,6 +130,13 @@ assert((await req("/api/desk/status", { code: code2b })).status === 200, "locked
 const { code: code3 } = await (await req("/api/desk/session", { method: "POST" })).json();
 assert((await req("/api/desk/status", { code: code3, headers: tailnet })).status === 200, "a new session on the Mac clears the lockout");
 
+// Anything but six ASCII digits is a wrong try like any other: refused, counted, never an error.
+const odd = ["١٢٣٤٥٦", "１２３４５６", "ééé123", "12345", "1234567"];
+const oddStatus = [];
+for (const c of odd) oddStatus.push((await req(`/api/desk/status?code=${encodeURIComponent(c)}`, { headers: tailnet })).status);
+assert(oddStatus.join() === "401,401,401,401,429", `non-ASCII and wrong-length codes from the tailnet -> ${oddStatus.join(",")} (counted, never 500)`);
+await req("/api/desk/session", { method: "POST" });
+
 await stayPaired();
 console.log("ALL OK");
 
@@ -423,6 +430,28 @@ async function stayPaired() {
     const sayBefore2 = (await statusNow()).lastSayAt;
     const slowTap = await slowPost("/api/desk/say", phoneH(slowTapper.token, "application/json"), Buffer.from(JSON.stringify({ text: "confirm", replyId: slowCard })), () => local(`/api/desk/devices?id=${slowTapperId}`, { method: "DELETE" }));
     assert(slowTap.status === 401 && (await statusNow()).lastSayAt === sayBefore2, `a phone removed while its tap body was arriving -> ${slowTap.status}, nothing queued`);
+
+    // An upload that is still arriving when the PC starts a new session must not land in the new one.
+    const uploader = await pairWith(await shown(pcode), "Across sessions");
+    const jsonType = "application/json";
+    const asPc = (type, code) => ({ "x-desk-code": code, "content-type": type });
+    for (const [label, route, headersFor, body, field] of [
+      ["a phone's clip", "/api/desk/say", () => phoneH(uploader.token, "audio/webm"), Buffer.alloc(200_000, 7), "lastSayAt"],
+      ["the PC's frame", "/api/desk/frame", (c) => asPc("image/jpeg", c), Buffer.alloc(200_000, 0xff), "lastFrameAt"],
+      ["a text reply", "/api/desk/reply", (c) => asPc(jsonType, c), Buffer.from(JSON.stringify({ text: "x".repeat(2000) })), "lastReplyAt"],
+      ["a spoken reply", "/api/desk/reply", (c) => asPc("audio/webm", c), Buffer.alloc(200_000, 3), "lastReplyAt"],
+      ["the monitor list", "/api/desk/screens", (c) => asPc(jsonType, c), Buffer.from(JSON.stringify({ screens: [{ label: "Monitor 1", width: 1920, height: 1080 }] })), "screens"],
+      ["a monitor choice", "/api/desk/screen", () => phoneH(uploader.token, jsonType), Buffer.from(JSON.stringify({ index: 0 })), "screen"],
+    ]) {
+      const old = pcode;
+      const late = await slowPost(route, headersFor(old), body, async () => {
+        pcode = await newCode();
+      });
+      const now = (await statusNow())[field];
+      const empty = field === "screens" ? now.length === 0 : field === "screen" ? now === 0 : now === null;
+      assert(late.status === 410 && empty, `${label} still arriving when the session changed -> ${late.status}, not stored in the new one`);
+    }
+    await local(`/api/desk/devices?id=${JSON.parse(uploader.text).device.id}`, { method: "DELETE" });
 
     const devCount = async () => (await (await local("/api/desk/devices")).json()).devices.length;
     const countBefore = await devCount();

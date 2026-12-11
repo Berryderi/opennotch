@@ -29,15 +29,25 @@ export type Auth = {
   allowed: () => boolean;
   /** The 401 for access lost while the request was waiting. */
   gone: () => Response;
+  /** Ask after reading an upload: the response that refuses to store it (access lost, or the session changed), or null. */
+  refuseStore: () => Response | null;
   /** Set-Cookie to re-send (at most once a day, from GET /api/desk/status), or null. */
   refreshCookie: string | null;
 };
+/** An upload belongs to the session it started in. 410, not 401: the sender is still paired and just sends again. */
+function storeCheck(allowed: () => boolean, gone: () => Response): () => Response | null {
+  const session = desk.code;
+  return () => (!allowed() ? gone() : desk.code !== session ? fail(410, "The PC started a new session. Send it again.") : null);
+}
+
 /** A code holder. It loses access when its code is used up; a new session ends its waits by itself (204). */
 function codeAuth(request: Request): Auth {
   const code = givenCode(request);
   const from = codeSource(request);
   const session = desk.code;
-  return { device: null, allowed: () => desk.code !== session || codeMatches(code, from), gone: () => fail(401, WRONG_CODE), refreshCookie: null };
+  const allowed = () => desk.code !== session || codeMatches(code, from);
+  const gone = () => fail(401, WRONG_CODE);
+  return { device: null, allowed, gone, refuseStore: storeCheck(allowed, gone), refreshCookie: null };
 }
 
 /**
@@ -57,10 +67,13 @@ export function requireAuth(request: Request): Auth | Response {
   if (result.result === "gone") return deviceRefused(result.reason, true);
   if (result.result === "bad") return deviceRefused("unknown", !result.keepCookie);
   const { id } = result.device;
+  const allowed = () => deviceRegistry().isActive(id);
+  const gone = () => deviceRefused("removed", true);
   return {
     device: result.device,
-    allowed: () => deviceRegistry().isActive(id),
-    gone: () => deviceRefused("removed", true),
+    allowed,
+    gone,
+    refuseStore: storeCheck(allowed, gone),
     refreshCookie: result.refreshCookie ? deviceCookie(token) : null,
   };
 }
