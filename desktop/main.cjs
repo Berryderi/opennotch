@@ -23,7 +23,13 @@ const HIDDEN_FLAG = "--hidden"; // started with Windows: stay in the tray
 const LOGIN_NAME = "OpenNotch"; // the name in Windows' startup list (Electron's default would be "electron.app.Electron")
 const OLD_NAME = "pocketnotch"; // the app's name until 2026-11-30: its settings folder; "PocketNotch" in the startup list
 const OLD_LOGIN_NAME = "PocketNotch";
-const SERVER_WAIT_MS = 60_000;
+// Starts on this PC are often slow when it is busy (13 to 60 s in most of the last logged starts, 1 to 3 s at first; two
+// gave up at 60 s while the server was up). The wait ends when the server's process exits, or after this long.
+const SERVER_WAIT_MAX_MS = 5 * 60_000;
+// Shown in the window while the server starts (a data: page: nothing to load, no script).
+const STARTING_PAGE = `data:text/html;charset=utf-8,${encodeURIComponent(
+  '<!doctype html><meta charset="utf-8"><title>OpenNotch</title><body style="margin:0;height:100vh;display:grid;place-items:center;background:#f3efe6;color:#2b2b2b;font:20px system-ui,sans-serif"><div style="text-align:center"><p style="font-size:28px;margin:0 0 8px">Starting OpenNotch…</p><p style="margin:0;color:#6b6b6b">This can take a minute when the PC is busy.</p></div>',
+)}`;
 const SERVER_POLL_MS = 300;
 const TRAY_ICON_SIZE = 32;
 const TRAY_DISC_RADIUS = 13;
@@ -191,7 +197,7 @@ async function startServer() {
     dialog.showErrorBox("OpenNotch", "The OpenNotch server stopped. Start OpenNotch again.");
     app.quit();
   });
-  const until = Date.now() + SERVER_WAIT_MS;
+  const until = Date.now() + SERVER_WAIT_MAX_MS;
   while (Date.now() < until && server) {
     if (await ourServerAnswers()) {
       log("server_ready", { port: PORT });
@@ -269,7 +275,7 @@ function createWindow(hidden) {
   win.once("ready-to-show", () => {
     if (!hidden) win.show();
   });
-  void win.loadURL(HOST_URL);
+  void win.loadURL(STARTING_PAGE);
 }
 
 function trayIcon() {
@@ -347,15 +353,14 @@ if (!app.requestSingleInstanceLock()) {
     // question, so a second copy or a test run with its own settings never removes the real entry.
     if (startWithWindows === true) applyStartWithWindows(true);
     jevEnginePromise = startJev().then((engine) => (jev = engine));
+    const hidden = process.argv.includes(HIDDEN_FLAG);
+    createWindow(hidden); // shows "Starting OpenNotch…" while the server starts
     if (!(await startServer())) return app.quit();
     buildTray();
-    const hidden = process.argv.includes(HIDDEN_FLAG);
-    createWindow(hidden);
-    // Never chosen yet: ask, over the window once it shows. Not awaited, so the phone can connect while it waits.
+    void win.loadURL(HOST_URL);
+    // Never chosen yet: ask, over the window when it is showing. Not awaited, so the phone can connect while it waits.
     if (typeof startWithWindows !== "boolean") {
-      const ask = (parent) => askStartWithWindows(parent).catch((err) => log("start_with_windows_ask_failed", { error: String(err?.message ?? err).slice(0, 200) }));
-      if (hidden) void ask(null);
-      else win.once("ready-to-show", () => void ask(win));
+      askStartWithWindows(!hidden && win.isVisible() ? win : null).catch((err) => log("start_with_windows_ask_failed", { error: String(err?.message ?? err).slice(0, 200) }));
     }
   });
   app.on("window-all-closed", () => {

@@ -47,6 +47,7 @@ For a friendlier spoken voice, once: `npm run voice:get` (a free voice model, ab
 | `/desk/host` in Chrome opens, but Start fails with 403 | By design: only the app's own window counts as the PC. Use the window the app opens. |
 | The app says "Port 3000 is used by another program (maybe an older OpenNotch, or npm run demo). Close it, or restart the PC, then start OpenNotch again." | Close the other program (an older OpenNotch in the tray, or `npm run demo`), or restart the PC, then run `npm run app` again. |
 | The app says "OpenNotch isn't built yet. Run: npm run app:build" | Run `npm run app:build`, then `npm run app`. |
+| The window says "Starting OpenNotch…" for a while | Normal when the PC is busy: it waits up to 5 minutes. If it then says "The OpenNotch server didn't start in time", the server's log is `server.log` in `%APPDATA%\opennotch`. |
 | The app says "The OpenNotch server stopped. Start OpenNotch again." and quits | Run `npm run app` again. The server's log is `server.log` in `%APPDATA%\opennotch`. |
 
 ## Turn it off
