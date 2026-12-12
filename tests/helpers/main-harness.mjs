@@ -17,18 +17,23 @@ export const settle = () => new Promise((r) => setTimeout(r, 30));
  * Starts the app. `saved`: settings.json before it; `answer`: the first-start button pressed (null: left open).
  * `serverAnswersAt`: fake-clock ms after which the server answers the proof (Infinity: never); `proof`: "ok" or "wrong".
  * `exitAt`: fake-clock ms at which the server child exits. `clock`: use the fake clock (needed for the two above).
+ * `quitFromTrayAt`: fake-clock ms at which "Quit OpenNotch" is clicked in the tray menu. `portTaken`: another program
+ * answers on the port. `built: false`: no .next/BUILD_ID. Records trays, destroyed windows and kills of the server child.
  */
-export async function startApp({ saved, answer = null, ownFolder = false, argv = [], clock = false, serverAnswersAt = 0, proof = "ok", exitAt = null } = {}) {
+export async function startApp({ saved, answer = null, ownFolder = false, argv = [], clock = false, serverAnswersAt = 0, proof = "ok", exitAt = null, quitFromTrayAt = null, portTaken = false, built = true } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "desk-main-"));
   const userData = path.join(root, "opennotch");
   fs.mkdirSync(userData);
   const settings = path.join(userData, "settings.json");
   if (saved !== undefined) fs.writeFileSync(settings, JSON.stringify(saved));
-  const seen = { loginItems: [], asked: [], windows: 0, loaded: [], errors: [], quit: 0 };
+  const seen = { loginItems: [], asked: [], windows: 0, loaded: [], errors: [], quit: 0, trays: [], trayAtFirstPoll: null, destroyed: 0, killed: 0 };
   let hostKey = "";
   let fake = 0; // fake clock, ms since start
   let child = null;
   const exits = [];
+  const handlers = {};
+  let quitSent = false;
+  let quitClicked = false;
   const paths = { appData: root, userData };
   class Window extends EventEmitter {
     constructor() {
@@ -46,7 +51,9 @@ export async function startApp({ saved, answer = null, ownFolder = false, argv =
       return true;
     }
     hide() {}
-    destroy() {}
+    destroy() {
+      seen.destroyed++;
+    }
   }
   const electron = {
     app: {
@@ -54,9 +61,12 @@ export async function startApp({ saved, answer = null, ownFolder = false, argv =
       setPath: (name, dir) => (paths[name] = dir),
       requestSingleInstanceLock: () => true,
       whenReady: () => Promise.resolve(),
-      on() {},
+      on: (event, fn) => (handlers[event] ??= []).push(fn),
       quit() {
         seen.quit++;
+        if (quitSent) return;
+        quitSent = true;
+        (handlers["before-quit"] ?? []).forEach((fn) => fn());
       },
       getVersion: () => "test",
       setLoginItemSettings: (item) => seen.loginItems.push(item),
@@ -64,8 +74,14 @@ export async function startApp({ saved, answer = null, ownFolder = false, argv =
     },
     BrowserWindow: Window,
     Tray: class {
+      constructor() {
+        this.record = { at: fake, menu: null };
+        seen.trays.push(this.record);
+      }
       setToolTip() {}
-      setContextMenu() {}
+      setContextMenu(menu) {
+        this.record.menu = menu;
+      }
       on() {}
     },
     Menu: { buildFromTemplate: (t) => t },
@@ -88,14 +104,21 @@ export async function startApp({ saved, answer = null, ownFolder = false, argv =
     "node:child_process": {
       spawn: (cmd, args, options) => {
         hostKey = options.env.OPENNOTCH_HOST_KEY;
-        child = Object.assign(new EventEmitter(), { kill() {} });
+        child = Object.assign(new EventEmitter(), {
+          kill() {
+            seen.killed++;
+            realSetTimeout(() => child.emit("exit", null), 0);
+          },
+        });
         return child;
       },
     },
-    "node:fs": { ...fs, existsSync: (file) => (file.endsWith("BUILD_ID") ? true : file.endsWith("engine.js") ? false : fs.existsSync(file)) },
+    "node:fs": { ...fs, existsSync: (file) => (file.endsWith("BUILD_ID") ? built : file.endsWith("engine.js") ? false : fs.existsSync(file)) },
     "./migrate.cjs": require("../../desktop/migrate.cjs"),
   };
   const fetch = async (url, init = {}) => {
+    if (url.endsWith("/api/desk/config")) seen.trayAtFirstPoll ??= seen.trays.length; // the first wait for our own server
+    if (portTaken && url.endsWith("/api/desk/screens")) return { status: 401 };
     if (!url.endsWith("/api/desk/config") || !child || fake < serverAnswersAt) throw new Error("nothing is listening yet");
     const key = proof === "ok" ? hostKey : "not the app's key";
     return { json: async () => ({ proof: createHmac("sha256", key).update(init.headers["x-opennotch-prove"]).digest("hex") }) };
@@ -107,6 +130,10 @@ export async function startApp({ saved, answer = null, ownFolder = false, argv =
     ? {
         setTimeout: (fn, ms) => {
           fake += ms;
+          if (quitFromTrayAt !== null && fake >= quitFromTrayAt && !quitClicked) {
+            quitClicked = true;
+            realSetTimeout(() => seen.trays.at(-1)?.menu?.find((item) => item.label === "Quit OpenNotch")?.click(), 0);
+          }
           if (exitAt !== null && fake >= exitAt && child && !exits.length) exits.push(realSetTimeout(() => child.emit("exit", 1), 0));
           return realSetTimeout(fn, 0);
         },

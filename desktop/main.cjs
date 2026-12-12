@@ -168,15 +168,23 @@ async function ourServerAnswers() {
   }
 }
 
+/** Closes the "Starting OpenNotch" window: it must not sit behind an error box, or go on talking to whatever program takes the port. */
+function dropWindow() {
+  if (win) win.destroy();
+  win = null;
+}
+
 async function startServer() {
   // Never a server this app didn't start, even one that answers like ours: the Claude key is pasted on its page.
   const already = await serverAnswers();
   if (already !== 0) {
     log("server_port_taken", { port: PORT, status: already });
+    dropWindow();
     dialog.showErrorBox("OpenNotch", `Port ${PORT} is used by another program (maybe an older OpenNotch, or npm run demo). Close it, or restart the PC, then start OpenNotch again.`);
     return false;
   }
   if (!fs.existsSync(path.join(ROOT, ".next", "BUILD_ID"))) {
+    dropWindow();
     dialog.showErrorBox("OpenNotch", "OpenNotch isn't built yet. Run: npm run app:build");
     return false;
   }
@@ -192,11 +200,12 @@ async function startServer() {
     server = null;
     if (quitting) return;
     // First the window: it must not go on talking to whatever program takes the port next.
-    if (win) win.destroy();
-    win = null;
+    dropWindow();
     dialog.showErrorBox("OpenNotch", "The OpenNotch server stopped. Start OpenNotch again.");
     app.quit();
   });
+  // The tray is there for the whole wait (up to 5 minutes), so closing the "Starting" window never leaves nothing visible and Quit works.
+  buildTray();
   const until = Date.now() + SERVER_WAIT_MAX_MS;
   while (Date.now() < until && server) {
     if (await ourServerAnswers()) {
@@ -356,7 +365,6 @@ if (!app.requestSingleInstanceLock()) {
     const hidden = process.argv.includes(HIDDEN_FLAG);
     createWindow(hidden); // shows "Starting OpenNotch…" while the server starts
     if (!(await startServer())) return app.quit();
-    buildTray();
     void win.loadURL(HOST_URL);
     // Never chosen yet: ask, over the window when it is showing. Not awaited, so the phone can connect while it waits.
     if (typeof startWithWindows !== "boolean") {

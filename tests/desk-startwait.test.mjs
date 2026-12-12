@@ -46,3 +46,36 @@ test("a program on the port that answers with another key is never accepted, how
   assert.equal(app.errors.length, 1);
   assert.match(app.errors[0].text, /didn't start in time/);
 });
+
+test("the tray is there while the server is still starting, not only after (closing the Starting window must not leave nothing visible)", async () => {
+  const app = await startApp({ clock: true, serverAnswersAt: 20 * SECOND });
+  assert.equal(app.trayAtFirstPoll, 1, "a tray icon existed before the first wait for the server");
+  assert.equal(app.trays.length, 1);
+  assert.equal(app.trays[0].at, 0);
+});
+
+test("Quit from the tray during the wait ends the server child and the app, with no error box", async () => {
+  const app = await startApp({ clock: true, serverAnswersAt: Infinity, quitFromTrayAt: 10 * SECOND });
+  assert.equal(app.killed, 1, "the server child was stopped");
+  assert.deepEqual(app.errors, []);
+  assert.deepEqual(hostPage(app), []);
+  assert.ok(app.quit >= 1);
+  assert.ok(app.fakeNow() < 20 * SECOND, `stopped waiting at ${app.fakeNow()} ms, not after 5 minutes`);
+});
+
+test("when the port is taken, the Starting window is gone before the error box, and there is no tray", async () => {
+  const app = await startApp({ portTaken: true });
+  assert.equal(app.errors.length, 1);
+  assert.match(app.errors[0].text, /Port \d+ is used/);
+  assert.equal(app.destroyed, 1);
+  assert.equal(app.trays.length, 0);
+  assert.ok(app.quit >= 1);
+});
+
+test("when the app isn't built, the Starting window is gone before the error box, and there is no tray", async () => {
+  const app = await startApp({ built: false });
+  assert.equal(app.errors.length, 1);
+  assert.match(app.errors[0].text, /isn't built/);
+  assert.equal(app.destroyed, 1);
+  assert.equal(app.trays.length, 0);
+});
