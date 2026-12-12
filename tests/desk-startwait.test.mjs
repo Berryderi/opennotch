@@ -79,3 +79,9 @@ test("when the app isn't built, the Starting window is gone before the error box
   assert.equal(app.destroyed, 1);
   assert.equal(app.trays.length, 0);
 });
+
+test("the 5-minute give-up box doesn't appear over the Starting window", async () => {
+  const app = await startApp({ clock: true, serverAnswersAt: Infinity });
+  assert.match(app.errors[0].text, /didn't start in time/);
+  assert.equal(app.errors[0].destroyedBefore, 1, "the Starting window was closed before the box");
+});

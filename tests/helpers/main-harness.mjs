@@ -87,7 +87,7 @@ export async function startApp({ saved, answer = null, ownFolder = false, argv =
     Menu: { buildFromTemplate: (t) => t },
     nativeImage: { createFromBitmap: () => ({}) },
     dialog: {
-      showErrorBox: (title, text) => seen.errors.push({ text, at: fake }),
+      showErrorBox: (title, text) => seen.errors.push({ text, at: fake, destroyedBefore: seen.destroyed }),
       showMessageBox: (...args) => {
         seen.asked.push(args.at(-1));
         return answer === null ? new Promise(() => {}) : Promise.resolve({ response: answer });

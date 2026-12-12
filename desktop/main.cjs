@@ -216,6 +216,7 @@ async function startServer() {
   }
   if (!server) return false; // it exited: its exit handler has said so
   log("server_timeout", { port: PORT });
+  dropWindow();
   dialog.showErrorBox("OpenNotch", "The OpenNotch server didn't start in time.");
   return false;
 }
