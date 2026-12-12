@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { OfflineTts as Tts } from "sherpa-onnx-node";
 import { encodeWavPcm16 } from "./wav";
-import { VOICE_SPEAKER_ID, voiceCache, voiceDirCandidates, voiceDisabled } from "./voice";
+import { speak, voiceCache, voiceDirCandidates, voiceDisabled } from "./voice";
 
 /**
  * CPU threads for one reply. Measured on Andrei's PC (16 cores), full-precision model: 4 threads made a 2.4 s answer in
@@ -73,7 +73,7 @@ export const speechFor = voiceCache(async (text: string): Promise<Uint8Array | n
   const voice = await loadTts();
   if (!voice || !text) return null;
   const started = Date.now();
-  const audio = await voice.generateAsync({ text, sid: VOICE_SPEAKER_ID, speed: 1 });
+  const audio = await speak(voice, text);
   console.info(JSON.stringify({ event: "desk.voice_made", chars: text.length, ms: Date.now() - started, seconds: +(audio.samples.length / audio.sampleRate).toFixed(2) }));
   return encodeWavPcm16(audio.samples, audio.sampleRate, MAX_VOICE_SECONDS);
 });

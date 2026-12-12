@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { MAX_VOICE_CHARS, VOICE_MODEL_NAMES, voiceCache, voiceDirCandidates, voiceDisabled, voiceText } from "../src/lib/desk/voice.ts";
+import { MAX_VOICE_CHARS, VOICE_MODEL_NAMES, VOICE_SPEAKER_ID, speak, voiceCache, voiceDirCandidates, voiceDisabled, voiceText } from "../src/lib/desk/voice.ts";
 
 test("voice dir: OPENNOTCH_VOICE_DIR alone when set", () => {
   assert.deepEqual(voiceDirCandidates({ OPENNOTCH_VOICE_DIR: " D:\\v " }, "win32", "C:\\Users\\a"), ["D:\\v"]);
@@ -72,4 +72,18 @@ test("voice cache: keeps at most `max` texts, the least recently used goes first
   await speak("a");
   await speak("b");
   assert.deepEqual(calls, ["a", "b", "c", "b"]);
+});
+
+test("speak: asks for no external buffers, which Electron's V8 refuses (the cause of \"TTS settlement failed\")", async () => {
+  const seen = [];
+  const voice = {
+    async generateAsync(request) {
+      seen.push(request);
+      if (request.enableExternalBuffer !== false) throw new Error("TTS settlement failed");
+      return { samples: new Float32Array(3), sampleRate: 24000 };
+    },
+  };
+  const audio = await speak(voice, "Working on it.");
+  assert.equal(audio.samples.length, 3);
+  assert.deepEqual(seen, [{ text: "Working on it.", sid: VOICE_SPEAKER_ID, speed: 1, enableExternalBuffer: false }]);
 });

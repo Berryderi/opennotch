@@ -8,6 +8,20 @@ export const VOICE_MODEL_NAMES = ["kokoro-multi-lang-v1_0", "kokoro-int8-multi-l
 /** af_heart: Kokoro's warm, friendly American English voice (speaker 3 in the v1.0 model's speaker_names). */
 export const VOICE_SPEAKER_ID = 3;
 
+/** The part of the sherpa-onnx voice that speaks: this is all speechFor() asks of it (a fake stands in for it in tests). */
+export interface SpeechVoice {
+  generateAsync(request: { text: string; sid: number; speed: number; enableExternalBuffer: boolean }): Promise<{ samples: Float32Array; sampleRate: number }>;
+}
+
+/**
+ * Speaks `text`. enableExternalBuffer is false because the app runs the server inside Electron (ELECTRON_RUN_AS_NODE), whose
+ * V8 forbids the native "external" buffers the addon returns by default: generateAsync then fails with "TTS settlement
+ * failed" and the phone never got the friendly voice (found 2026-12-11; plain Node accepts both).
+ */
+export function speak(voice: SpeechVoice, text: string) {
+  return voice.generateAsync({ text, sid: VOICE_SPEAKER_ID, speed: 1, enableExternalBuffer: false });
+}
+
 /** How many spoken replies are kept: "Working on it…" plus the last few answers. */
 export const VOICE_CACHE_SIZE = 16;
 
