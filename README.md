@@ -134,7 +134,7 @@ Optional, for a better spoken voice (about 350 MB, runs on the PC): `npm run voi
 
 To turn it off: `tailscale serve --https=8443 off`, then Quit from the tray menu.
 
-Troubleshooting is in [docs/TRY-IT.md](docs/TRY-IT.md). How the code is laid out is in [docs/HANDOFF.md](docs/HANDOFF.md).
+Troubleshooting is in [docs/TRY-IT.md](docs/TRY-IT.md). More on the desktop app and staying paired is in [docs/DESK.md](docs/DESK.md).
 
 ## Known limits
 

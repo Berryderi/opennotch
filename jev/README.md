@@ -31,7 +31,7 @@ device it runs on: nothing about particular apps is built in. It finds them by s
   with spelling, which installed app, game, Chrome profile, website, page or folder each thing you
   typed means, and how sure it is. Nothing you type is sent anywhere. (The launcher first used Jev,
   TypeSafe's cloud model; it was replaced on 2026-09-26 so that nothing leaves the PC.)
-- **Claude Code** wrote the program (spec and plan in [`docs/superpowers/`](docs/superpowers/)).
+- **Claude Code** wrote the program.
 - **Code** does everything else: finds what is installed, splits your sentence, opens things.
 
 ## Setup (Windows 11)
@@ -408,8 +408,7 @@ add a preset in `config.json` (`"alarm": ["Clock"]`).
 
 A pick does not teach a word that already names an app, website, folder or profile ("docs", "class"),
 or a one-letter typo of a filler or profile word ("acount"): on the laptop, one confirmed wrong pick
-had taught "docs" and "school" as words for the Google Account page. How the matcher was chosen, and what else was
-tried: `docs/superpowers/plans/2026-09-26-local-matching.md`.
+had taught "docs" and "school" as words for the Google Account page.
 
 ### Speech model (2026-11-12, Andrei's own recordings, 46 phrases)
 

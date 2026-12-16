@@ -54,4 +54,4 @@ For a friendlier spoken voice, once: `npm run voice:get` (a free voice model, ab
 `tailscale serve --https=8443 off` (only this one; `tailscale serve reset` would also remove other services on the PC). Quit OpenNotch from the tray menu.
 
 ## What doesn't work yet
-See "Known not to work yet" in [HANDOFF.md](HANDOFF.md).
+See "Known limits" in the [README](../README.md#known-limits).

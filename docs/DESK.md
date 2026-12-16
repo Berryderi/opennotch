@@ -1,7 +1,7 @@
 # Desk: VoiceOS from your phone (setup runbook)
 
 The phone shows the Mac's screen live and sends voice clips; the Mac plays each clip out loud, and VoiceOS hears it and acts.
-Contract: `notes/briefs/desk-lock.md` (hackathon kit). Pages: `/desk/host` (Mac), `/desk` (phone). No installs on the phone.
+Pages: `/desk/host` (Mac), `/desk` (phone). No installs on the phone.
 
 Do the steps in order. Each one ends with a check; don't go on until it passes.
 
