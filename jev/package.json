@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.14.0",
-    "node-llama-cpp": "3.21.1",
+    "node-llama-cpp": "3.22.4",
     "sherpa-onnx-node": "1.13.8"
   },
   "devDependencies": {
