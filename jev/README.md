@@ -36,7 +36,7 @@ device it runs on: nothing about particular apps is built in. It finds them by s
 
 ## Setup (Windows 11)
 
-1. Node.js 20 or newer, Google Chrome.
+1. Node.js 22.18 or newer, Google Chrome.
 2. `npm install`, then `npm start`.
 
 The first start writes `%APPDATA%\jev-launcher\config.json`, turns on **Start with Windows** (toggle
@@ -47,7 +47,7 @@ spelling only. The first start also reads every app and page name through the mo
 
 ## Setup (Ubuntu 24.04)
 
-1. Node.js 20 or newer. Ubuntu's own `nodejs` package is too old; install the LTS with
+1. Node.js 22.18 or newer. Ubuntu's own `nodejs` package is too old; install the LTS with
    [nvm](https://github.com/nvm-sh/nvm#installing-and-updating), then `nvm install --lts`.
 2. `git clone` this repo (for example to `~/jev-launcher`), then run `scripts/setup-linux.sh`. It:
    - installs dependencies and builds;

@@ -2,6 +2,7 @@
   "name": "jev-launcher",
   "version": "0.1.0",
   "private": true,
+  "license": "Apache-2.0",
   "description": "Hotkey launcher: type what you want open; an on-device model decides which apps you meant",
   "scripts": {
     "build": "node build.mjs",

@@ -1,20 +1,173 @@
 # OpenNotch
 
-Your computer's voice assistant, in your pocket. Open a web page on your phone, see your computer's screen live, hold a button and talk: the assistant on the computer does the work, and its answer plays back on your phone.
+Talk to your phone. Your Windows PC does it. You watch the PC's screen live on the phone.
 
-- Computer page: `/desk/host` · Phone page: `/desk` · Landing: `/opennotch`
-- **Start here: [docs/HANDOFF.md](docs/HANDOFF.md)** (state, how it works, how to run, what's next)
-- Mac + VoiceOS setup runbook: [docs/DESK.md](docs/DESK.md) · Try it: [docs/TRY-IT.md](docs/TRY-IT.md)
-- Mac hotkey helper + opt-in golden-path check (`npm run mac:guard`): [tools/mac/README.md](tools/mac/README.md)
+You open a web page on your phone, hold a button and say something like "open the calculator" or "find my history essay". An assistant on your PC, called Jev, does it. The answer comes back to your phone as text and speech.
 
-## Run it
+## Who it's for
+
+People with a Windows PC they want to use when they aren't sitting at it, and who are comfortable running a few commands in a terminal and setting up Tailscale.
+
+## Status
+
+**Developer preview. Build from source only. There is no installer.**
+
+- Early. Version 0.1.0.
+- No outside users yet. It has been used by the people who built it.
+- It controls your computer. Read [What leaves your PC](#what-leaves-your-pc) and [Security](#security) before you run it.
+
+## How it works
+
+1. A desktop app runs on your PC, in the tray. It shows a 6-digit code.
+2. You open `/desk` on your phone over your own Tailscale network and type the code once.
+3. You see your PC's screen live. With more than one monitor, you swipe between them.
+4. You hold the button and talk. Your PC turns the audio into text with a speech model that runs on the PC.
+5. A model picks what to do: Claude if you saved an API key, otherwise a local model in Ollama. The result comes back to your phone.
+
+## What leaves your PC
+
+Your phone gets your screen and the replies, over your Tailscale network. Beyond that, it depends on the model you use.
+
+**With a local model (Ollama, the default):** the model runs on your PC. Your requests are not sent to a cloud model.
+
+**With a Claude API key saved:** every command can send the following to Anthropic (`api.anthropic.com`):
+
+- what you asked, as text
+- the titles of up to 15 open windows (all of them when it checks what is open)
+- what OpenNotch reads to answer you: the text of a file or a window, the clipboard, the names of files and folders
+- the names of apps, Chrome profiles, and pages from your Chrome history and bookmarks that match what you asked for
+- a picture of a screen or a window, when it looks at the screen
+
+Claude API use is billed to your key. OpenNotch has a daily spending cap, 1 USD by default.
+
+**In both modes:**
+
+- On first use it downloads a speech model (about 660 MB) and a small matching model (about 37 MB) from Hugging Face. Both are pinned to a commit.
+- `npm run voice:get`, if you run it, downloads the spoken voice from GitHub. The voice then runs on your PC.
+- Some commands open things in your browser. A web search goes to Google or the site. An email draft or a calendar event opens a Gmail or Google Calendar address that already contains the text.
+- "Start Claude Code on this project" runs Claude Code, which talks to Anthropic with your own Claude Code account.
+
+**Read on your PC, by default:** to know what "open my ..." means, the assistant reads your installed apps and, if you use Chrome, the history and bookmarks of your Chrome profiles. There is no switch for this on first run.
+
+## Security
+
+**Read this first.** Whoever holds a paired phone, or knows the 6-digit code your PC is showing right now, can:
+
+- see your PC's screen
+- open apps, type and click, without being asked anything
+- ask the assistant to delete or move files or to shut down the PC, **and approve it themselves**, from the phone
+- **run commands on your PC.** If a terminal window is open, they can type a command into it and approve pressing Enter themselves. This works with the default settings
+
+The "are you sure?" question is shown and answered **on the phone**. It catches mistakes. It is not a second check, and nobody has to approve anything on the PC.
+
+So:
+
+- **Use it on your private tailnet only.** `tailscale serve`, never `tailscale funnel`, never a public tunnel. On the open internet a 6-digit code is not enough.
+- **Pair only your own phone.** Don't show or send the code to anyone. If you lose the phone, remove it on the PC.
+- **Don't put the code in a link.** The API also accepts it as `?code=` in a URL, and URLs end up in logs and browser history.
+- **Don't serve anything else under your PC's Tailscale name.** Browsers send the pairing cookie to every port of the same name, so a program behind another port could read it and act as your phone.
+
+### What the code does
+
+This has not had an independent professional audit.
+
+- **The server listens on `127.0.0.1` only.** You make it reachable from your phone with `tailscale serve`.
+- **The PC side works only inside the desktop app.** The app makes a random key at each start. Starting a session, sending commands through the PC's side and managing paired phones need that key. So do the PC's half of the connection: sending the screen, reading what a phone said, marking it played and answering the phone. A paired phone or the 6-digit code alone can't do those. Without a key they are refused, so `npm start`, `npm run demo` and `npm run dev` can't act as the PC. For development only, `OPENNOTCH_DEV_NO_HOST_KEY=1` turns this check off. Then any program on the PC can act as the PC and command the assistant. Never set it on a server that anything forwards to.
+- **A phone needs the 6-digit code to pair.** A code pairs one phone, then the PC shows a new one. Five wrong codes within a minute lock code checks for 60 seconds.
+- **A paired phone stays paired** with an HttpOnly, Secure, SameSite=Strict cookie, tied to the Tailscale account that paired it. The PC stores a hash of the token, not the token. Up to 10 phones. A phone unused for 90 days must pair again. You can remove a phone on the PC at any time.
+- **Your Claude key is encrypted by Windows** (Electron `safeStorage`). The page is only told whether a key is saved.
+- **The assistant asks (on the phone) before it** closes a window by name, moves a file, deletes a file (to the Recycle Bin), puts the PC to sleep, restarts it or shuts it down, runs a PowerShell command, or starts Claude Code. Which tools ask is set in code. The model can't change it.
+- **It also asks in some other cases**, for example: turning Wi-Fi off, pressing Enter or clicking Send in chat and mail apps it recognises, clicking a button whose name contains a word like "delete" or "buy" by voice command, and pressing Delete in File Explorer.
+- **Pressing Enter in a terminal window asks first (on the phone).** A separate setting lets the assistant run PowerShell commands on its own; it is off by default, and leaving it off does not stop the typing route above. If you turn it on, a blocklist refuses some commands. A blocklist is not a sandbox: a command you approve runs as your Windows user. Close terminal windows you don't want reachable from your phone.
+
+### What it does not protect you from
+
+- **Mistakes.** Opening apps, typing, most clicks, renaming a file and "close this window" run without asking. A misheard sentence can do the wrong thing, and unsaved work can be lost.
+- **Prompt injection.** Text on your screen or in your files reaches the model. Text written to mislead a model can influence what it does. The confirmations limit this. They don't remove it.
+
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
+## Requirements
+
+- Windows 11, on a PC that stays on
+- Node.js 22.18 or newer
+- [Tailscale](https://tailscale.com) on the PC and on the phone, same account, with MagicDNS and HTTPS Certificates on (the phone's microphone only works over HTTPS)
+- One of: a Claude API key, or [Ollama](https://ollama.com) with a model (the default is `qwen3:8b`: `ollama pull qwen3:8b`)
+
+## Build from source
+
+On the PC:
+
 ```
+git clone [[REPO_URL]] opennotch
+cd opennotch
 npm ci
-npm run demo     # build + start on 127.0.0.1:3000
-npm test
+node node_modules/electron/install.js
+npm run app:build
+npm run app
 ```
-The PC side (the computer page, starting a session, Jev) only works inside the desktop app (`npm run app`); to use it from `npm run demo`, `npm start` or `npm run dev` while developing, set `OPENNOTCH_DEV_NO_HOST_KEY=1`, which lets any program on that computer act as the PC. Never set it on a server that anything forwards to.
 
-The phone needs HTTPS for the mic: `tailscale serve --bg 3000`, with Tailscale on the phone too. Never put it on a public address (`tailscale funnel`, a `cloudflared` tunnel): then only a 6-digit code stands between the internet and your computer. The Windows app: [docs/DESK.md](docs/DESK.md), "Desktop app (Windows)".
+The app opens a window with a 6-digit code. Closing the window keeps OpenNotch in the tray. Quit is in the tray menu.
 
-Dependencies: Next.js 16, React 19, qrcode, Electron, the Anthropic SDK, node-llama-cpp and sherpa-onnx-node. Credits: [CREDITS.md](CREDITS.md).
+Make it reachable from your phone, on your private network only:
+
+```
+tailscale serve --bg --https=8443 3000
+```
+
+Before you use it, check that only the app can start a session. From another device on your tailnet:
+
+```
+curl -s -o /dev/null -w '%{http_code}\n' -X POST https://<pc-name>.<tailnet>.ts.net:8443/api/desk/session
+```
+
+It must print `403`. If it prints `200`, stop.
+
+On the phone:
+
+1. Open `https://<pc-name>.<tailnet>.ts.net:8443/desk`.
+2. Type the code from the PC.
+3. Tap the big button once and allow the microphone.
+4. Hold the button, say what you want, let go.
+
+Optional, for a better spoken voice (about 350 MB, runs on the PC): `npm run voice:get`.
+
+To turn it off: `tailscale serve --https=8443 off`, then Quit from the tray menu.
+
+Troubleshooting is in [docs/TRY-IT.md](docs/TRY-IT.md). How the code is laid out is in [docs/HANDOFF.md](docs/HANDOFF.md).
+
+## Known limits
+
+- No installer and no auto-update.
+- Windows only. Older Mac code from the hackathon is still in the repo and is not maintained.
+- Speech recognition is English only.
+- One PC session at a time.
+- A local 8B model gets more requests wrong than Claude does.
+- It can't control windows that run as administrator.
+
+## History
+
+The commit history in this repo is the original history with private data removed; commit dates are unchanged.
+
+- **Nov 28, 2026**: Started as a hackathon project in Toronto: talk into your phone, your Mac does it.
+- **Nov 29**: Moved to Windows, became a desktop app, and Jev, my voice assistant for the PC, was merged in. I had been building Jev separately since September, in another private repo.
+- **Nov 30**: Renamed from PocketNotch to OpenNotch.
+- **Dec 2**: Start Claude Code on a project from the phone.
+- **Dec 4**: Only the app's own window counts as the PC, after a security check.
+- **Dec 11**: Pair your phone once.
+
+The original private repo, with GitHub's server timestamps for this work, is kept as an archive.
+
+The hackathon version was a team build. See [CREDITS.md](CREDITS.md).
+
+## Credits
+
+See [CREDITS.md](CREDITS.md).
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Licence
+
+Apache-2.0, see [LICENSE](LICENSE).

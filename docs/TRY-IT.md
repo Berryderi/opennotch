@@ -5,7 +5,7 @@ OpenNotch is early: there is no installer, so you set it up by hand with the ste
 **Keep it on your private network (Tailscale).** Never use a public tunnel or `tailscale funnel`: then only a 6-digit code stands between the internet and your PC's screen.
 
 ## What you need
-- A Windows 11 PC that stays on, with Node.js 20.9 or newer (for `npm`).
+- A Windows 11 PC that stays on, with Node.js 22.18 or newer (for `npm`).
 - Tailscale on the PC and on the phone, signed in to the same account. In the Tailscale admin console, MagicDNS and HTTPS Certificates must be on (the phone's microphone only works over HTTPS).
 - A Claude API key, or a local model running in Ollama.
 
