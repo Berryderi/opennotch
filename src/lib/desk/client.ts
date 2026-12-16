@@ -2,6 +2,7 @@
 // notes/briefs/desk-lock.md. The host page (/desk/host, on the Mac) and the phone page (/desk) both import these.
 // Every call except createSession() needs the 6-digit pairing code, or PAIRED from a phone that paired once (its
 // HttpOnly cookie goes with the request; this file never sees it). A wrong code or a removed phone throws DeskError(401).
+// The calls marked "Host" also need to come from the PC itself (the app's window): a phone or a code alone gets 403.
 import { cleanCard, type ReplyCard } from "./jev";
 
 export const DESK_CODE_HEADER = "x-desk-code";

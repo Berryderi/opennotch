@@ -13,7 +13,7 @@ npm ci
 npm run demo     # build + start on 127.0.0.1:3000
 npm test
 ```
-The PC side (the computer page, starting a session, Jev) only works inside the desktop app (`npm run app`); to use it from `npm run demo`, `npm start` or `npm run dev` while developing, set `OPENNOTCH_DEV_NO_HOST_KEY=1`, which lets any program on that computer act as the PC.
+The PC side (the computer page, starting a session, Jev) only works inside the desktop app (`npm run app`); to use it from `npm run demo`, `npm start` or `npm run dev` while developing, set `OPENNOTCH_DEV_NO_HOST_KEY=1`, which lets any program on that computer act as the PC. Never set it on a server that anything forwards to.
 
 The phone needs HTTPS for the mic: `tailscale serve --bg 3000`, with Tailscale on the phone too. Never put it on a public address (`tailscale funnel`, a `cloudflared` tunnel): then only a 6-digit code stands between the internet and your computer. The Windows app: [docs/DESK.md](docs/DESK.md), "Desktop app (Windows)".
 

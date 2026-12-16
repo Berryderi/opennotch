@@ -4,7 +4,7 @@
 // reply's exact question, which jev checks is still the one open before it acts (a stale card can't answer a new one).
 // 409: that card is gone or the word doesn't answer it.
 // GET  /api/desk/say?after=<id> (host) -> long-poll <= 25 s: 200 audio (original type) or that JSON + x-id, or 204.
-import { afterParam, fail, json, readBytes, requireAuth } from "@/lib/desk/http";
+import { afterParam, fail, json, readBytes, refuseUnlessThisMac, requireAuth } from "@/lib/desk/http";
 import { cleanCard, isTapAnswer, tapFits } from "@/lib/desk/jev";
 import { clipAfter, desk, MAX_SAY_BYTES, putClip, SAY_WAIT_MS, seen, waitFor } from "@/lib/desk/store";
 
@@ -60,6 +60,8 @@ export async function POST(request: Request) {
 export async function GET(request: Request) {
   const auth = requireAuth(request);
   if (auth instanceof Response) return auth;
+  const notPc = refuseUnlessThisMac(request, "Only the computer itself can read what a phone said.");
+  if (notPc) return notPc;
   seen("host");
   const after = afterParam(request);
   const clip = await waitFor(desk.sayWaiters, () => clipAfter(after), SAY_WAIT_MS, "host", request.signal, auth.allowed, auth.device?.id ?? null);

@@ -4,7 +4,7 @@
 // phone shows it (a confirm, numbered choices, or done) and is kept only when valid. It is stored as the JSON body itself, so
 // the GET serves it with content-type application/json and the same x-id / x-say-id headers.
 // GET  /api/desk/reply?after=<id> (phone) -> long-poll <= 25 s: 200 audio (original type) or JSON + x-id + x-say-id, or 204.
-import { afterParam, fail, json, readBytes, requireAuth } from "@/lib/desk/http";
+import { afterParam, fail, json, readBytes, refuseUnlessThisMac, requireAuth } from "@/lib/desk/http";
 import { cleanCard } from "@/lib/desk/jev";
 import { speechFor } from "@/lib/desk/kokoro";
 import { desk, MAX_REPLY_TEXT_BYTES, MAX_SAY_BYTES, putReply, replyAfter, SAY_WAIT_MS, seen, waitFor } from "@/lib/desk/store";
@@ -28,6 +28,8 @@ function textOf(body: Uint8Array): { text: string; card?: ReturnType<typeof clea
 export async function POST(request: Request) {
   const auth = requireAuth(request);
   if (auth instanceof Response) return auth;
+  const notPc = refuseUnlessThisMac(request, "Only the computer itself can answer the phone.");
+  if (notPc) return notPc;
   seen("host");
   const rawSayId = request.headers.get("x-say-id");
   const sayId = rawSayId === null ? null : Number(rawSayId);

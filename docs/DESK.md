@@ -13,7 +13,7 @@ Do the steps in order. Each one ends with a check; don't go on until it passes.
 
 ## 2. The web app on the Mac
 ```bash
-OPENNOTCH_DEV_NO_HOST_KEY=1 npm run demo   # builds, then serves http://127.0.0.1:3000 (local only). Outside the desktop app the PC side needs this variable, and then any program on the Mac can act as the PC
+OPENNOTCH_DEV_NO_HOST_KEY=1 npm run demo   # builds, then serves http://127.0.0.1:3000 (local only). Outside the desktop app the PC side needs this variable, and then any program on the Mac can act as the PC. Never set it on a server that anything forwards to.
 ```
 **Check:** http://localhost:3000/desk/host opens in Chrome on the Mac.
 
@@ -143,7 +143,7 @@ back to the phone as a caption that the phone speaks. No BlackHole, no mic recor
 1. In jev's config set `bridgeEnabled: true` and restart jev. It writes `%APPDATA%\jev-launcher\bridge.json`
    (port + token, local only). Another place: set `JEV_BRIDGE_FILE=<path>` before starting the app.
    Once, for the friendly voice: `npm run voice:get` (Kokoro v1.0, a free open-source voice model from k2-fsa/sherpa-onnx; 350 MB, checksum-checked; runs on the PC, nothing is sent anywhere). Without it the phone uses its own voice. `OPENNOTCH_VOICE=off` turns it off.
-2. `npm run demo` (serves http://127.0.0.1:3000), with `OPENNOTCH_DEV_NO_HOST_KEY=1` set: outside the desktop app the PC side is refused without it, and with it any program on the PC can act as the PC.
+2. `npm run demo` (serves http://127.0.0.1:3000), with `OPENNOTCH_DEV_NO_HOST_KEY=1` set: outside the desktop app the PC side is refused without it, and with it any program on the PC can act as the PC. Never set it on a server that anything forwards to.
 3. `tailscale serve --bg --https=8443 3000` (port 8443, so an existing `tailscale serve` on 443 keeps working; the phone opens `https://<pc>.<tailnet>.ts.net:8443/desk`). Never `tailscale funnel`. Anything else served under this name also receives the phone's pairing cookie: see "Stay paired".
 4. On the PC open **http://localhost:3000/desk/host?engine=jev**, press Start, share the screen.
    **Check:** the page says "Jev ready". If it says "Jev isn't running", step 1 is not done.

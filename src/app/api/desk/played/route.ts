@@ -1,6 +1,6 @@
 // POST /api/desk/played {id} (host, after playback) -> {ok}
 // Also tells the hub (fire-and-forget) so VoiceOS shows a "Command from your phone" toast.
-import { fail, json, requireAuth } from "@/lib/desk/http";
+import { fail, json, refuseUnlessThisMac, requireAuth } from "@/lib/desk/http";
 import { markPlayed, seen } from "@/lib/desk/store";
 
 export const dynamic = "force-dynamic";
@@ -26,6 +26,8 @@ function notifyHub() {
 export async function POST(request: Request) {
   const auth = requireAuth(request);
   if (auth instanceof Response) return auth;
+  const notPc = refuseUnlessThisMac(request, "Only the computer itself can say a clip was played.");
+  if (notPc) return notPc;
   seen("host");
   const body = (await request.json().catch(() => null)) as { id?: unknown } | null;
   const refused = auth.refuseStore(); // removed on the PC, or a new session, while the body arrived

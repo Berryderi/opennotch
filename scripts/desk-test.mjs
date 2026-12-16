@@ -398,10 +398,9 @@ async function stayPaired() {
     });
     const phoneH = (token, type) => ({ ...tailnetH, "x-opennotch-device": "1", ...sameOrigin, cookie: `${COOKIE}=${token}`, "content-type": type });
     const statusNow = async () => (await fetch(`${pbase}/api/desk/status`, { headers: { "x-desk-code": pcode } })).json();
+    // Only the phone's own upload: frames and replies are the PC's (section 11).
     for (const [route, type, body, field] of [
       ["/api/desk/say", "audio/webm", Buffer.alloc(200_000, 7), "lastSayAt"],
-      ["/api/desk/frame", "image/jpeg", Buffer.alloc(200_000, 0xff), "lastFrameAt"],
-      ["/api/desk/reply", "application/json", Buffer.from(JSON.stringify({ text: "x".repeat(2000) })), "lastReplyAt"],
     ]) {
       const victim = await pairWith(await shown(pcode), `Slow ${route}`);
       const vid = JSON.parse(victim.text).device.id;
@@ -574,6 +573,49 @@ async function stayPaired() {
     assert(got.every((a) => a.status !== 403) && got[0].status === 200 && got[1].status === 200, `no key, opt-in -> as before, this PC is the PC (${show(got)})`);
     await pcSide();
     assert(warnings(from) === 1, "opt-in -> the dev warning is logged once");
+
+    // 11. The host's half of the relay is the PC's alone: a paired phone or the live code is not enough.
+    await stop();
+    await start({ ...noBridge, OPENNOTCH_HOST_KEY: key, OPENNOTCH_DEV_NO_HOST_KEY: "", HUB_BACKEND_URL: "http://127.0.0.1:1" });
+    const own = (await (await fetch(`${pbase}/api/desk/session`, { method: "POST", headers: app })).json()).code;
+    const phone = await pairWith(await shown(own, app), "Relay phone");
+    assert(phone.token, "a phone pairs for the host-route checks");
+    const live = await shown(own, app);
+    const pc = { "x-desk-code": own, ...app };
+    const statusPc = async () => (await fetch(`${pbase}/api/desk/status`, { headers: pc })).json();
+    const clipRes = await preq("/api/desk/say", { token: phone.token, method: "POST", headers: { "content-type": "audio/webm" }, body: new Uint8Array(500).fill(7) });
+    const clipId = (await clipRes.json()).id;
+    assert(clipRes.status === 200 && clipId >= 1, "the phone's own route: it can still send a clip");
+    const hostRoutes = [
+      ["POST", "/api/desk/frame", "image/jpeg", jpeg(1000)],
+      ["GET", `/api/desk/say?after=${clipId - 1}`, null, undefined],
+      ["POST", "/api/desk/played", "application/json", JSON.stringify({ id: clipId })],
+      ["POST", "/api/desk/reply", "application/json", JSON.stringify({ text: "fake", card: { kind: "confirm", title: "Fake?", no: "no" } })],
+    ];
+    const notThePc = [
+      ["a paired phone", (p, init) => preq(p, { token: phone.token, ...init })],
+      ["the live code, from another device", (p, init) => preq(p, { code: live, ...init })],
+      ["the live code, from a program on the PC", (p, init) => preq(p, { code: live, tailnet: false, ...init })],
+    ];
+    for (const [who, send] of notThePc) {
+      for (const [method, route, type, body] of hostRoutes) {
+        const res = await send(route, { method, body, headers: type ? { "content-type": type, ...(who === "a paired phone" ? sameOrigin : {}) } : {} });
+        await res.arrayBuffer();
+        assert(res.status === 403, `${who}: ${method} ${route.split("?")[0]} -> 403 (got ${res.status})`);
+      }
+    }
+    const untouched = await statusPc();
+    assert(untouched.lastFrameAt === null && untouched.lastPlayedAt === null && untouched.lastReplyAt === null, "... and no frame, played mark or reply got in");
+    const heardByPc = await fetch(`${pbase}/api/desk/say?after=${clipId - 1}`, { headers: pc });
+    assert(heardByPc.status === 200 && (await heardByPc.arrayBuffer()).byteLength === 500, "the PC (right key) reads the phone's clip");
+    const asHost = (route, type, body) => fetch(`${pbase}${route}`, { method: "POST", headers: { ...pc, "content-type": type }, body });
+    assert((await asHost("/api/desk/played", "application/json", JSON.stringify({ id: clipId }))).status === 200, "the PC (right key) marks it played");
+    assert((await asHost("/api/desk/frame", "image/jpeg", jpeg(1000))).status === 200, "the PC (right key) sends a frame");
+    assert((await asHost("/api/desk/reply", "application/json", JSON.stringify({ text: "real" }))).status === 200, "the PC (right key) sends a reply");
+    const gotFrame = await preq("/api/desk/frame?after=0", { token: phone.token });
+    assert(gotFrame.status === 200 && (await gotFrame.arrayBuffer()).byteLength === 1000, "the phone's own route: it still gets the PC's frame");
+    const gotReply = await preq("/api/desk/reply?after=0", { token: phone.token });
+    assert(gotReply.status === 200 && (await gotReply.json()).text === "real", "the phone's own route: it still gets the PC's reply");
   } finally {
     await stop();
   }
