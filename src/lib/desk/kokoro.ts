@@ -1,5 +1,5 @@
 // Server side only: Kokoro through sherpa-onnx-node, on this computer's CPU. Nothing is sent anywhere. The model is a
-// one-time download (npm run voice:get, docs/DESK.md "PC + jev-launcher"); without it, speechFor() resolves null and the phone uses its
+// one-time download (npm run voice:get, docs/DESK.md "Good to know"); without it, speechFor() resolves null and the phone uses its
 // own voice. Loaded on first use, then kept for the life of the server.
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";

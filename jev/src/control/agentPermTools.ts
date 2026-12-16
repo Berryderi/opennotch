@@ -1,4 +1,4 @@
-// The PC agent's permanent tools, for real (design: docs/superpowers/specs/2026-11-11-pc-agent-design.md, phase 4):
+// The PC agent's permanent tools, for real:
 // close a window, send a file or folder to the Recycle Bin, move or rename one, run a PowerShell command. The loop
 // asks the owner to "confirm" every call before it gets here; this runner still enforces its own limits, so a call
 // that fails them never acts, confirmed or not:

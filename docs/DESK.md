@@ -1,23 +1,85 @@
-# Desk: VoiceOS from your phone (setup runbook)
+# OpenNotch: the desktop app and staying paired
 
-The phone shows the Mac's screen live and sends voice clips; the Mac plays each clip out loud, and VoiceOS hears it and acts.
-Pages: `/desk/host` (Mac), `/desk` (phone). No installs on the phone.
+Your phone shows your Windows PC's screen live. You hold a button and talk, an assistant on the PC (called Jev) does it, and the answer comes back to the phone as text and speech. Nothing to install on the phone except Tailscale: it's a web page.
 
-Do the steps in order. Each one ends with a check; don't go on until it passes.
+This is the longer guide. The short version is in [TRY-IT.md](TRY-IT.md). Read the [Security section of the README](../README.md#security) first: a paired phone can control your PC.
 
-## 1. The gate: can VoiceOS hear the Mac's own speaker? (2 min, do this first)
+## Desktop app (Windows)
+
+The app runs the OpenNotch server, shares the screen by itself, lists every monitor left to right (the phone swipes between them, or taps 1 2 3) and lives in the tray. On the first start it asks whether to start with Windows: off unless you say yes, and you can change it later in the tray menu.
+
+### Set it up
+1. Once, and after each update, in the repo folder:
+   ```
+   npm ci
+   node node_modules/electron/install.js
+   npm run app:build
+   ```
+2. Start it: `npm run app`. The window shows a 6-digit code. Closing the window keeps OpenNotch in the tray (Quit is in the tray menu).
+3. Choose the model. Paste a Claude API key once on the PC page, or leave it empty and run a model in Ollama.
+4. Make the PC reachable from your phone, on your private network only. Tailscale has to be on both, signed in to the same account, with MagicDNS and HTTPS Certificates on (the phone's microphone only works over HTTPS):
+   ```
+   tailscale serve --bg --https=8443 3000
+   ```
+   Port 8443, so an existing `tailscale serve` on 443 keeps working. Never use `tailscale funnel` or a public tunnel. To turn it off: `tailscale serve --https=8443 off`.
+5. **Check** that only the app can start a session. From the phone's browser or another device on your tailnet:
+   ```
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST https://<pc-name>.<tailnet>.ts.net:8443/api/desk/session
+   ```
+   It must print `403`. If it prints `200`, stop and don't use the phone.
+6. On the phone open `https://<pc-name>.<tailnet>.ts.net:8443/desk` and type the code. Tap the big button once, allow the microphone, then hold it and talk.
+
+### Good to know
+- Only the app's own window counts as the PC: it carries a key made new at each start (`OPENNOTCH_HOST_KEY`). `/desk/host` in a normal browser, and scripts that call `/api/desk/session` or `/api/desk/jev`, get 403. The app also refuses a server it didn't start.
+- Settings and logs are in `%APPDATA%\opennotch`. `OPENNOTCH_USER_DATA` picks another folder, `OPENNOTCH_PORT` another port.
+- For a friendlier spoken voice, once: `npm run voice:get` (Kokoro v1.0, about 350 MB, checksum-checked, runs on the PC). Without it the phone uses its own voice. `OPENNOTCH_VOICE=off` turns it off.
+
+## Stay paired (no code after the first time)
+
+- The phone keeps a pairing cookie (HttpOnly, `__Host-`, 90 days, renewed while in use). Opening `/desk` again, after a restart of the app or the phone, goes straight to "Connected". "New code" on the PC doesn't unpair it.
+- **A code pairs one phone.** As soon as it does, the PC shows a new code for the next one.
+- **A pairing belongs to the Tailscale account that made it.** The same cookie from another account is refused. A tagged device has no account: its pairing works only with no account, so it is not tied to that one device.
+- **Don't serve other apps under this PC's name** (for example on another `tailscale serve` port). Browsers send the pairing cookie to every port of the same name, so a program behind another port can read it and act as your phone. The account check does not stop a program running on this PC.
+- The PC page lists **Paired phones** (name, paired on, last seen, online) with **Remove** and **Remove all**: the phone is refused at once. On the phone, **Disconnect** stops it (the pairing stays) and **Forget this PC** unpairs it.
+- Pairings are kept in `devices.json` in the app's data folder. It holds no tokens: their hashes, plus each phone's name, dates and Tailscale login in plain text. It is protected by the Windows per-user permissions of that folder. At most 10 phones; a phone unused for 90 days must pair again.
+- After a phone pairs, the PC page says "New phone paired: <name>. Remove it if that wasn't you." for 5 minutes.
+- iPhone: a Home Screen icon keeps its own cookies, separate from the Safari tab, so pair from the one you will use. Clearing Safari's website data unpairs the phone. Pairing belongs to the address: a new Tailscale machine name means pairing once more.
+
+### Check that it works
+1. Start the app and pair the phone. The PC page now shows a different code.
+2. Quit the app completely (tray menu, Quit) and start it again. The phone comes back by itself (or on reload) with no code.
+3. On the PC page, **Paired phones**, **Remove**. The phone at once shows "This phone was removed on your PC".
+4. Pair again. On the phone, **Disconnect**, then **Connect** (no code), then **Forget this PC**: the phone shows the pair screen and the PC's list is empty.
+
+## If something fails
+
+The table is in [TRY-IT.md](TRY-IT.md#if-something-fails).
+
+## Developing without the app
+
+The PC side is refused outside the desktop app. To use it from `npm run demo`, `npm start` or `npm run dev` while developing, set `OPENNOTCH_DEV_NO_HOST_KEY=1`. Then any program on that computer can act as the PC, so never set it on a server that anything forwards to.
+
+Tests: `npm run desk:test` needs a server you start yourself (the commands are at the top of `scripts/desk-test.mjs`). `npm run build && npm run desk:jev-test` starts its own, with a fake Jev.
+
+---
+
+## Old Mac version (retired)
+
+OpenNotch started at a hackathon as a Mac project that played the phone's voice into VoiceOS. **The Windows app above replaced it.** This runbook is kept for reference only: it is not maintained and has not been kept working. You don't need any of it for the Windows app.
+
+### 1. The gate: can VoiceOS hear the Mac's own speaker? (2 min, do this first)
 1. In VoiceOS, turn on hands-free listening (Hands-Free mode).
 2. In Terminal: `say "open the calculator"`
 3. **Check:** Calculator opens. → Use plan A (step 6 is skipped).
    VoiceOS ignores it (echo cancellation removes the Mac's own sound) → use plan B (step 6).
 
-## 2. The web app on the Mac
+### 2. The web app on the Mac
 ```bash
 OPENNOTCH_DEV_NO_HOST_KEY=1 npm run demo   # builds, then serves http://127.0.0.1:3000 (local only). Outside the desktop app the PC side needs this variable, and then any program on the Mac can act as the PC. Never set it on a server that anything forwards to.
 ```
 **Check:** http://localhost:3000/desk/host opens in Chrome on the Mac.
 
-## 3. Tailscale on the Mac and the phone (same tailnet)
+### 3. Tailscale on the Mac and the phone (same tailnet)
 1. Install Tailscale on the Mac (tailscale.com/download, or the Mac App Store) and on the phone (App Store / Play Store).
    Sign in to the **same** account on both.
 2. Tailnet admin console (login.tailscale.com/admin/dns): **MagicDNS** on, **HTTPS Certificates** on.
@@ -31,7 +93,7 @@ OPENNOTCH_DEV_NO_HOST_KEY=1 npm run demo   # builds, then serves http://127.0.0.
    To turn it off after the demo: `tailscale serve reset`.
 4. **Check:** on the phone (Wi-Fi or cellular, Tailscale connected), open `https://<mac-name>.<tailnet>.ts.net/desk`: the pair screen loads with a padlock.
 
-## 4. Security check: only the Mac itself can start a session (1 min, required)
+### 4. Security check: only the Mac itself can start a session (1 min, required)
 From the phone's browser or any other tailnet device, this must be refused:
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' -X POST https://<mac-name>.<tailnet>.ts.net/api/desk/session   # expect 403
@@ -40,7 +102,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST http://localhost:3000/api/desk/
 If the first one returns 200, `tailscale serve` is presenting the request as local: stop and tell the team before the demo
 (anyone on the tailnet could take over the pairing).
 
-## 5. Share the screen from Chrome on the Mac
+### 5. Share the screen from Chrome on the Mac
 1. System Settings → Privacy & Security → **Screen & System Audio Recording** (older macOS: Screen Recording) → turn on
    **Google Chrome**. macOS asks to quit and reopen Chrome: do it.
 2. Open **http://localhost:3000/desk/host** (localhost, not the ts.net address: only the Mac may create the session).
@@ -50,38 +112,7 @@ If the first one returns 200, `tailscale serve` is presenting the request as loc
    which the phone cannot open), enter the code. **Only once:** the phone is now paired with this computer.
 6. **Check:** the phone shows "Connected to <computer name>" and the Mac's screen moving.
 
-### Stay paired (no code after the first time)
-- The phone keeps a pairing cookie (HttpOnly, `__Host-`, 90 days, renewed while in use). Opening `/desk` again, after a
-  restart of the app, the server or the phone, goes straight to "Connected". "New code" on the computer doesn't unpair it.
-- **A code pairs one phone.** As soon as it does, the computer shows a new code for the next one.
-- **A pairing belongs to the Tailscale account that made it.** The same cookie from another account is refused. A tagged
-  device has no account: its pairing works only with no account, so it is not tied to that one device.
-- **Don't serve other apps under this computer's name** (for example another `tailscale serve` port). Browsers send the
-  pairing cookie to every port of the same name, so a program behind another port can read it and act as your phone.
-  The account check does not stop a program running on this computer.
-- The computer page lists **Paired phones** (name, paired on, last seen, online) with **Remove** and **Remove all**: the
-  phone is refused at once. On the phone, **Disconnect** stops it (the pairing stays) and **Forget this PC** unpairs it.
-- Pairings survive a server restart only when `DESK_DATA_DIR` is set (the desktop app sets it to its data folder:
-  `devices.json` holds no tokens, only their hashes, plus each phone's name, dates and Tailscale login, see below).
-  Without it (`npm run demo`) they live in memory only, and the
-  computer page says so. At most 10 phones; a phone unused for 90 days must pair again.
-- `devices.json` also holds each phone's Tailscale login, in plain text next to the token hash. It is protected by the
-  Windows per-user permissions of the app's data folder.
-- After a phone pairs, the computer page says "New phone paired: <name>. Remove it if that wasn't you." for 5 minutes.
-- iPhone: a Home Screen icon keeps its own cookies, separate from the Safari tab: pair from the one you will use.
-  Clearing Safari's website data unpairs the phone. Pairing belongs to the address: a new Tailscale machine name or a
-  `cloudflared` quick tunnel (a new name each time) means pairing once more.
-
-**Live test (phone + desktop app, before merging #30):**
-1. Start the OpenNotch app. On the phone open the `https://…ts.net…/desk` address, enter the code. Check: "Connected to <PC>",
-   and the PC page now shows a different code.
-2. Quit the app completely (tray → Quit) and start it again. Check: the phone comes back by itself (or on reload) with **no code**.
-3. Close the phone's tab, open `/desk` again. Check: straight to "Connected", no code.
-4. On the PC page, **Paired phones** → **Remove** on that phone. Check: the phone at once shows "This phone was removed on your PC".
-5. Pair again, then on the phone **Disconnect** → **Connect** (no code), then **Forget this PC**: the phone shows the pair screen and the PC list is empty.
-6. Optional (iPhone): add the page to the Home Screen and pair from the icon; it shows as a second phone in the list.
-
-## 6. Plan B only: a virtual mic (BlackHole) when step 1 failed
+### 6. Plan B only: a virtual mic (BlackHole) when step 1 failed
 BlackHole 2ch (Existential Audio, open source, free). **It needs a Mac restart after installing**: budget 5 minutes.
 1. `brew install --cask blackhole-2ch` (or the installer from github.com/ExistentialAudio/BlackHole), then restart the Mac.
 2. VoiceOS settings → microphone/input = **BlackHole 2ch**.
@@ -90,12 +121,12 @@ BlackHole 2ch (Existential Audio, open source, free). **It needs a Mac restart a
    once (Chrome only lists device names after that) and reload.
 5. Undo after the demo: VoiceOS input back to the real mic.
 
-## 7. End-to-end check (the demo itself)
+### 7. End-to-end check (the demo itself)
 1. Phone: hold **Talk**, say "open the calculator", release.
 2. **Check:** the Mac plays the clip (plan A: out loud; plan B: silently), VoiceOS opens Calculator, the phone's live view
    shows it, and the phone says "Mac heard you".
 
-## 8. The reply: the phone hears VoiceOS answer
+### 8. The reply: the phone hears VoiceOS answer
 After a clip plays, the host page records the Mac's microphone (it hears VoiceOS speaking through the speakers) until
 1.5 s of silence (at most 15 s; nothing is sent if it hears nothing within 6 s), and the phone plays that recording.
 Turn-based, about 2 s behind. No system-audio capture.
@@ -107,7 +138,7 @@ Turn-based, about 2 s behind. No system-audio capture.
 4. **Check:** from the phone, ask something VoiceOS answers out loud. Within about 2 s of it finishing, the phone plays the answer.
    Then stay silent after a command that VoiceOS answers without speaking: the phone gets nothing (the 6 s rule).
 
-## If something fails
+### If something fails
 | Symptom | Fix |
 |---|---|
 | Phone: mic button does nothing / permission error | You are on `http://`. Use the `https://…ts.net` address. |
@@ -123,35 +154,3 @@ Turn-based, about 2 s behind. No system-audio capture.
 
 Automated check (this laptop, no Mac needed): `node scripts/desk-e2e.mjs` (see the top of that file).
 
-## Desktop app (Windows): every monitor, no browser tab
-The PC side as its own app: it runs the OpenNotch server, shares the screen by itself (no Chrome picker), lists every
-monitor left to right, and the phone swipes between them (or taps 1 2 3). It lives in the tray. On the first start it asks
-whether to start with Windows (off unless you say yes; change it later in the tray menu: Start with Windows). The phone side is the same /desk page.
-
-1. Once, and after each update: `npm ci`, `node node_modules/electron/install.js` (Electron 44.9.1's program files, checked against its own checksums), `npm run app:build`.
-2. `npm run app`. The window shows the code; closing it keeps OpenNotch in the tray (Quit is in the tray menu).
-3. Phone: as in steps 3 and 5 below (`tailscale serve --bg --https=8443 3000`, then the :8443/desk link).
-
-Only the app's own window counts as the PC: it carries a key made new at each start (`OPENNOTCH_HOST_KEY`). While the app runs, /desk/host in a normal browser and scripts that call `/api/desk/session` or `/api/desk/jev` get 403. The app also refuses a server it didn't start.
-
-Jev runs inside the app, phone only (no Jev hotkey, windows or PC microphone); no separate Jev to start. On first start it copies your old Jev setup from %APPDATA%\jev-launcher (the originals stay). For the Claude brain, paste your Claude API key once on the PC page (Windows ties the old saved key to the old app, so it can't be copied). Settings and logs: %APPDATA%\opennotch (`OPENNOTCH_USER_DATA` for another folder, `OPENNOTCH_PORT` for another port).
-
-## PC + jev-launcher (instead of Mac + VoiceOS)
-The same phone and screen, but the PC runs jev-launcher: each clip goes to jev's local bridge, and jev's text answer comes
-back to the phone as a caption that the phone speaks. No BlackHole, no mic recording, no clip playback.
-
-1. In jev's config set `bridgeEnabled: true` and restart jev. It writes `%APPDATA%\jev-launcher\bridge.json`
-   (port + token, local only). Another place: set `JEV_BRIDGE_FILE=<path>` before starting the app.
-   Once, for the friendly voice: `npm run voice:get` (Kokoro v1.0, a free open-source voice model from k2-fsa/sherpa-onnx; 350 MB, checksum-checked; runs on the PC, nothing is sent anywhere). Without it the phone uses its own voice. `OPENNOTCH_VOICE=off` turns it off.
-2. `npm run demo` (serves http://127.0.0.1:3000), with `OPENNOTCH_DEV_NO_HOST_KEY=1` set: outside the desktop app the PC side is refused without it, and with it any program on the PC can act as the PC. Never set it on a server that anything forwards to.
-3. `tailscale serve --bg --https=8443 3000` (port 8443, so an existing `tailscale serve` on 443 keeps working; the phone opens `https://<pc>.<tailnet>.ts.net:8443/desk`). Never `tailscale funnel`. Anything else served under this name also receives the phone's pairing cookie: see "Stay paired".
-4. On the PC open **http://localhost:3000/desk/host?engine=jev**, press Start, share the screen.
-   **Check:** the page says "Jev ready". If it says "Jev isn't running", step 1 is not done.
-5. On the phone open `https://<pc-name>.<tailnet>.ts.net:8443/desk`, enter the code, hold the button and speak.
-   **Check:** the phone shows jev's answer as text, says it aloud in the friendly voice (after the first tap, tab in front), and shows "Done on your PC".
-
-The token never leaves the server: the browser only talks to `/api/desk/jev`, which only the PC itself may call.
-
-Clean up after the demo: `tailscale serve --https=8443 off` (only this one; `tailscale serve reset` would also remove other services on the PC), then set `bridgeEnabled` back to false in jev if you want the bridge off.
-
-Automated check with a fake jev (no real jev, no desktop): `npm run build && npm run desk:jev-test`.

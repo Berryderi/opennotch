@@ -1,5 +1,5 @@
-// The PC text the agent sees with each request (design: docs/superpowers/specs/2026-11-11-pc-agent-design.md,
-// "background snapshot"). One pure builder, so the real app and the eval's pretend PC send the very same words.
+// The PC text the agent sees with each request (the "background snapshot").
+// One pure builder, so the real app and the eval's pretend PC send the very same words.
 // It names the screens, the front window and its screen, which screen "the other screen" is when there are exactly
 // two, and the open windows by app and title. Never file names, screen text or anything inside a window: titles only.
 import type { WindowInfo } from "../control/helper";

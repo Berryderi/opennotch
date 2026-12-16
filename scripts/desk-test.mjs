@@ -141,7 +141,7 @@ await req("/api/desk/session", { method: "POST" });
 await stayPaired();
 console.log("ALL OK");
 
-// ---- Stay paired (#30, docs/notes/10-stay-paired-design.md section 11). Runs its OWN `next start` (the same build) on
+// ---- Stay paired: a phone pairs once and reconnects without a code. Runs its OWN `next start` (the same build) on
 // PAIR_PORT (default 3107) with a temporary DESK_DATA_DIR, so it can restart the server and read everything it logs.
 async function stayPaired() {
   const { spawn } = await import("node:child_process");

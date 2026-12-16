@@ -1,4 +1,4 @@
-// The PC agent's tool list (design: docs/superpowers/specs/2026-11-11-pc-agent-design.md). Pure data: names, what
+// The PC agent's tool list. Pure data: names, what
 // each does, its parameters as JSON Schema, and its risk class. The risk class is set here, in code, and decides
 // whether a call waits for "confirm"; it is never taken from the model.
 import { KNOWN_FOLDERS } from "./folders";

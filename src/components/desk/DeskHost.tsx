@@ -1016,7 +1016,7 @@ function DesktopKeyRow() {
 }
 
 /**
- * "Paired phones": every phone that paired once and reconnects without a code (docs/notes/10-stay-paired-design.md).
+ * "Paired phones": every phone that paired once and reconnects without a code.
  * Remove / Remove all take effect at once. Only the PC itself can see this list (the server refuses anyone else).
  */
 function PairedPhones() {

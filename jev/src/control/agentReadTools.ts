@@ -1,4 +1,4 @@
-// The PC agent's read tools, for real (design: docs/superpowers/specs/2026-11-11-pc-agent-design.md): system facts,
+// The PC agent's read tools, for real: system facts,
 // windows, the launcher's apps, file search, file contents and the front window's named things. One call shape for
 // the agent loop: (name, args) → { ok, text } or { ok: false, reason }, with the text cut to fit the local model.
 // Reads only. Nothing any tool reads, and none of the model's arguments, is ever logged: the tool's name, whether

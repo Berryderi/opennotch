@@ -1,4 +1,4 @@
-// The PC agent's loop (design: docs/superpowers/specs/2026-11-11-pc-agent-design.md): show the model the request,
+// The PC agent's loop: show the model the request,
 // take one tool call, check it, run it, show the result, repeat until it answers or a limit is hit. What may run
 // without asking is decided here from the tool list's risk class, never by the model: a permanent tool runs only after
 // confirm() said yes to that exact call.

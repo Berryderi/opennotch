@@ -1,4 +1,4 @@
-// The PC agent's read tools, the pure part (design: docs/superpowers/specs/2026-11-11-pc-agent-design.md): argument
+// The PC agent's read tools, the pure part: argument
 // checks against the tool list, which files may be read, and how what was read is worded for the local model, cut
 // to fit its context. The glue that asks Windows is src/control/agentReadTools.ts. Everything here is text for the
 // model only: none of it is ever logged.

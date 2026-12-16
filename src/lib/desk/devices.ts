@@ -1,4 +1,4 @@
-// Paired phones ("stay paired", docs/notes/10-stay-paired-design.md). A phone trades the 6-digit code once for a
+// Paired phones ("stay paired"). A phone trades the 6-digit code once for a
 // device token `<id>.<secret>` that the server sets as an HttpOnly cookie. Only sha256(secret) is kept here, and on
 // disk in `devices.json` when DESK_DATA_DIR is set (the desktop app sets it); without it, phones live in memory only.
 // Pure: the clock, the file system and the logger are injected, so tests can drive expiry and break the disk.

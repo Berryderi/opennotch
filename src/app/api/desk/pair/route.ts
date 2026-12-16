@@ -1,5 +1,5 @@
 // POST /api/desk/pair (phone, header x-desk-code, optional JSON {name}) -> {device: {id, name}, pcName} + the device cookie.
-// Trades the 6-digit code for a pairing that survives restarts (docs/notes/10-stay-paired-design.md). It is a code
+// Trades the 6-digit code for a pairing that survives restarts. It is a code
 // check, so the lockout applies unchanged. A code pairs one phone: the PC then shows a new one. The pairing belongs to
 // the Tailscale account that made it. 409 at MAX_DEVICES. The token is only in the Set-Cookie, never in the body.
 import { deviceCookie, fail, json, pcName, readBytes, requireCode, tailscaleLogin } from "@/lib/desk/http";

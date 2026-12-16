@@ -1,4 +1,4 @@
-// The PC agent's undoable tools, for real (design: docs/superpowers/specs/2026-11-11-pc-agent-design.md, phase 3):
+// The PC agent's undoable tools, for real:
 // open, switch, click, type, keys, scroll and window moves run as one step each through the voice session's own
 // Executor, so every guard that exists for spoken commands applies unchanged (risky clicks ask, typed text and keys
 // are checked, no admin windows, no password boxes, clicks bound to the scanned window). Volume, brightness and dark

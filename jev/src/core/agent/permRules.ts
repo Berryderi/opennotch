@@ -1,5 +1,5 @@
-// The PC agent's permanent tools, the pure part (design: docs/superpowers/specs/2026-11-11-pc-agent-design.md,
-// phase 4). The loop's confirm gate comes first: the owner sees the exact call and says "confirm". These rules are
+// The PC agent's permanent tools, the pure part.
+// The loop's confirm gate comes first: the owner sees the exact call and says "confirm". These rules are
 // the runner's own second layer behind it, so a confirm given too quickly still can't reach the things the design
 // says never: anything as administrator, security settings, passwords and saved credentials.
 //
