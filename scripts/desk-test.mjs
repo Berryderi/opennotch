@@ -1,5 +1,6 @@
 // Desk API test (contract: notes/briefs/desk-lock.md), against a running Next server:
-//   npm run build && npx next start -p 3101 -H 127.0.0.1   then   BASE_URL=http://localhost:3101 node scripts/desk-test.mjs
+//   npm run build && OPENNOTCH_DEV_NO_HOST_KEY=1 npx next start -p 3101 -H 127.0.0.1   then   BASE_URL=http://localhost:3101 node scripts/desk-test.mjs
+// (the variable lets a server without the desktop app's key treat this script as the PC)
 // Runs the wrong-code lockout LAST (it locks code checks for 60 s; a new session clears it).
 const base = process.env.BASE_URL ?? "http://localhost:3101";
 const assert = (cond, msg) => { if (!cond) throw new Error(`FAIL: ${msg}`); console.log(`ok - ${msg}`); };
@@ -157,7 +158,8 @@ async function stayPaired() {
   let logs = "";
   let server = null;
   const start = async (extraEnv = {}) => {
-    const env = { ...process.env, DESK_DATA_DIR: dir, ...extraEnv };
+    // These servers have no desktop app: the developer opt-in lets this script be "the PC", unless a step says otherwise.
+    const env = { ...process.env, DESK_DATA_DIR: dir, OPENNOTCH_DEV_NO_HOST_KEY: "1", ...extraEnv };
     if (!extraEnv.OPENNOTCH_HOST_KEY) delete env.OPENNOTCH_HOST_KEY;
     server = spawn(process.execPath, [nextBin, "start", "-p", String(port), "-H", "127.0.0.1"], { env, stdio: ["ignore", "pipe", "pipe"] });
     server.stdout.on("data", (d) => (logs += d));
@@ -525,6 +527,53 @@ async function stayPaired() {
     const mine = [];
     for (let i = 0; i < 12; i++) mine.push((await local("/api/desk/status", { headers: { "x-desk-code": guess, ...app } })).status);
     assert(mine.every((s) => s === 401), "the app window's wrong codes never count");
+
+    // 10. Fail closed: without the key nobody is the PC, unless the developer opt-in is on; with a key, only the key counts.
+    const noBridge = { JEV_BRIDGE_FILE: path.join(dir, "no-bridge.json") }; // never a real Jev
+    const pcOnly = [
+      ["POST", "/api/desk/session"],
+      ["GET", "/api/desk/devices"],
+      ["DELETE", "/api/desk/devices?all=1"],
+      ["GET", "/api/desk/jev"],
+      ["POST", "/api/desk/jev"],
+    ];
+    const pcSide = (headers = {}) => Promise.all(pcOnly.map(async ([method, p]) => {
+      const res = await fetch(`${pbase}${p}`, { method, headers });
+      return { status: res.status, error: (await res.json().catch(() => ({}))).error };
+    }));
+    const all403 = (answers) => answers.every((a) => a.status === 403);
+    const show = (answers) => answers.map((a) => a.status).join(",");
+    const warnings = (from) => logs.slice(from).split("desk.dev_no_host_key").length - 1;
+
+    await stop();
+    let from = logs.length;
+    await start({ ...noBridge, OPENNOTCH_DEV_NO_HOST_KEY: "" });
+    let got = await pcSide();
+    assert(all403(got), `no key, no opt-in -> session, devices and jev refuse this PC (${show(got)})`);
+    assert(got.every((a) => a.error === "The PC side only works inside the OpenNotch app (npm run app)."), "... and say the PC side only works inside the app");
+    got = await pcSide({ "x-opennotch-host": "anything" });
+    assert(all403(got), `no key, no opt-in, a made-up key header -> 403 (${show(got)})`);
+    assert(warnings(from) === 0, "no opt-in -> no dev warning in the log");
+
+    for (const optIn of ["", "1"]) {
+      const label = optIn ? "key + opt-in" : "key";
+      await stop();
+      await start({ ...noBridge, OPENNOTCH_HOST_KEY: key, OPENNOTCH_DEV_NO_HOST_KEY: optIn });
+      got = await pcSide();
+      assert(all403(got), `${label}, request without it -> 403 (${show(got)})`);
+      got = await pcSide({ "x-opennotch-host": "wrong" });
+      assert(all403(got), `${label}, request with a wrong key -> 403 (${show(got)})`);
+      got = await pcSide(app);
+      assert(got.every((a) => a.status !== 403) && got[0].status === 200 && got[1].status === 200, `${label}, request with the right key -> allowed (${show(got)})`);
+    }
+
+    await stop();
+    from = logs.length;
+    await start(noBridge);
+    got = await pcSide();
+    assert(got.every((a) => a.status !== 403) && got[0].status === 200 && got[1].status === 200, `no key, opt-in -> as before, this PC is the PC (${show(got)})`);
+    await pcSide();
+    assert(warnings(from) === 1, "opt-in -> the dev warning is logged once");
   } finally {
     await stop();
   }

@@ -3,7 +3,7 @@
 // DELETE /api/desk/devices?id=<id>  -> {ok}            remove one phone (404: no such phone)
 // DELETE /api/desk/devices?all=1    -> {ok, removed}   remove every phone
 // A removal takes effect at once: the phone's waiting long-polls end and its next request gets 401 "removed".
-import { fail, fromThisMac, json } from "@/lib/desk/http";
+import { fail, json, refuseUnlessThisMac } from "@/lib/desk/http";
 import { deviceRegistry } from "@/lib/desk/devices";
 import { ONLINE_MS, wakeEveryone } from "@/lib/desk/store";
 import type { DeskDevice } from "@/lib/desk/client";
@@ -16,7 +16,8 @@ const NOT_PC = "Only the PC itself can manage paired phones.";
 const NOT_SAVED = "Couldn't save. Removed for now, but it may come back after a restart (devices.json can't be written). It's saved as soon as the disk works again.";
 
 export function GET(request: Request) {
-  if (!fromThisMac(request)) return fail(403, NOT_PC);
+  const refused = refuseUnlessThisMac(request, NOT_PC);
+  if (refused) return refused;
   const registry = deviceRegistry();
   const now = Date.now();
   const devices: DeskDevice[] = registry.list().map((d) => ({ ...d, online: registry.isPolling(d.id) || now - registry.lastActive(d.id) < ONLINE_MS }));
@@ -24,7 +25,8 @@ export function GET(request: Request) {
 }
 
 export function DELETE(request: Request) {
-  if (!fromThisMac(request)) return fail(403, NOT_PC);
+  const refused = refuseUnlessThisMac(request, NOT_PC);
+  if (refused) return refused;
   const params = new URL(request.url).searchParams;
   const registry = deviceRegistry();
   if (params.get("all") === "1") {

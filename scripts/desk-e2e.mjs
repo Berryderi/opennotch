@@ -7,7 +7,8 @@
 //
 // Needs Playwright installed locally, NOT committed (it is deliberately not in package.json):
 //   npm i --no-save playwright
-//   npm run build && npx next start -p 3104 -H 127.0.0.1      # or npm run dev -- -p 3104
+//   npm run build && OPENNOTCH_DEV_NO_HOST_KEY=1 npx next start -p 3104 -H 127.0.0.1      # or npm run dev -- -p 3104
+//   (without the desktop app, the PC page only works with that variable set)
 //   BASE_URL=http://localhost:3104 CHROME_PATH=/usr/bin/google-chrome node scripts/desk-e2e.mjs
 // (Or PLAYWRIGHT_MODULE=/path/to/node_modules/playwright to use a copy installed elsewhere.)
 //

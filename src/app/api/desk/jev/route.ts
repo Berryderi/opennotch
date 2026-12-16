@@ -4,7 +4,7 @@
 // phone (#29); expect = the exact question on the card, which jev checks is still the open one before it acts.
 // GET  /api/desk/jev (host only) -> jev's /v1/health, so the host page can show "jev connected".
 // The bridge token is read from the bridge file on the server and sent only to 127.0.0.1: it never reaches the browser.
-import { fail, fromThisMac, json, readBytes } from "@/lib/desk/http";
+import { fail, json, readBytes, refuseUnlessThisMac } from "@/lib/desk/http";
 import { isTapAnswer, MAX_EXPECT_CHARS } from "@/lib/desk/jev";
 import { readBridge } from "@/lib/desk/jevBridge";
 import type { Bridge } from "@/lib/desk/jevBridge";
@@ -48,7 +48,8 @@ async function callBridge(path: string, init: { method: string; body?: Uint8Arra
 }
 
 export async function POST(request: Request) {
-  if (!fromThisMac(request)) return fail(403, NOT_HOST);
+  const refused = refuseUnlessThisMac(request, NOT_HOST);
+  if (refused) return refused;
   if ((request.headers.get("content-type") ?? "").startsWith("application/json")) {
     const tap = await readBytes(request, MAX_TAP_BYTES, "application/json");
     if (tap instanceof Response) return tap;
@@ -72,6 +73,7 @@ export async function POST(request: Request) {
 }
 
 export async function GET(request: Request) {
-  if (!fromThisMac(request)) return fail(403, NOT_HOST);
+  const refused = refuseUnlessThisMac(request, NOT_HOST);
+  if (refused) return refused;
   return callBridge("/v1/health", { method: "GET", timeoutMs: HEALTH_TIMEOUT_MS });
 }

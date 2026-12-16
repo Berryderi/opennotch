@@ -138,6 +138,16 @@ export function fromThisMac(request: Request): boolean {
   return hasHostKey(request) && isLocal(request);
 }
 
+const PC_SIDE_OFF = "The PC side only works inside the OpenNotch app (npm run app).";
+/** For a PC-only route: null when the request is from the PC, else the 403 (`message`, or why nothing can be the PC here). */
+export function refuseUnlessThisMac(request: Request, message: string): Response | null {
+  if (fromThisMac(request)) return null;
+  return fail(403, !process.env.OPENNOTCH_HOST_KEY && !devNoHostKey() ? PC_SIDE_OFF : message);
+}
+
+/** Developer opt-in for running the PC side outside the app. Only looked at when no host key is set. */
+const devNoHostKey = () => process.env.OPENNOTCH_DEV_NO_HOST_KEY === "1";
+
 /** Where a code or token came from, for the lockout (see CodeFrom in ./store). */
 export const codeSource = (request: Request): CodeFrom => (fromThisMac(request) ? "app" : isLocal(request) ? "pc" : "away");
 
@@ -150,12 +160,13 @@ function isLocal(request: Request): boolean {
 /**
  * The desktop app makes a new random key at each start, gives it to this server (OPENNOTCH_HOST_KEY) and adds it to its
  * own window's requests (desktop/main.cjs). So another program or Windows account on the PC can't start a session or
- * command Jev: being on this computer is not enough. Without the variable (npm run demo, a plain browser): not checked.
+ * command Jev: being on this computer is not enough. Without the variable (npm start, npm run demo, npm run dev) nobody
+ * is the PC, unless a developer set OPENNOTCH_DEV_NO_HOST_KEY=1.
  */
 const HOST_KEY_HEADER = "x-opennotch-host";
 function hasHostKey(request: Request): boolean {
   const want = process.env.OPENNOTCH_HOST_KEY;
-  if (!want) return true;
+  if (!want) return devNoHostKey();
   const digest = (s: string) => createHash("sha256").update(s).digest();
   return timingSafeEqual(digest(request.headers.get(HOST_KEY_HEADER) ?? ""), digest(want));
 }

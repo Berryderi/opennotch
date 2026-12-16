@@ -1,6 +1,6 @@
 // POST /api/desk/screens (host, the computer itself, needs the code) {screens: [{label, width, height}, ...]} -> {screens, screen}
 // The desktop app's monitors, left to right. The phone shows one at a time (GET /api/desk/status: screens, screen).
-import { fail, fromThisMac, json, readBytes, requireAuth } from "@/lib/desk/http";
+import { fail, json, readBytes, refuseUnlessThisMac, requireAuth } from "@/lib/desk/http";
 import { cleanScreens } from "@/lib/desk/screens";
 import { desk, seen, setScreens } from "@/lib/desk/store";
 
@@ -12,7 +12,8 @@ const MAX_BODY_BYTES = 4 * 1024;
 export async function POST(request: Request) {
   const auth = requireAuth(request);
   if (auth instanceof Response) return auth;
-  if (!fromThisMac(request)) return fail(403, "Only the computer itself can say which monitors it has.");
+  const notPc = refuseUnlessThisMac(request, "Only the computer itself can say which monitors it has.");
+  if (notPc) return notPc;
   seen("host");
   const body = await readBytes(request, MAX_BODY_BYTES, "application/json");
   if (body instanceof Response) return body;
