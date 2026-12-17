@@ -9,10 +9,10 @@
 Press **Ctrl+Alt+Space**, type what you want open in plain words, press **Enter**.
 
 ```
-chrome on my school account, rocket league, and claude
+chrome on my work account, rocket league, and claude
 ```
 
-opens Chrome in the school profile, Rocket League (through Epic) and the Claude desktop app.
+opens Chrome in the work profile, Rocket League (through Epic) and the Claude desktop app.
 
 It works on **Windows 11** and **Ubuntu 24.04** (GNOME), and it opens whatever is installed on the
 device it runs on: nothing about particular apps is built in. It finds them by scanning the device:
@@ -120,22 +120,22 @@ launcher remembers it, and that phrase opens instantly next time without matchin
 the matching model does not know that "the car soccer game" is Rocket League, but after you pick it
 once, the launcher does.
 
-Websites open in the profile you name ("gmail on school"), else the site's default profile, else you
+Websites open in the profile you name ("gmail on work"), else the site's default profile, else you
 pick one of your personal profiles each time.
 
-**Pages** ("my applied geometry brightspace on my school account") come from each Chrome profile's
+**Pages** ("my sprint board on my work account") come from each Chrome profile's
 bookmarks and history: pages from the last 90 days that you opened at least twice or typed into the
 address bar, newest and most used first, up to 50 per profile. Sign-in, error and search-result pages
 are left out. A page opens in a new tab of the profile it was found in, or the one you name; if you
 name a profile that never opened the page, it asks first. New pages appear within 15 minutes of
 opening the bar, or at once with Tray → Refresh.
 
-**Related words.** Page titles often leave out the site's name: Brightspace calls a course page
-"Homepage - COURSE-BRAVO-…-Global Business…", and the matching model does not know that Brightspace
-is `mvsb.learn-example.ca/d2l`. When you confirm or pick a page, the launcher also learns the words of your phrase that the title does not explain: pick the
-business course once for "my business brightspace" and it learns **brightspace** → that site. From
-then on, any phrase with "brightspace" only looks at that site's pages, so "english brightspace" or
-"placement brightspace" go straight to the right course. Chips narrowed this way show **learned**; focus
+**Related words.** Page titles often leave out the site's name: A project tool calls a board page
+"Overview - PRJ-4821-Q3 Roadmap…", and the matching model does not know that "tracker"
+is `tracker.example.com`. When you confirm or pick a page, the launcher also learns the words of your phrase that the title does not explain: pick the
+roadmap board once for "my roadmap tracker" and it learns **tracker** → that site. From
+then on, any phrase with "tracker" only looks at that site's pages, so "billing tracker" or
+"hiring tracker" go straight to the right board. Chips narrowed this way show **learned**; focus
 one to see the word and its site, and press **Delete** to forget it. Learned words live in
 `words.json` next to `config.json`; Tray → Forget all corrections clears them too.
 
@@ -302,7 +302,7 @@ with nothing personal in it; add what you want.
 | Field | What it is |
 |---|---|
 | `hotkey` | Windows only: Electron accelerator, default `Control+Alt+Space` (restart after changing). On Ubuntu change it in Settings > Keyboard |
-| `chromeProfiles` | Profile folder, display name or Workspace domain → nicknames, e.g. `"mvsb.ca": ["school"]` or `"Profile 5": ["school"]`. Chrome names the same profile differently per device ("mvsb.ca" on Windows, "Your Chrome" on Ubuntu), so a domain key works on both when only one profile has that domain |
+| `chromeProfiles` | Profile folder, display name or Workspace domain → nicknames, e.g. `"example.com": ["work"]` or `"Profile 5": ["work"]`. Chrome names the same profile differently per device ("example.com" on Windows, "Your Chrome" on Ubuntu), so a domain key works on both when only one profile has that domain |
 | `personalProfiles` | Profiles (folder, display name or nickname) offered when a website names none; empty = all profiles |
 | `websites` | `{ name, url, defaultProfile? }`; URLs must start with `http(s)://`; `defaultProfile` may be a nickname |
 | `folders` | `{ name, path }`; `shell:` names, `%VARS%`, `$VARS` and `~` work |
@@ -372,7 +372,7 @@ what was sent.
 
 `npm run eval -- --judge local` runs the labelled phrasings in `eval/cases.json` with this device's
 real catalog (no memory). Cases that name apps not installed on the device, or a Chrome profile it has
-no nickname or folder for (cases say `"school"`), are skipped and counted. The cases come from the
+no nickname or folder for (the cases name one such nickname), are skipped and counted. The cases come from the
 Windows PC (about 425 catalog entries, 150 of them pages); on the Ubuntu laptop (213 entries, 140 pages)
 18 of them apply:
 
@@ -383,7 +383,7 @@ Windows PC (about 425 catalog entries, 150 of them pages); on the Ubuntu laptop 
 | 2026-09-26 | on-device (`--judge local`), Windows | 36/45 (80.0%) | 27/27 (100%) | 66 / 217 ms |
 | 2026-09-26 | on-device, Ubuntu 24.04 (WSL) | 36/45 (80.0%) | 27/27 (100%) | 13 / 29 ms |
 | 2026-09-28 | on-device, Ubuntu laptop, before the fixes below | 8/18 | 6/6 | 13 ms |
-| 2026-09-28 | on-device, Ubuntu laptop, `"mvsb.ca": ["school"]` + retry without an unknown word | 13/18 | 8/8 | 13 ms |
+| 2026-09-28 | on-device, Ubuntu laptop, `"example.com": ["work"]` + retry without an unknown word | 13/18 | 8/8 | 13 ms |
 
 Three more sets of short phrases, each run once on the finished matcher (`eval/cases.json` above
 shaped it; these did not, except where noted):
@@ -400,15 +400,15 @@ to ship on-device matching anyway ("Ship private now", 2026-09-26) and rely on l
 
 Inside the running app on Windows a request takes about 50–60 ms (p95 about 100–150 ms). Misses need
 knowledge a small model lacks ("the car soccer game" is Rocket League, "alarm" is the Clock app,
-"brightspace" is the school's D2L site before you teach it). An unsure chip is taught by one pick. When
-a phrase finds nothing but one of its words is spelled like nothing on the device ("english
-brightspace"), the rest is matched and offered unsure, so that one pick can teach the word. A phrase
+"tracker" is your project site before you teach it). An unsure chip is taught by one pick. When
+a phrase finds nothing but one of its words is spelled like nothing on the device ("billing
+tracker"), the rest is matched and offered unsure, so that one pick can teach the word. A phrase
 that still finds nothing shows no chip, because a floor rejects gibberish ("asdfqwerty"); for those,
 add a preset in `config.json` (`"alarm": ["Clock"]`).
 
-A pick does not teach a word that already names an app, website, folder or profile ("docs", "class"),
+A pick does not teach a word that already names an app, website, folder or profile ("docs", "work"),
 or a one-letter typo of a filler or profile word ("acount"): on the laptop, one confirmed wrong pick
-had taught "docs" and "school" as words for the Google Account page.
+had taught "docs" and the profile's nickname as words for the Google Account page.
 
 ### Speech model (2026-11-12, Andrei's own recordings, 46 phrases)
 
