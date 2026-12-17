@@ -408,7 +408,7 @@ add a preset in `config.json` (`"alarm": ["Clock"]`).
 
 A pick does not teach a word that already names an app, website, folder or profile ("docs", "work"),
 or a one-letter typo of a filler or profile word ("acount"): on the laptop, one confirmed wrong pick
-had taught "docs" and "work" as words for the Google Account page.
+had taught "docs" and the profile's nickname as words for the Google Account page.
 
 ### Speech model (2026-11-12, Andrei's own recordings, 46 phrases)
 
