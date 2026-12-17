@@ -4,7 +4,7 @@ OpenNotch lets a phone see and control a Windows PC, so security reports matter 
 
 ## How to report
 
-Report it privately on GitHub: open the **Security** tab of this repository and choose **Report a vulnerability**.
+Report it privately on GitHub: open the **Security** tab of this repository and choose **Report a vulnerability**. If that option is missing, open an issue asking for a private way to report it. Don't put any details of the vulnerability in the issue.
 
 Please don't open a public issue, pull request or discussion for a vulnerability.
 
@@ -26,7 +26,7 @@ Only the latest `main`. There are no maintained releases.
 - Controlling the PC, or seeing its screen, without pairing
 - Getting around the 6-digit code, the lockout or a paired phone's removal
 - Passing as "the PC" without being the app's own window
-- Reaching the server from outside `127.0.0.1` in the default setup
+- Direct access to the server through a non-loopback network interface in the default setup, or unintended access through the documented Tailscale Serve setup
 - Making an action that should ask for confirmation run without asking, including through text in a file, a web page or a window
 - Reading the saved Claude API key
 - Data being sent somewhere the README doesn't say it goes

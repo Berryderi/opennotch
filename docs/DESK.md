@@ -21,18 +21,29 @@ The app runs the OpenNotch server, shares the screen by itself, lists every moni
    ```
    tailscale serve --bg --https=8443 3000
    ```
-   Port 8443, so an existing `tailscale serve` on 443 keeps working. Never use `tailscale funnel` or a public tunnel. To turn it off: `tailscale serve --https=8443 off`.
-5. **Check** that only the app can start a session. From the phone's browser or another device on your tailnet:
+   Use port 8443. Before you go on, run `tailscale serve status` and check that nothing else is served under this PC's Tailscale name, on port 443 or any other port. Never use `tailscale funnel` or a public tunnel.
+   This forwarding stays on after you quit OpenNotch and after Windows restarts. If another program starts using port 3000, it becomes reachable through it. Check what is served with `tailscale serve status`. Turn this one off with `tailscale serve --https=8443 off` when you stop using OpenNotch.
+5. Check that the session endpoint refuses a request that doesn't carry the desktop app's key. Run it in a terminal on **another device on your tailnet**. A phone browser can't do this. Replace the example hostname with the one `tailscale serve status` shows.
+
+   Windows PowerShell:
+
    ```
-   curl -s -o /dev/null -w '%{http_code}\n' -X POST https://<pc-name>.<tailnet>.ts.net:8443/api/desk/session
+   curl.exe -sS -o NUL -w "%{http_code}\n" -X POST "https://example-pc.example-tailnet.ts.net:8443/api/desk/session"
    ```
-   It must print `403`. If it prints `200`, stop and don't use the phone.
+
+   macOS or Linux:
+
+   ```
+   curl -sS -o /dev/null -w '%{http_code}\n' -X POST 'https://example-pc.example-tailnet.ts.net:8443/api/desk/session'
+   ```
+
+   Continue only if it prints `403`. For anything else, including an error, run `tailscale serve --https=8443 off` and find out why before you pair a phone. This is a basic check, not a complete security test.
 6. On the phone open `https://<pc-name>.<tailnet>.ts.net:8443/desk` and type the code. Tap the big button once, allow the microphone, then hold it and talk.
 
 ### Good to know
-- Only the app's own window counts as the PC: it carries a key made new at each start (`OPENNOTCH_HOST_KEY`). `/desk/host` in a normal browser, and scripts that call `/api/desk/session` or `/api/desk/jev`, get 403. The app also refuses a server it didn't start.
+- PC-side requests need a random key made at each app start (`OPENNOTCH_HOST_KEY`), which the app's own window sends. `/desk/host` in a normal browser, and scripts that call `/api/desk/session` or `/api/desk/jev`, get 403. The app also refuses a server it didn't start. A process that gets hold of the key could act as the PC.
 - Settings and logs are in `%APPDATA%\opennotch`. `OPENNOTCH_USER_DATA` picks another folder, `OPENNOTCH_PORT` another port.
-- For a friendlier spoken voice, once: `npm run voice:get` (Kokoro v1.0, about 350 MB, checksum-checked, runs on the PC). Without it the phone uses its own voice. `OPENNOTCH_VOICE=off` turns it off.
+- For a friendlier spoken voice, once: `npm run voice:get` (Kokoro v1.0, about 350 MB, checksum-checked, runs on the PC). Without it, the phone uses its browser's speech synthesis. Depending on the phone and the voice, the reply text may be processed by an online speech service. `OPENNOTCH_VOICE=off` turns it off.
 
 ## Stay paired (no code after the first time)
 
@@ -40,6 +51,7 @@ The app runs the OpenNotch server, shares the screen by itself, lists every moni
 - **A code pairs one phone.** As soon as it does, the PC shows a new code for the next one.
 - **A pairing belongs to the Tailscale account that made it.** The same cookie from another account is refused. A tagged device has no account: its pairing works only with no account, so it is not tied to that one device.
 - **Don't serve other apps under this PC's name** (for example on another `tailscale serve` port). Browsers send the pairing cookie to every port of the same name, so a program behind another port can read it and act as your phone. The account check does not stop a program running on this PC.
+- If you lose a phone, first remove it from your Tailscale account (admin console), then remove it here.
 - The PC page lists **Paired phones** (name, paired on, last seen, online) with **Remove** and **Remove all**: the phone is refused at once. On the phone, **Disconnect** stops it (the pairing stays) and **Forget this PC** unpairs it.
 - Pairings are kept in `devices.json` in the app's data folder. It holds no tokens: their hashes, plus each phone's name, dates and Tailscale login in plain text. It is protected by the Windows per-user permissions of that folder. At most 10 phones; a phone unused for 90 days must pair again.
 - After a phone pairs, the PC page says "New phone paired: <name>. Remove it if that wasn't you." for 5 minutes.
@@ -57,7 +69,7 @@ The table is in [TRY-IT.md](TRY-IT.md#if-something-fails).
 
 ## Developing without the app
 
-The PC side is refused outside the desktop app. To use it from `npm run demo`, `npm start` or `npm run dev` while developing, set `OPENNOTCH_DEV_NO_HOST_KEY=1`. Then any program on that computer can act as the PC, so never set it on a server that anything forwards to.
+The PC side is refused outside the desktop app. To use it from `npm run demo`, `npm start` or `npm run dev` while developing, set `OPENNOTCH_DEV_NO_HOST_KEY=1`. Then any program on that computer can act as the PC, so never set it on a server that anything forwards to. Use a separate terminal for it and close that terminal afterwards.
 
 Tests: `npm run desk:test` needs a server you start yourself (the commands are at the top of `scripts/desk-test.mjs`). `npm run build && npm run desk:jev-test` starts its own, with a fake Jev.
 
@@ -65,92 +77,4 @@ Tests: `npm run desk:test` needs a server you start yourself (the commands are a
 
 ## Old Mac version (retired)
 
-OpenNotch started at a hackathon as a Mac project that played the phone's voice into VoiceOS. **The Windows app above replaced it.** This runbook is kept for reference only: it is not maintained and has not been kept working. You don't need any of it for the Windows app.
-
-### 1. The gate: can VoiceOS hear the Mac's own speaker? (2 min, do this first)
-1. In VoiceOS, turn on hands-free listening (Hands-Free mode).
-2. In Terminal: `say "open the calculator"`
-3. **Check:** Calculator opens. → Use plan A (step 6 is skipped).
-   VoiceOS ignores it (echo cancellation removes the Mac's own sound) → use plan B (step 6).
-
-### 2. The web app on the Mac
-```bash
-OPENNOTCH_DEV_NO_HOST_KEY=1 npm run demo   # builds, then serves http://127.0.0.1:3000 (local only). Outside the desktop app the PC side needs this variable, and then any program on the Mac can act as the PC. Never set it on a server that anything forwards to.
-```
-**Check:** http://localhost:3000/desk/host opens in Chrome on the Mac.
-
-### 3. Tailscale on the Mac and the phone (same tailnet)
-1. Install Tailscale on the Mac (tailscale.com/download, or the Mac App Store) and on the phone (App Store / Play Store).
-   Sign in to the **same** account on both.
-2. Tailnet admin console (login.tailscale.com/admin/dns): **MagicDNS** on, **HTTPS Certificates** on.
-   Both are on by default for new tailnets. The phone's mic only works over HTTPS, so this is required.
-3. On the Mac:
-   ```bash
-   tailscale serve --bg 3000     # https://<mac-name>.<tailnet>.ts.net -> 127.0.0.1:3000, tailnet only
-   tailscale serve status        # shows the https URL
-   ```
-   Never use `tailscale funnel`: it would put your screen on the public internet.
-   To turn it off after the demo: `tailscale serve reset`.
-4. **Check:** on the phone (Wi-Fi or cellular, Tailscale connected), open `https://<mac-name>.<tailnet>.ts.net/desk`: the pair screen loads with a padlock.
-
-### 4. Security check: only the Mac itself can start a session (1 min, required)
-From the phone's browser or any other tailnet device, this must be refused:
-```bash
-curl -s -o /dev/null -w '%{http_code}\n' -X POST https://<mac-name>.<tailnet>.ts.net/api/desk/session   # expect 403
-curl -s -o /dev/null -w '%{http_code}\n' -X POST http://localhost:3000/api/desk/session                   # on the Mac: expect 200
-```
-If the first one returns 200, `tailscale serve` is presenting the request as local: stop and tell the team before the demo
-(anyone on the tailnet could take over the pairing).
-
-### 5. Share the screen from Chrome on the Mac
-1. System Settings → Privacy & Security → **Screen & System Audio Recording** (older macOS: Screen Recording) → turn on
-   **Google Chrome**. macOS asks to quit and reopen Chrome: do it.
-2. Open **http://localhost:3000/desk/host** (localhost, not the ts.net address: only the Mac may create the session).
-3. Click Start, choose **Entire Screen**.
-4. **Check:** the page shows a 6-digit code and an fps above 0.
-5. On the phone open `https://<mac-name>.<tailnet>.ts.net/desk` (type it; the link the host page shows may say localhost,
-   which the phone cannot open), enter the code. **Only once:** the phone is now paired with this computer.
-6. **Check:** the phone shows "Connected to <computer name>" and the Mac's screen moving.
-
-### 6. Plan B only: a virtual mic (BlackHole) when step 1 failed
-BlackHole 2ch (Existential Audio, open source, free). **It needs a Mac restart after installing**: budget 5 minutes.
-1. `brew install --cask blackhole-2ch` (or the installer from github.com/ExistentialAudio/BlackHole), then restart the Mac.
-2. VoiceOS settings → microphone/input = **BlackHole 2ch**.
-3. **Check:** `say -a "BlackHole 2ch" "open the calculator"` opens Calculator (you hear nothing: the sound goes straight to VoiceOS).
-4. On `/desk/host`, set the output device to **BlackHole 2ch**. If the dropdown shows no names, allow the microphone prompt
-   once (Chrome only lists device names after that) and reload.
-5. Undo after the demo: VoiceOS input back to the real mic.
-
-### 7. End-to-end check (the demo itself)
-1. Phone: hold **Talk**, say "open the calculator", release.
-2. **Check:** the Mac plays the clip (plan A: out loud; plan B: silently), VoiceOS opens Calculator, the phone's live view
-   shows it, and the phone says "Mac heard you".
-
-### 8. The reply: the phone hears VoiceOS answer
-After a clip plays, the host page records the Mac's microphone (it hears VoiceOS speaking through the speakers) until
-1.5 s of silence (at most 15 s; nothing is sent if it hears nothing within 6 s), and the phone plays that recording.
-Turn-based, about 2 s behind. No system-audio capture.
-1. On `/desk/host`, allow Chrome's **microphone** prompt (the first time a clip plays, or when you press Start).
-2. Mac sound: speakers on, volume up, so the built-in mic hears VoiceOS. Quiet room: background noise keeps the
-   recording going until the 15 s cap.
-3. **Plan B note:** only VoiceOS's input is BlackHole. The Mac's **system** input (System Settings → Sound → Input) must stay
-   the built-in microphone, or the host page records BlackHole instead of VoiceOS's voice.
-4. **Check:** from the phone, ask something VoiceOS answers out loud. Within about 2 s of it finishing, the phone plays the answer.
-   Then stay silent after a command that VoiceOS answers without speaking: the phone gets nothing (the 6 s rule).
-
-### If something fails
-| Symptom | Fix |
-|---|---|
-| Phone: mic button does nothing / permission error | You are on `http://`. Use the `https://…ts.net` address. |
-| Phone: back to the pair screen, "removed on your PC" | The phone was removed in Paired phones. Enter the current code to pair again. |
-| Phone: back to the pair screen after a restart | Pairings were memory-only (no `DESK_DATA_DIR`), the phone's site data was cleared, or the address changed. Pair once more. |
-| Phone: "Reconnecting…" that never ends | The computer is off or OpenNotch isn't running; the phone keeps trying (every 2 s, slowing to 30 s). |
-| `tailscale serve` prints a login.tailscale.com link and waits | HTTPS certificates are off: open the link and enable them. |
-| Host: black or frozen frames | Chrome lacks Screen Recording permission, or sharing stopped: grant it, reopen Chrome, Start again. |
-| VoiceOS hears the clip but does nothing | Speak a command VoiceOS already handles from the Mac's own mic; check Hands-Free is on. |
-| Plan B: no sound reaches VoiceOS | Output on `/desk/host` and VoiceOS input must both be BlackHole 2ch. |
-| Phone never plays an answer | Host page lacks mic permission, the volume is too low, or (plan B) the system input is BlackHole. |
-| The answer runs on for 15 s | Background noise: the host never hears 1.5 s of silence. Quieter room, or move the Mac away from the noise. |
-
-Automated check (this laptop, no Mac needed): `node scripts/desk-e2e.mjs` (see the top of that file).
-
+OpenNotch began as a Mac hackathon prototype that used VoiceOS and BlackHole. That version is retired and unsupported. Its development setup turned off the protections that remote access needs, so don't expose it through Tailscale or any other proxy. The setup steps are not kept here.

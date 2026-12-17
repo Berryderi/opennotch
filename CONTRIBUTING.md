@@ -37,7 +37,7 @@ OPENNOTCH_DEV_NO_HOST_KEY=1 npx next start -p 3101 -H 127.0.0.1
 $env:OPENNOTCH_DEV_NO_HOST_KEY = "1"; npx next start -p 3101 -H 127.0.0.1
 ```
 
-The variable lets the test script act as the PC. Without it the PC-only routes answer 403. Use it only for a server like this one, on your own machine.
+The variable lets the test script act as the PC. Without it the PC-only routes answer 403. Use it only for a server like this one, on your own machine. Use a separate test terminal for it, close that terminal when you are done, and never forward that port (`tailscale serve`, a tunnel or a port mapping).
 
 and in a second terminal:
 
