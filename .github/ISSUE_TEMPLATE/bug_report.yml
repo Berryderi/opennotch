@@ -1,0 +1,69 @@
+name: Bug report
+description: Something didn't work, or a README step failed
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting this. If it is a security problem, don't use this form. Report it privately at https://github.com/Berryderi/opennotch/security/advisories/new
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      description: Press Win+R, type `winver`, and copy the version.
+      placeholder: Windows 11, version 24H2
+    validations:
+      required: true
+  - type: input
+    id: node
+    attributes:
+      label: Node version
+      description: The output of `node -v`.
+      placeholder: v22.18.0
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: OpenNotch commit
+      description: The output of `git rev-parse --short HEAD`, run in the repo folder.
+      placeholder: a1b2c3d
+    validations:
+      required: true
+  - type: dropdown
+    id: model
+    attributes:
+      label: Which model were you using?
+      options:
+        - Local model in Ollama
+        - Claude (API key saved)
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: ollama-model
+    attributes:
+      label: Ollama model
+      description: Only if you used a local model. Which one?
+      placeholder: qwen3:8b
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: Which README step failed, or what went wrong?
+      description: OpenNotch shows your whole screen. If you add a screenshot, check that it doesn't show private windows, file names, your Tailscale name or the 6-digit code.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or error text
+      description: |
+        The log is `server.log` in `%APPDATA%\opennotch`.
+        **Before you paste, remove:** Claude API keys, your Tailscale names (`*.ts.net`), the 6-digit code, and personal paths such as your user name.
+      render: text
