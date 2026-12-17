@@ -160,7 +160,7 @@ local AI on and Ollama not answering on port 11434, it first starts the installe
 | Say | Does |
 |---|---|
 | "open chrome", "open spotify and discord" | Opens what the launcher bar would open (same matcher, same memory). If it is already open, its window comes to the front instead |
-| "open my english essay", "open the budget spreadsheet", "open my projects folder" | Finds files and folders by name (Windows Search) and opens one with its default app |
+| "open my notes file", "open the budget spreadsheet", "open my projects folder" | Finds files and folders by name (Windows Search) and opens one with its default app |
 | (when it is not sure) "two" | Picks from the numbered choices it lists ("Which one? 1 Notepad, 2 Notepad++"); the pick is remembered for those words |
 | "save this file", "save it" | Presses Ctrl+S |
 | "open notepad on screen two", "screen one, open youtube", "open spotify on the left screen" | Opens it and moves its window to that screen |

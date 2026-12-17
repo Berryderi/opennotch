@@ -2,7 +2,7 @@
 
 Talk to your phone. Your Windows PC does it. You watch the PC's screen live on the phone.
 
-You open a web page on your phone, hold a button and say something like "open the calculator" or "find my history essay". An assistant on your PC, called Jev, does it. The answer comes back to your phone as text and speech.
+You open a web page on your phone, hold a button and say something like "open the calculator" or "find my notes file". An assistant on your PC, called Jev, does it. The answer comes back to your phone as text and speech.
 
 ## Who it's for
 
