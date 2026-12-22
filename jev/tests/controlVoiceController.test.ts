@@ -964,7 +964,7 @@ describe("the PC agent (setting on)", () => {
     const r = rig({ brain: { status: { ok: false, reason: "unreachable" } }, agent: { turns: [answer("x")] } });
     await r.start();
     await r.say(QUESTION);
-    expect(r.overlays[0]!.pill()).toBe("I didn't understand that");
+    expect(r.overlays[0]!.pill()).toContain("the PC's AI isn't running");
     expect(r.agentCalls.next).toBe(0);
   });
 
