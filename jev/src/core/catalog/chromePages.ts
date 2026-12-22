@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { copyFile, readFile, rm } from "node:fs/promises";
+import { copyFile, readdir, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -52,6 +52,28 @@ export interface Page {
   score: number;
 }
 
+const COPY_PREFIX = "jev-launcher-history-";
+/** A copy's whole name, and the files SQLite may put beside it. */
+const COPY_NAME = new RegExp(`^${COPY_PREFIX}[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.db(-journal|-wal|-shm)?$`);
+/** The copies being read right now. */
+const reading = new Set<string>();
+
+/**
+ * Deletes copies an earlier run left behind (quit or crashed mid-read, or the delete failed): each is a whole browsing
+ * history. One that can't be deleted is left for next time; only the error's code is logged.
+ */
+async function removeStaleCopies(tmpDir: string, log: Logger): Promise<void> {
+  try {
+    for (const entry of await readdir(tmpDir, { withFileTypes: true })) {
+      const file = path.join(tmpDir, entry.name);
+      if (!entry.isFile() || !COPY_NAME.test(entry.name) || reading.has(file.replace(/-(journal|wal|shm)$/, ""))) continue;
+      await rm(file, { force: true }).catch((err: NodeJS.ErrnoException) => log.warn("chrome_history_copy_left", { code: err.code }));
+    }
+  } catch (err) {
+    log.warn("chrome_history_sweep_failed", { code: (err as NodeJS.ErrnoException).code });
+  }
+}
+
 interface UrlsRow {
   url: string;
   title: string;
@@ -65,10 +87,12 @@ interface UrlsRow {
  * write: Chrome uses a rollback journal (`History-journal`), not WAL.
  */
 export async function readHistory(historyPath: string, now: Date, tmpDir: string = os.tmpdir()): Promise<HistoryRow[]> {
-  const copy = path.join(tmpDir, `jev-launcher-history-${randomUUID()}.db`);
+  const copy = path.join(tmpDir, `${COPY_PREFIX}${randomUUID()}.db`);
+  reading.add(copy);
   try {
     await copyFile(historyPath, copy);
   } catch (err) {
+    reading.delete(copy);
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return []; // Profile never browsed.
     throw err;
   }
@@ -91,7 +115,11 @@ export async function readHistory(historyPath: string, now: Date, tmpDir: string
       db.close();
     }
   } finally {
-    await rm(copy, { force: true });
+    try {
+      await rm(copy, { force: true });
+    } finally {
+      reading.delete(copy);
+    }
   }
 }
 
@@ -190,7 +218,8 @@ export function pageEntries(perProfile: { profileDir: string; pages: Page[] }[])
 }
 
 /** Pages from every profile; a profile whose history or bookmarks cannot be read contributes what it can. */
-export async function readChromePages(userDataDir: string, profileDirs: string[], now: Date, log: Logger): Promise<Entry[]> {
+export async function readChromePages(userDataDir: string, profileDirs: string[], now: Date, log: Logger, tmpDir: string = os.tmpdir()): Promise<Entry[]> {
+  await removeStaleCopies(tmpDir, log);
   const perProfile = await Promise.all(
     profileDirs.map(async (profileDir) => {
       const guarded = async <T>(source: "history" | "bookmarks", read: () => Promise<T[]>): Promise<T[]> => {
@@ -202,7 +231,7 @@ export async function readChromePages(userDataDir: string, profileDirs: string[]
         }
       };
       const [history, bookmarks] = await Promise.all([
-        guarded("history", () => readHistory(path.join(userDataDir, profileDir, "History"), now)),
+        guarded("history", () => readHistory(path.join(userDataDir, profileDir, "History"), now, tmpDir)),
         guarded("bookmarks", () => readBookmarks(path.join(userDataDir, profileDir, "Bookmarks"))),
       ]);
       return { profileDir, pages: selectPages(history, bookmarks, now) };

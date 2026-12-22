@@ -284,12 +284,63 @@ describe("readChromePages", () => {
     writeFileSync(path.join(dir, "Profile 9", "Bookmarks"), "{ not json");
     const log = recordingLogger();
 
-    const entries = await readChromePages(dir, ["Profile 5", "Profile 2", "Profile 9", "Profile 404"], NOW, log);
+    const entries = await readChromePages(dir, ["Profile 5", "Profile 2", "Profile 9", "Profile 404"], NOW, log, dir);
 
     expect(entries.map((e) => e.label)).toEqual(["Page: Homepage - COURSE-ALPHA-Applied Geometry-Carver", "Page: Number Club"]);
     expect(log.events.filter((e) => e.event === "chrome_pages_failed").map((e) => [e.data?.profileDir, e.data?.source]).sort()).toEqual([
       ["Profile 9", "bookmarks"],
       ["Profile 9", "history"],
     ]);
+  });
+});
+
+describe("copies of the history an earlier run left behind", () => {
+  const NAME = "jev-launcher-history-0f8fad5b-d9cb-469f-a165-70867728950e.db";
+  const quiet = { info: () => {}, warn: () => {}, error: () => {} };
+  const inTemp = async (run: (dir: string) => Promise<void>): Promise<void> => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "jev-copies-"));
+    try {
+      await run(dir);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const build = (dir: string, log = quiet) => readChromePages(path.join(dir, "no-chrome"), [], new Date(), log, dir);
+
+  it("go before the pages are read, with SQLite's side files", async () => {
+    await inTemp(async (dir) => {
+      const stale = [NAME, `${NAME}-journal`, `${NAME}-wal`, `${NAME}-shm`];
+      for (const name of stale) writeFileSync(path.join(dir, name), "x");
+      await build(dir);
+      expect(readdirSync(dir)).toEqual([]);
+    });
+  });
+
+  it("only files with the whole name go", async () => {
+    await inTemp(async (dir) => {
+      const kept = ["jev-launcher-history-notes.db", `my-${NAME}`, `${NAME}.bak`, NAME.replace(".db", ".txt")];
+      for (const name of kept) writeFileSync(path.join(dir, name), "x");
+      const folder = "jev-launcher-history-11111111-2222-4333-8444-555555555555.db";
+      mkdirSync(path.join(dir, folder));
+      writeFileSync(path.join(dir, folder, NAME), "x");
+      await build(dir);
+      expect(readdirSync(dir).sort()).toEqual([...kept, folder].sort());
+      expect(readdirSync(path.join(dir, folder))).toEqual([NAME]);
+    });
+  });
+
+  // Only Windows refuses to delete a file that is open.
+  it.skipIf(process.platform !== "win32")("one in use is left, noted without its name, and the build goes on", async () => {
+    await inTemp(async (dir) => {
+      const open = new DatabaseSync(path.join(dir, NAME));
+      const warned: string[] = [];
+      try {
+        await expect(build(dir, { ...quiet, warn: (e: string, d?: unknown) => void warned.push(JSON.stringify([e, d])) })).resolves.toEqual([]);
+      } finally {
+        open.close();
+      }
+      expect(warned).toHaveLength(1);
+      expect(warned[0]).not.toContain("0f8fad5b");
+    });
   });
 });
