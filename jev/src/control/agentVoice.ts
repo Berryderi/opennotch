@@ -16,6 +16,7 @@ import { ROUTED_ONLY_TOOLS, routeTools } from "../core/agent/router";
 import { type FrontWindow, sendNeedsConfirm, TEXT_READS } from "../core/agent/sends";
 import { TOOLS } from "../core/agent/tools";
 import { ANSWER_WAIT_MS, type Executor, MOUSE_MOVED_PX } from "../core/control/executor";
+import { MAX_LONG_PILL_CHARS } from "../core/control/pageProtocol";
 import type { ControlHelper, ControlHelperPort } from "../core/control/helper";
 import type { PillTone } from "../core/control/pageProtocol";
 import { REFUSALS } from "../core/control/safety";
@@ -34,9 +35,11 @@ const THINKING = "Thinking…";
 const NOT_CONFIRMED = "that was not confirmed.";
 const STOPPED = "stopped.";
 /** What the model hears when a call could not even be shown for "confirm" (the loop's `{ refused }` answer). */
+/** Said with the reply when a picture of the screen went to the model for this request. */
+const LOOKED = "I looked at your screen.";
 const CANT_SHOW: Readonly<Record<"too_long" | "unshowable", string>> = {
   too_long: "too long to show: use a shorter command or a named tool",
-  unshowable: "it can't be shown exactly (line breaks or hidden characters): use plain words",
+  unshowable: "it can't be shown exactly (line breaks, hidden characters, or doubled or unusual spaces): write it without them, or tell the owner you can't",
 };
 const callKey = (call: ToolCall): string => JSON.stringify([call.name, call.args]);
 /** press_keys' chord as the act runner reads it (actSteps.ts): lower case, no spaces. */
@@ -276,8 +279,7 @@ export class AgentDriver {
     req.abort.abort();
     this.ports.log.info("voice_agent", { outcome: "stopped", by, ran: req.ran.length, asked: req.asked, approved: req.approved, ms: this.ports.now() - req.started });
     if (by === "off") return;
-    const pill = resultPill({ outcome: "stopped", steps: req.ran }, { stoppedBy: by });
-    this.ports.finished({ ...pill, ms: readingMs(pill.text) });
+    this.tell(req, resultPill({ outcome: "stopped", steps: req.ran }, { stoppedBy: by }));
   }
 
   private async go(req: Request, say: string, earlier: Exchange | null): Promise<void> {
@@ -348,6 +350,12 @@ export class AgentDriver {
       // When the pill is the question itself (nothing ran, no note), it says Jev is waiting for an answer.
       if (pill.text === resultPill({ outcome: "answered", answer, steps: [] }).text) pill = { text: askedText(answer), tone: "info", long: true };
     }
+    this.tell(req, pill);
+  }
+
+  private tell(req: Request, result: ResultPill): void {
+    const looked = req.ran.some((s) => s.call?.name === "look_at_screen");
+    const pill = looked ? { ...result, text: `${LOOKED} ${result.text}`.slice(0, MAX_LONG_PILL_CHARS), long: true } : result;
     this.ports.finished({ ...pill, ms: readingMs(pill.text) });
   }
 

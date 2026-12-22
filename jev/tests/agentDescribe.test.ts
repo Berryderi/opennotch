@@ -252,3 +252,20 @@ describe("a Store app's window is named by its title, not ApplicationFrameHost (
     expect(shown.ok && shown.text).toContain("in the Store app “WhatsApp”");
   });
 });
+
+describe("what is asked about is exactly what runs", () => {
+  const ask = (name: string, args: Record<string, unknown>) => confirmText({ name, args });
+
+  it("a command or path that would show with other spacing is not asked about", () => {
+    for (const gap of ["  ", "\u00a0", "\u3000", " \u00a0"]) {
+      expect(ask("run_command", { command: `Remove-Item "C:\\x\\Project${gap}old"` }), JSON.stringify(gap)).toEqual({ ok: false, reason: "unshowable" });
+      expect(ask("delete_to_recycle_bin", { path: `C:\\x\\Project${gap}old` })).toEqual({ ok: false, reason: "unshowable" });
+    }
+    expect(ask("zip_files", { paths: ["C:\\x\\a  b"], destination: "C:\\x\\z.zip" })).toEqual({ ok: false, reason: "unshowable" });
+  });
+
+  it("ordinary commands and paths are asked as before", () => {
+    expect(ask("run_command", { command: "Get-Date -Format 'yyyy MM dd' " })).toEqual({ ok: true, text: "Run this command: Get-Date -Format 'yyyy MM dd'. Say confirm, or no" });
+    expect(ask("delete_to_recycle_bin", { path: "C:\\Users\\a\\My Documents\\old plan.txt" }).ok).toBe(true);
+  });
+});

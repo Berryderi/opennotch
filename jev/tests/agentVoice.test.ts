@@ -1149,3 +1149,24 @@ describe("agent driver: an answer to the agent's question keeps the context (iss
     });
   });
 });
+
+describe("a picture of the screen", () => {
+  const looking = (): AgentSlots => ({
+    read: { tools: ["look_at_screen"], run: async () => ({ ok: true, text: "a picture", image: { mediaType: "image/jpeg", base64: "x" } }) },
+  });
+
+  it("is said in the reply, once, however many were taken", async () => {
+    const look: Turn = { call: { name: "look_at_screen", args: {} } };
+    const r = rig([look, look, { text: "It is a calendar." }], { slots: () => looking() });
+    r.driver.start("what is on my screen");
+    await settle();
+    expect(r.finished.map((f) => f.text)).toEqual(["I looked at your screen. It is a calendar."]);
+  });
+
+  it("is not mentioned when none was", async () => {
+    const r = rig([{ text: "C: has 120 GB free." }]);
+    r.driver.start("how much space is left");
+    await settle();
+    expect(r.finished[0]!.text).toBe("C: has 120 GB free.");
+  });
+});

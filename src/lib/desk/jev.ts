@@ -84,6 +84,13 @@ const cut = (s: string, max: number): string => (s.length <= max ? s : `${s.slic
 export function confirmTitle(question: string): string {
   const m = CONFIRM_TAIL.exec(question);
   const action = (m ? question.slice(0, m.index) : question).replace(/\s+now$/, "").trim();
+  // These carry free text or paths unquoted: their title is fixed, so that text can't write it.
+  const fixed = /^(Run this command|Run this in [^:“]+|Delete to the Recycle Bin):/.exec(action)?.[1];
+  if (fixed) return `${fixed}?`;
+  const onFile = /^(Move|Copy|Rename|Zip|Unzip|Open|Read) [A-Za-z]:[\\/]/.exec(action)?.[1];
+  if (onFile) return `${onFile} this?`;
+  // A key sent to an app: the window's title, in brackets after it, is the window's to write.
+  if (/^Press \S+ (in|with) /.test(action)) return `${cut(action.replace(/\s*\(“[\s\S]*$/, "").split(":")[0]!.trim(), MAX_TITLE_CHARS - 1)}?`;
   // A click or a key names its thing right after the verb. A quoted name later on is the app's, never the thing's.
   if (m?.[1] || action.startsWith("Click ")) {
     const thing = /^Click “([^”]+)”/.exec(action)?.[1]?.trim();

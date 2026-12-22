@@ -221,14 +221,18 @@ const isWifiOff = (call: ToolCall): boolean => call.name === "set_radio" && call
 
 /**
  * The pill text that asks to confirm `call`: shown in full or not at all. "too_long": it does not fit the long pill.
- * "unshowable": a shown argument holds a line break, an invisible or a direction-changing character, so what the pill
- * shows could differ from what would run. A "confirm" counts only for this exact text.
+ * "unshowable": a shown argument holds a line break, an invisible or a direction-changing character, or spacing the
+ * pill would change, so what it shows could differ from what would run. A "confirm" counts only for this exact text.
  */
 export function confirmText(call: ToolCall): { ok: true; text: string } | { ok: false; reason: "too_long" | "unshowable" } {
-  for (const [key, value] of Object.entries(call.args)) {
-    if (key === "why" || typeof value !== "string") continue; // the model's own "why" is never shown
+  for (const [key, arg] of Object.entries(call.args)) {
+    if (key === "why") continue; // the model's own "why" is never shown
     if (call.name === "compose_email" && key === "body") continue; // never shown either: a draft's text is the owner's to read in the draft
-    if (CONTROL.test(value) || HIDDEN_OR_REORDERING.test(value)) return { ok: false, reason: "unshowable" };
+    for (const value of Array.isArray(arg) ? arg : [arg]) {
+      if (typeof value !== "string") continue;
+      // The pill makes one line with single plain spaces: anything that changes by that would run as other than shown.
+      if (CONTROL.test(value) || HIDDEN_OR_REORDERING.test(value) || value.trim() !== oneLine(value)) return { ok: false, reason: "unshowable" };
+    }
   }
   // power asks as a plain question: "Restart the PC now? Say confirm, or no". Wi-Fi off warns that the phone drops.
   const shown = call.name === "start_claude" ? `${describeCall(call)}. It can change files there${CONFIRM_TAIL}` : call.name === "power" ? `${describeCall(call)} now? Say confirm, or no` : isWifiOff(call) ? `${describeCall(call)}? ${WIFI_OFF_WARNING}${CONFIRM_TAIL}` : `${describeCall(call)}${CONFIRM_TAIL}`;

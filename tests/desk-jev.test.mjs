@@ -126,3 +126,14 @@ test("the card of a click or key question shows the thing's name, never the app'
   assert.equal(confirmTitle("Press Delete on “Re: invoice” in Outlook: this may delete it. Say confirm, or stop"), "Press Delete on Re: invoice?");
   assert.equal(confirmTitle("Press Enter on something with no readable name in the Store app “X”. Say confirm, or stop"), "Press Enter?");
 });
+
+test("a card's title is never written by the text the question carries", () => {
+  const title = (q) => confirmTitle(`${q}. Say confirm, or no`);
+  assert.equal(title("Run this command: Get-Date # “a safe cleanup”"), "Run this command?");
+  assert.equal(title("Run this in PowerShell: rm x # “nothing”"), "Run this in PowerShell?");
+  assert.equal(title("Delete to the Recycle Bin: C:\\x\\“harmless”.txt"), "Delete to the Recycle Bin?");
+  assert.equal(title("Move C:\\x\\“a”.txt to C:\\y"), "Move this?");
+  assert.equal(title("Open C:\\x\\“a”.txt in “Code”"), "Open this?");
+  assert.equal(title("Press enter in Discord (“#general - “OK””): this sends what is typed"), "Press enter in Discord?");
+  assert.equal(title("Close the window “Notepad”"), "Close Notepad?");
+});

@@ -31,7 +31,7 @@ export function fileQueryWords(what: string): string[] | null {
 /** Types a file search may open with their default app. Macro-enabled Office types are left out on purpose. */
 const OPENABLE = new Set([
   "pdf", "doc", "docx", "odt", "rtf", "txt", "md", "csv", "xls", "xlsx", "ods", "ppt", "pptx", "odp",
-  "jpg", "jpeg", "png", "gif", "bmp", "webp", "heic", "svg",
+  "jpg", "jpeg", "png", "gif", "bmp", "webp", "heic",
   "mp3", "wav", "m4a", "flac", "ogg", "aac",
   "mp4", "mkv", "mov", "avi", "webm", "wmv",
 ]);
