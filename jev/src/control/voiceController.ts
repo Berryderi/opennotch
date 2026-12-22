@@ -107,6 +107,8 @@ export interface InjectResult {
   heard: string;
   replies: string[];
   ok: boolean;
+  /** For a "stop" only: it ended the command, only said no to one step of it, or came after it had finished. */
+  stop?: "stopped" | "declined" | "late";
 }
 
 /** The texts say() shows while an injected command runs. */
@@ -365,16 +367,18 @@ export class VoiceController {
   }
 
   private stopRunning(running: Capture | null, heard: string): InjectResult {
-    if (this.capture !== running) return { heard, replies: [STOP_TOO_LATE], ok: true };
+    // Too late only for the command that was running when the stop arrived. With none then, one that turned up while
+    // the stop was being checked was said before it, and is the one meant.
+    if (running && this.capture !== running) return { heard, replies: [STOP_TOO_LATE], ok: true, stop: "late" };
     const s = this.session;
     // "cancel" to the agent's question says no to that one step: the command goes on, so don't say it stopped.
     if (s && this.declinesStep(s, heard)) {
       this.onMeta(s, "cancel", heard);
-      return { heard, replies: [DECLINED_ONE], ok: true };
+      return { heard, replies: [DECLINED_ONE], ok: true, stop: "declined" };
     }
-    if (running) running.stopped = true;
+    if (this.capture) this.capture.stopped = true;
     if (s) this.onMeta(s, "cancel", heard);
-    return { heard, replies: [REFUSALS.cancelled], ok: true };
+    return { heard, replies: [REFUSALS.cancelled], ok: true, stop: "stopped" };
   }
 
   private async injectWords(words: () => Promise<string>, still?: () => boolean): Promise<InjectResult> {

@@ -307,8 +307,9 @@ describe("bridge: POST /v1/utterance", () => {
     r.state.remote = "127.0.0.1";
     expect(r.stops).toEqual([]);
     expect((await r.call("/v1/utterance", { method: "POST", body: wav() })).status).toBe(409);
-    r.state.stop = { heard: "stop", replies: ["Stopped"], ok: true };
-    expect((await r.call("/v1/utterance", { method: "POST", body: wav() })).json.replies).toEqual(["Stopped"]);
+    r.state.stop = { heard: "stop", replies: ["Stopped"], ok: true, stop: "stopped" };
+    // The page drops what waits only for "stopped", so what the stop did has to get through.
+    expect((await r.call("/v1/utterance", { method: "POST", body: wav() })).json).toEqual({ heard: "stop", replies: ["Stopped"], ok: true, stop: "stopped" });
     const tap = (text: string) => r.call("/v1/text", { method: "POST", type: "application/json", body: JSON.stringify({ text, expect: "Delete it? Say confirm, or stop" }) });
     expect((await tap("confirm")).status).toBe(409);
     expect((await tap("stop")).json.replies).toEqual(["Stopped"]);

@@ -1682,7 +1682,7 @@ describe("inject: a command that arrives as audio from outside (the OpenNotch br
       await tick(r);
       const second = await startSlow(r);
       say("stop");
-      expect(await late).toMatchObject({ replies: ["That had already finished."] });
+      expect(await late).toMatchObject({ replies: ["That had already finished."], stop: "late" });
       await tick(r);
       expect(second.result).toBeUndefined();
     });
@@ -1711,6 +1711,23 @@ describe("inject: a command that arrives as audio from outside (the OpenNotch br
       expect(r.opened).toEqual([]); // held while the stop is still being checked
       second("stop");
       expect(await stop).toMatchObject({ ok: true, replies: ["Stopped"] });
+      await tick(r);
+      expect(r.opened).toEqual([]);
+      expect(box.result).toMatchObject({ ok: false, replies: ["Stopped"] });
+    });
+
+    it("a stop that got here before its command, and is still being checked, ends that command", async () => {
+      const r = rig();
+      await r.start();
+      let said: (words: string) => void = () => {};
+      r.transcripts.push(new Promise<string>((resolve) => (said = resolve)) as never, "open chrome");
+      const stop = r.controller.stopCheck(AUDIO);
+      const box: { result?: Awaited<ReturnType<VoiceController["inject"]>> } = {};
+      void r.controller.inject(AUDIO).then((x) => (box.result = x));
+      await tick(r);
+      expect(r.opened).toEqual([]);
+      said("stop");
+      expect(await stop).toMatchObject({ ok: true, replies: ["Stopped"], stop: "stopped" });
       await tick(r);
       expect(r.opened).toEqual([]);
       expect(box.result).toMatchObject({ ok: false, replies: ["Stopped"] });
@@ -1773,7 +1790,7 @@ describe("inject: a command that arrives as audio from outside (the OpenNotch br
       // The question is up; the command has not been told yet (it looks every few ms).
       for (let i = 0; i < 5; i++) await settle();
       r.transcripts.push("cancel");
-      expect(await r.controller.stopCheck(AUDIO)).toMatchObject({ ok: true, replies: ["Said no to that step. The rest carries on."] });
+      expect(await r.controller.stopCheck(AUDIO)).toMatchObject({ ok: true, replies: ["Said no to that step. The rest carries on."], stop: "declined" });
       finish({ call: { name: "answer", args: { text: "Left it." } } });
       await tick(r);
       expect(box.result).toMatchObject({ ok: true });

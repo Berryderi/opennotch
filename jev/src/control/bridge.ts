@@ -240,7 +240,7 @@ export class Bridge {
     try {
       const result = early ? await stop() : await inject();
       if (!result) return sendJson(res, 409, { error: "another utterance is still running" });
-      sendJson(res, 200, { heard: result.heard, replies: result.replies.map((r) => this.deps.scrub(r)), ok: result.ok });
+      sendJson(res, 200, { heard: result.heard, replies: result.replies.map((r) => this.deps.scrub(r)), ok: result.ok, ...(result.stop ? { stop: result.stop } : {}) });
     } catch (err) {
       this.deps.log.error("bridge_inject_failed", { error: this.deps.scrub(String(err)) });
       sendJson(res, 200, { heard: "", replies: ["Something went wrong running that."], ok: false });

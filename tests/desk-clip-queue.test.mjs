@@ -16,6 +16,7 @@ function rig(stops = ["stop"]) {
       if (stops.includes(clip)) return "Stopped";
       throw BUSY;
     },
+    stops: (answer) => answer === "Stopped",
     isBusy: (err) => err === BUSY,
     done: async (clip, outcome) => void log.push(`done ${clip} ${outcome.dropped ?? (outcome.error ? "error" : outcome.answer)}`),
   });
@@ -62,6 +63,7 @@ test("nothing starts while a clip is still being checked", async () => {
   const queue = new ClipQueue({
     run: (clip) => new Promise((resolve) => (log.push(`run ${clip}`), (finishA = resolve))),
     early: (clip) => (clip === "b" ? Promise.reject(BUSY) : new Promise((_resolve, reject) => (answer = reject))),
+    stops: () => true,
     isBusy: () => true,
     done: async (clip) => void log.push(`done ${clip}`),
   });
@@ -89,6 +91,7 @@ test("a stop that comes while the running clip is still being prepared keeps it 
       return "ran";
     },
     early: async () => "Stopped",
+    stops: () => true,
     isBusy: () => false,
     done: async (clip, outcome) => void told.push(`${clip} ${outcome.dropped ?? outcome.answer}`),
   });
@@ -106,6 +109,7 @@ test("a stop for one clip never holds back the next", async () => {
   const queue = new ClipQueue({
     run: (clip, stopped) => new Promise((resolve) => (asked.push(stopped), (finish = resolve))),
     early: () => new Promise((resolve) => (answer = resolve)),
+    stops: () => true,
     isBusy: () => false,
     done: async () => {},
   });
@@ -117,6 +121,34 @@ test("a stop for one clip never holds back the next", async () => {
   await added;
   await queue.add("b");
   assert.equal(asked.at(-1)(), false);
+});
+
+test("an answer that stopped nothing leaves the running and the waiting clips alone", async () => {
+  for (const said of ["Said no to that step", "That had already finished."]) {
+    const log = [];
+    let prepared;
+    const queue = new ClipQueue({
+      run: async (clip, stopped) => {
+        if (clip === "a") await new Promise((resolve) => (prepared = resolve));
+        log.push(stopped() ? `not sent ${clip}` : `sent ${clip}`);
+        return "ran";
+      },
+      early: async (clip) => {
+        if (clip === "cancel") return said;
+        throw BUSY;
+      },
+      stops: () => false,
+      isBusy: (err) => err === BUSY,
+      done: async (clip, outcome) => void log.push(`done ${clip} ${outcome.dropped ?? outcome.answer}`),
+    });
+    await queue.add("a");
+    await queue.add("b");
+    await queue.add("cancel");
+    prepared();
+    await settle();
+    await settle();
+    assert.deepEqual(log, [`done cancel ${said}`, "sent a", "done a ran", "sent b", "done b ran"], said);
+  }
 });
 
 test("a failed command does not hold up the next", async () => {

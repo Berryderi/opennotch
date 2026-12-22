@@ -496,6 +496,7 @@ export default function DeskHost() {
         return stopped() ? NOT_SENT : post();
       },
       early: (clip) => send(clip, true),
+      stops: (answer) => answer.stop === "stopped",
       isBusy: (err) => err instanceof DeskError && err.status === 409,
       done: async (clip, outcome) => {
         let text: string;

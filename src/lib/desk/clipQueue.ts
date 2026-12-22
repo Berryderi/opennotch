@@ -15,6 +15,8 @@ export interface ClipQueuePorts<C, A> {
   run(clip: C, stopped: () => boolean): Promise<A | typeof NOT_SENT>;
   /** Sent while another runs: resolves only when jev took it as a stop. */
   early(clip: C): Promise<A>;
+  /** Did that stop something? Not when it only said no to one step, or came too late. */
+  stops(answer: A): boolean;
   isBusy(err: unknown): boolean;
   /** Tells the phone how one clip ended. */
   done(clip: C, outcome: ClipOutcome<A>): Promise<void>;
@@ -55,10 +57,12 @@ export class ClipQueue<C, A> {
       this.next();
       return;
     }
-    // The one running may still be on its way to the PC. Never a later one: `during` names the turn the stop came in.
-    if (during) this.stoppedTurn = during;
-    // What was said before the stop and has not started is not wanted any more.
-    for (const dropped of this.waiting.splice(0)) await this.ports.done(dropped, { dropped: "stopped" });
+    if (this.ports.stops(stopped)) {
+      // The one running may still be on its way to the PC. Never a later one: `during` names the turn the stop came in.
+      if (during) this.stoppedTurn = during;
+      // What was said before the stop and has not started is not wanted any more.
+      for (const dropped of this.waiting.splice(0)) await this.ports.done(dropped, { dropped: "stopped" });
+    }
     await this.ports.done(clip, { answer: stopped });
     this.checking = false;
     this.next();

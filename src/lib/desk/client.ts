@@ -175,7 +175,8 @@ export async function jevHealth(): Promise<{ ok: boolean; voiceOn?: boolean; spe
 }
 
 /** What jev made of one utterance. */
-export type JevResult = { heard?: string; replies?: string[]; ok?: boolean };
+/** `stop`: what a "stop" did: ended the command, only said no to one step of it, or came after it had finished. */
+export type JevResult = { heard?: string; replies?: string[]; ok?: boolean; stop?: "stopped" | "declined" | "late" };
 
 /** Host (jev engine): send one 16 kHz mono PCM16 WAV to jev and get what it heard and said back. */
 export async function postJev(wav: Blob, early = false): Promise<JevResult> {
