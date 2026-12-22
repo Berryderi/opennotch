@@ -38,6 +38,10 @@ export interface BridgeDeps {
   port: number;
   voiceOn(): boolean;
   speechReady(): boolean;
+  /** Called for a command that arrives while the model is missing: starts another try, and says why in plain words. */
+  speechWait?(): string;
+  /** The last download try failed and none is running. */
+  speechFailed?(): boolean;
   /** VoiceController.inject, of whichever controller main picks. */
   inject(samples: Float32Array): Promise<InjectResult>;
   /** VoiceController.injectText: a tapped answer from the phone (only TAP_ANSWER words reach it), used only while
@@ -174,7 +178,8 @@ export class Bridge {
     if (!auth || !sameSecret(auth[1]!, this.token)) return sendJson(res, 401, { error: "missing or wrong token" }, true);
     const pathname = (req.url ?? "").split("?")[0];
     if (req.method === "GET" && pathname === "/v1/health") {
-      return sendJson(res, 200, { ok: true, voiceOn: this.deps.voiceOn(), speechReady: this.deps.speechReady() });
+      const failed = this.deps.speechFailed?.() ? { speechFailed: true } : {};
+      return sendJson(res, 200, { ok: true, voiceOn: this.deps.voiceOn(), speechReady: this.deps.speechReady(), ...failed });
     }
     if (req.method === "POST" && pathname === "/v1/utterance") return this.utterance(req, res);
     if (req.method === "POST" && pathname === "/v1/text") return this.text(req, res);
@@ -194,7 +199,7 @@ export class Bridge {
     }
     if (samples.length === 0) return sendJson(res, 400, { error: "the WAV has no audio" });
     if (samples.length > MAX_CLIP_SECONDS * SAMPLE_RATE) return sendJson(res, 400, { error: `longer than ${MAX_CLIP_SECONDS} s` });
-    if (!this.deps.speechReady()) return sendJson(res, 503, { error: "the speech model is not ready" });
+    if (!this.deps.speechReady()) return sendJson(res, 503, { error: this.deps.speechWait?.() ?? "the speech model is not ready" });
     return this.run(res, () => this.deps.inject(samples));
   }
 

@@ -169,8 +169,8 @@ export async function status(auth: DeskAuth): Promise<DeskStatus> {
   return (await call("/api/desk/status", auth)).json();
 }
 
-/** Host (jev engine): the bridge's /v1/health ({ok, voiceOn, speechReady}); throws DeskError(503) when jev's bridge is off. */
-export async function jevHealth(): Promise<{ ok: boolean; voiceOn?: boolean; speechReady?: boolean }> {
+/** Host (jev engine): the bridge's /v1/health ({ok, voiceOn, speechReady, speechFailed?}); throws DeskError(503) when jev's bridge is off. */
+export async function jevHealth(): Promise<{ ok: boolean; voiceOn?: boolean; speechReady?: boolean; speechFailed?: boolean }> {
   return (await call("/api/desk/jev", null)).json();
 }
 

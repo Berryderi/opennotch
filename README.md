@@ -42,7 +42,7 @@ Claude API use is billed to your key. OpenNotch also has a daily limit, US$1 by 
 
 **In both modes:**
 
-- On first use it downloads a speech model (about 660 MB) and a small matching model (about 37 MB) from Hugging Face. Both are pinned to a commit.
+- On its first start it downloads a speech model (about 660 MB) and a small matching model (about 37 MB) from Hugging Face. Both are pinned to a commit. Voice commands work once the speech model is in: the PC page says when.
 - `npm run voice:get`, if you run it, downloads the spoken voice from GitHub. The voice then runs on your PC. Without it, the phone speaks replies with its browser's speech synthesis. Depending on the phone and the voice, the reply text may be processed by an online speech service.
 - Some commands open things in your browser. A web search goes to Google or the site. An email draft or a calendar event opens a Gmail or Google Calendar address that already contains the text.
 - "Start Claude Code on this project" runs Claude Code, which talks to Anthropic with your own Claude Code account.

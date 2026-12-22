@@ -261,6 +261,15 @@ describe("bridge: POST /v1/utterance", () => {
     expect(r.injected).toEqual([]);
   });
 
+  it("says why in plain words while the model is missing, and health carries a failed download", async () => {
+    let asked = 0;
+    const r = await makeRig({ speechWait: () => (asked++, "I'm still downloading my speech model."), speechFailed: () => true });
+    r.state.speechReady = false;
+    expect((await r.call("/v1/utterance", { method: "POST", body: wav() })).json).toEqual({ error: "I'm still downloading my speech model." });
+    expect(asked).toBe(1);
+    expect((await r.call("/v1/health")).json).toEqual({ ok: true, voiceOn: false, speechReady: false, speechFailed: true });
+  });
+
   it("409s a second utterance while one is running, then takes the next once it is done", async () => {
     const r = await makeRig();
     let release: (v: InjectResult) => void = () => {};

@@ -619,13 +619,21 @@ describe("the AI planner", () => {
     expect(r.events).toContainEqual({ level: "info", event: "control_understood", data: { via: "ai", steps: 1, ms: expect.any(Number) } });
   });
 
-  it("without the AI (off, or not ready) the phrase is 'I didn't understand that'", async () => {
-    for (const brain of ["off", { status: { ok: false, reason: "unreachable" } }] as const) {
-      const r = rig({ brain });
-      await r.start();
-      await r.say(PHRASE);
-      expect(r.overlays[0]!.pill()).toBe("I didn't understand that");
-    }
+  it("with the AI switched off the phrase is 'I didn't understand that'", async () => {
+    const r = rig({ brain: "off" });
+    await r.start();
+    await r.say(PHRASE);
+    expect(r.overlays[0]!.pill()).toBe("I didn't understand that");
+  });
+
+  it.each([
+    ["unreachable", "Only simple commands work: the PC's AI isn't running. Start Ollama, or add a Claude key."],
+    ["model_missing", "Only simple commands work: Ollama lacks the model. On the PC: ollama pull qwen3:8b"],
+  ] as const)("with no AI to ask (%s) the phrase says what to do", async (reason, told) => {
+    const r = rig({ brain: { status: { ok: false, reason } } });
+    await r.start();
+    await r.say(PHRASE);
+    expect(r.overlays[0]!.pill()).toBe(told);
   });
 
   it("an empty plan from the AI is 'I didn't understand that' and nothing runs", async () => {

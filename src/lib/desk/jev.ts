@@ -13,6 +13,26 @@ export function replacesSpeech(spokenSayId: number | null | undefined, sayId: nu
   return spokenSayId == null || sayId == null || spokenSayId !== sayId;
 }
 
+/** What GET /api/desk/jev says, as far as the PC page needs it. */
+export type JevHealth = { ok?: boolean; speechReady?: boolean; speechFailed?: boolean };
+
+/** The PC page's Jev line; null = not asked yet. */
+export function jevStatusText(health: JevHealth | null): string {
+  if (!health) return "Jev: checking…";
+  if (!health.ok) return "Jev isn't running: it starts with the OpenNotch app";
+  if (health.speechReady === false) {
+    return health.speechFailed
+      ? "Jev: couldn't download its speech model. Check the internet connection and free disk space; it keeps trying."
+      : "Jev: downloading its speech model (first start only)…";
+  }
+  return "Jev ready: it acts on phone commands only (this PC's mic stays off)";
+}
+
+/** What the phone is told when a command could not reach jev. A 503 message is written for the person. */
+export function jevFailureText(status: number | undefined, message: string): string {
+  return status === 503 ? message : `jev could not run that: ${message}`;
+}
+
 /** The text the phone shows and speaks: jev's replies, else what it heard, else a plain notice. */
 export function jevReplyText(answer: JevAnswer | null): string {
   if (!answer) return "jev did not answer.";

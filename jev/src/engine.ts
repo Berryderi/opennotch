@@ -24,6 +24,7 @@ import { type Embedder, LocalJudge, VectorCache } from "./core/localJudge";
 import { MATCH_MODEL, matchModelDir, matchModelFile } from "./core/matchModel";
 import { guardedFetch, mainUrlAllowed } from "./core/netGuard";
 import { CloudKeyStore, type SaveResult } from "./core/cloudKey";
+import { SpeechFetch, speechWaitText } from "./core/speechFetch";
 import { type CloudChoice, SwitchingBrain } from "./core/agent/brainSwitch";
 import { ClaudeToolBrain, claudeMessages } from "./core/agent/claudeToolBrain";
 import { fitLongEdge } from "./core/agent/look";
@@ -219,23 +220,16 @@ export async function startJevEngine(options: EngineOptions): Promise<JevEngine>
 
   const voiceDir = voiceModelDir(dataDir);
   const voice = new VoiceEngine(() => spawnVoiceWorker(voiceDir), log, { timeoutMs: VOICE_TIMEOUT_MS });
-  let voiceDownload: Promise<void> | null = null;
-  const startVoiceDownload = (): Promise<void> => {
-    if (voiceDownload) return voiceDownload;
-    log.info("voice_download_started", {});
-    voiceDownload = downloadModel(voiceDir, netFetch, () => {})
-      .then(
-        () => log.info("voice_download_finished", {}),
-        (err: unknown) => {
-          log.error("voice_download_failed", { error: String(err) });
-          throw err;
-        },
-      )
-      .finally(() => {
-        voiceDownload = null;
-      });
-    return voiceDownload;
+  const after = (ms: number, fn: () => void): (() => void) => {
+    const timer = setTimeout(fn, ms);
+    return () => clearTimeout(timer);
   };
+  const speech = new SpeechFetch({
+    ready: () => modelReady(voiceDir),
+    download: (onProgress) => downloadModel(voiceDir, netFetch, onProgress),
+    after,
+    log,
+  });
   const recogniseFailed = async (err: unknown): Promise<void> => {
     log.error("voice_failed", { stage: "recognise", error: String(err) });
     if (String(err).includes(MODEL_LOAD_FAILED)) {
@@ -250,10 +244,6 @@ export async function startJevEngine(options: EngineOptions): Promise<JevEngine>
   const every = (ms: number, fn: () => void): (() => void) => {
     const timer = setInterval(fn, ms);
     return () => clearInterval(timer);
-  };
-  const after = (ms: number, fn: () => void): (() => void) => {
-    const timer = setTimeout(fn, ms);
-    return () => clearTimeout(timer);
   };
   let controller: VoiceController | null = null;
   // What the agent's file tools wrote this engine session: open_with never opens a folder they touched (review of #41).
@@ -441,7 +431,7 @@ export async function startJevEngine(options: EngineOptions): Promise<JevEngine>
         throw err;
       }
     },
-    speechModel: { ready: () => modelReady(voiceDir), download: () => startVoiceDownload(), warm: () => voice.warm() },
+    speechModel: { ready: () => modelReady(voiceDir), download: () => speech.download(), warm: () => voice.warm() },
     get brain() {
       return voiceBrain();
     },
@@ -492,11 +482,19 @@ export async function startJevEngine(options: EngineOptions): Promise<JevEngine>
     port: 0,
     voiceOn: () => controller?.on ?? false,
     speechReady: () => modelReady(voiceDir),
+    speechWait: () => {
+      const told = speechWaitText(speech.status());
+      speech.ensure();
+      return told;
+    },
+    speechFailed: () => speech.status().state === "failed",
     inject: (samples) => voiceForBridge().inject(samples),
     injectText: (text, expect) => voiceForBridge().injectText(text, expect),
     scrub: (text) => scrubError(text, "", profileDir),
   });
   await bridge.start();
+  // Not awaited: a new install takes about 660 MB, and the PC page and the phone say so meanwhile.
+  speech.ensure();
   log.info("jev_engine_started", { platform, browser: browser?.name ?? null, cloudKey: cloudKey.has() });
 
   return {
@@ -518,6 +516,7 @@ export async function startJevEngine(options: EngineOptions): Promise<JevEngine>
       return removed;
     },
     stop: async () => {
+      speech.stop();
       controller?.stop();
       voice.stop();
       await bridge.stop();
