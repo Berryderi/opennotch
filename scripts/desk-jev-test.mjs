@@ -40,6 +40,7 @@ const fake = createServer((request, response) => {
     if (request.headers.authorization !== `Bearer ${token}`) return reply(401, { error: "bad token" });
     if (request.method === "GET" && request.url === "/v1/health") return reply(200, { ok: true, voiceOn: true, speechReady: true });
     if (request.method === "POST" && (request.url === "/v1/utterance" || request.url === "/v1/utterance?early=1")) return reply(200, fakeAnswer);
+    if (request.method === "GET" && request.url === `/v1/late/${"a".repeat(32)}`) return reply(200, fakeAnswer);
     return reply(404, { error: "nope" });
   });
 });
@@ -101,6 +102,11 @@ try {
   };
   assert((await early("?early=1&extra=2")) === "/v1/utterance?early=1", "?early=1 reaches jev, other parameters don't");
   assert((await early("?early=yes&extra=2")) === "/v1/utterance", "anything but early=1 is dropped");
+
+  // the rest of a late answer: only a well-formed id goes to jev
+  assert((await (await req(`/api/desk/jev?late=${"a".repeat(32)}`)).json()).ok === true, "GET ?late=<id> -> jev's late answer");
+  const asked = seen.length;
+  assert((await req("/api/desk/jev?late=../health")).status === 404 && seen.length === asked, "a made-up id never reaches jev");
 
   // not the host
   const before = seen.length;

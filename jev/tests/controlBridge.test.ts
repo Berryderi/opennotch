@@ -407,3 +407,65 @@ describe("parseWav", () => {
 async function waitFor(cond: () => boolean): Promise<void> {
   for (let i = 0; i < 200 && !cond(); i++) await new Promise((r) => setTimeout(r, 10));
 }
+
+describe("bridge: an answer that comes after the first reply", () => {
+  /** A command that answers "Still working" at once and the rest when `finish` is called. */
+  async function lateRig() {
+    let finish: (result: InjectResult) => void = () => {};
+    const later = new Promise<InjectResult>((resolve) => (finish = resolve));
+    const timers: { ms: number; fire: () => void; off: boolean }[] = [];
+    const r = await makeRig({
+      after: (ms, fire) => {
+        const t = { ms, fire, off: false };
+        timers.push(t);
+        return () => void (t.off = true);
+      },
+    });
+    r.state.inject = async () => ({ heard: "find it", replies: ["Still working on that."], ok: true, later });
+    const first = await r.call("/v1/utterance", { method: "POST", body: wav() });
+    const fire = (ms: number) => timers.filter((t) => t.ms === ms && !t.off).forEach((t) => ((t.off = true), t.fire()));
+    return { r, first, finish, fire, id: first.json.pending as string };
+  }
+  const done: InjectResult = { heard: "find it", replies: ["Found it."], ok: true };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+  it("is fetched once by its random id, and the command counts as running until it is in", async () => {
+    const { r, first, finish, fire, id } = await lateRig();
+    expect(first.json).toEqual({ heard: "find it", replies: ["Still working on that."], ok: true, pending: id });
+    expect(id).toMatch(/^[0-9a-f]{32}$/);
+    expect((await r.call("/v1/utterance", { method: "POST", body: wav() })).status).toBe(409);
+    const held = r.call(`/v1/late/${id}`);
+    await settle();
+    fire(20_000); // the poll's own limit
+    expect((await held).json).toEqual({ pending: id });
+    finish(done);
+    await settle();
+    expect((await r.call(`/v1/late/${id}`)).json).toEqual({ ...done });
+    expect((await r.call(`/v1/late/${id}`)).status).toBe(404);
+  });
+
+  it("answers a waiting poll the moment it is in", async () => {
+    const { r, finish, id } = await lateRig();
+    const held = r.call(`/v1/late/${id}`);
+    await settle();
+    finish(done);
+    expect((await held).json).toEqual({ ...done });
+  });
+
+  it("gives nothing for any other id, and nothing without the token", async () => {
+    const { r, finish, id } = await lateRig();
+    finish(done);
+    await settle();
+    expect((await r.call(`/v1/late/${"0".repeat(32)}`)).status).toBe(404);
+    expect((await r.call(`/v1/late/${id}`, { token: "wrong" })).status).toBe(401);
+    expect((await r.call(`/v1/late/${id}`)).status).toBe(200);
+  });
+
+  it("is stopped and forgotten when the page stops asking", async () => {
+    const { r, fire, id } = await lateRig();
+    expect(r.stops).toEqual([]);
+    fire(30_000);
+    expect(r.stops).toEqual(["tap"]);
+    expect((await r.call(`/v1/late/${id}`)).status).toBe(404);
+  });
+});

@@ -61,6 +61,9 @@ const AGENT_BUSY = "Still working on that · say stop to cancel";
 /** inject(): the OpenNotch bridge's hard limit for one command, and how often a running one is checked. */
 const INJECT_LIMIT_MS = 20_000;
 const INJECT_POLL_MS = 100;
+/** A command still running after INJECT_LIMIT_MS is waited for this long, then stopped. */
+const LATE_LIMIT_MS = 5 * 60_000;
+const TOOK_TOO_LONG = "That took more than five minutes, so I stopped it.";
 const INJECT_NOT_ON = "Voice control couldn't start.";
 const INJECT_BUSY = "Another spoken command is still running.";
 const INJECT_NO_WORDS = "I didn't catch any words in that.";
@@ -109,6 +112,8 @@ export interface InjectResult {
   ok: boolean;
   /** For a "stop" only: it ended the command, only said no to one step of it, or came after it had finished. */
   stop?: "stopped" | "declined" | "late";
+  /** Still running when this was answered: the whole answer. The command stays the running one until it resolves. */
+  later?: Promise<InjectResult>;
 }
 
 /** The texts say() shows while an injected command runs. */
@@ -385,10 +390,14 @@ export class VoiceController {
     if (this.capture) return { heard: "", replies: [INJECT_BUSY], ok: false };
     const capture: Capture = { echo: "", replies: [], warned: false };
     this.capture = capture;
+    let running = false;
     try {
-      return await this.runInjected(words, capture, still);
+      const result = await this.runInjected(words, capture, still);
+      if (!result.later) return result;
+      running = true;
+      return { ...result, later: result.later.finally(() => (this.capture = null)) };
     } finally {
-      this.capture = null;
+      if (!running) this.capture = null;
     }
   }
 
@@ -425,7 +434,25 @@ export class VoiceController {
     // Only a phrase that was acted on counts (a wake word it lacks, the bar, a question still waiting say no).
     const acted = s.seq !== before;
     const finished = acted ? await this.waitUntil(() => this.commandDone(s), left()) : true;
-    const replies = capture.replies;
+    const answer = (done: boolean): InjectResult => this.injectAnswer(s, capture, { heard, acted, finished: done, powerBefore });
+    if (finished) return answer(true);
+    const soFar = answer(false);
+    const later = this.waitUntil(() => this.commandDone(s), LATE_LIMIT_MS).then((done) => {
+      if (done) return answer(true);
+      this.stopRunning(capture, "stop");
+      const gaveUp = answer(true);
+      return { ...gaveUp, replies: [...gaveUp.replies, TOOK_TOO_LONG] };
+    });
+    return { ...soFar, later };
+  }
+
+  /** What the caller is told about the command as it stands: `finished` false adds that it is still working. */
+  private injectAnswer(
+    s: Session,
+    capture: Capture,
+    { heard, acted, finished, powerBefore }: { heard: string; acted: boolean; finished: boolean; powerBefore: number },
+  ): InjectResult {
+    const replies = [...capture.replies];
     const asking = this.session === s && s.agent?.awaitingConfirm ? s.agent.status : null;
     if (asking) {
       // The agent's question is drawn, not said, so say() never kept it: the phone gets the exact thing it asks to

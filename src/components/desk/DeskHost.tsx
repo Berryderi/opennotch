@@ -8,10 +8,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useSearchParams } from "next/navigation";
 import { Button, Stage } from "@/components/ui";
-import { DESK_CODE_HEADER, DeskError, createSession, devices as getDevices, jevHealth, markPlayed, nextSay, postFrame, postJev, postJevText, postReply, postReplyText, postScreens, removeAllDevices, removeDevice, status as getStatus } from "@/lib/desk/client";
+import { DESK_CODE_HEADER, DeskError, createSession, devices as getDevices, getLateJev, jevHealth, markPlayed, nextSay, postFrame, postJev, postJevText, postReply, postReplyText, postScreens, removeAllDevices, removeDevice, status as getStatus } from "@/lib/desk/client";
 import type { DeskClip, DeskDevice, DeskStatus } from "@/lib/desk/client";
 import { JEV_WORKING_TEXT, jevFailureText, jevReply, jevStatusText, replyBody, type JevHealth, type ReplyCard } from "@/lib/desk/jev";
 import { ClipQueue, NOT_SENT } from "@/lib/desk/clipQueue";
+import { followLate } from "@/lib/desk/lateAnswer";
 import { clipToWav16k } from "@/lib/desk/jevAudio";
 import { clampScreen } from "@/lib/desk/screens";
 import { captureDecision, newPhones } from "./deskLogic";
@@ -517,12 +518,28 @@ export default function DeskHost() {
           console.warn(JSON.stringify({ event: "desk.jev_ack_failed", error: message(err) }));
         }
         const post = await ready(clip, false);
-        return stopped() ? NOT_SENT : post();
+        if (stopped()) return NOT_SENT;
+        const first = await post();
+        const whole = await followLate(first, {
+          interim: async (answer) => {
+            try {
+              await postReplyText(clip.code, replyBody(jevReply(answer).text).text, clip.id);
+            } catch (err) {
+              console.warn(JSON.stringify({ event: "desk.jev_interim_failed", error: message(err) }));
+            }
+          },
+          poll: getLateJev,
+          wait: sleep,
+          live: () => !ctrl.signal.aborted && clip.code === codeRef.current,
+        });
+        return whole ?? first;
       },
       early: (clip) => send(clip, true),
       stops: (answer) => answer.stop === "stopped",
       isBusy: (err) => err instanceof DeskError && err.status === 409,
       done: async (clip, outcome) => {
+        // A new pairing code, or the page stopped listening: the answer belongs to nobody who is here now.
+        if (ctrl.signal.aborted || clip.code !== codeRef.current) return;
         let text: string;
         let card: ReplyCard | undefined;
         let error: string | undefined;

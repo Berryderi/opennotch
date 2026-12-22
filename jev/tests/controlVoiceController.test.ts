@@ -1570,6 +1570,71 @@ describe("inject: a command that arrives as audio from outside (the OpenNotch br
     expect(res.ok).toBe(true);
   });
 
+  describe("an answer that takes longer than 20 s", () => {
+    const slow = () => {
+      let answered: (turn: BrainTurn) => void = () => {};
+      const turn = new Promise<BrainTurn>((resolve) => (answered = resolve));
+      const r = rig({ brain: { status: { ok: true } as BrainStatus, answer: { steps: [] } }, agent: { turns: [turn] } });
+      return { r, answered };
+    };
+    async function pass(r: ReturnType<typeof rig>, ms: number): Promise<void> {
+      for (let waited = 0; waited < ms; waited += 1_000) {
+        r.timers.advance(1_000);
+        await settle();
+      }
+    }
+    const late = (res: Awaited<ReturnType<VoiceController["inject"]>>) => {
+      const box: { result?: Awaited<ReturnType<VoiceController["inject"]>> } = {};
+      void res.later!.then((x) => (box.result = x));
+      return box;
+    };
+
+    it("comes later as that command's answer, and nothing runs beside it until then", async () => {
+      const { r, answered } = slow();
+      const first = await inject(r, "how much space is left on my C drive", 40_000);
+      expect(first.replies.at(-1)).toBe("Still working on that.");
+      const box = late(first);
+      expect(await inject(r, "open chrome")).toMatchObject({ ok: false, replies: ["Another spoken command is still running."] });
+      answered({ call: { name: "answer", args: { text: "120 GB free." } } });
+      await pass(r, 2_000);
+      expect(box.result).toMatchObject({ ok: true });
+      expect(box.result!.replies.join(" ")).toContain("120 GB free.");
+      expect(box.result!.replies).not.toContain("Still working on that.");
+      expect((await inject(r, "open chrome")).ok).toBe(true);
+    });
+
+    it("stop ends it", async () => {
+      const { r } = slow();
+      const box = late(await inject(r, "how much space is left on my C drive", 40_000));
+      expect(r.controller.stopTap()).toMatchObject({ stop: "stopped" });
+      await pass(r, 2_000);
+      expect(box.result).toMatchObject({ ok: false });
+      expect(box.result!.replies).toContain("Stopped");
+      expect((await inject(r, "open chrome")).ok).toBe(true);
+    });
+
+    it("is given up after five minutes, so later commands are not refused for ever", async () => {
+      const { r } = slow();
+      const box = late(await inject(r, "how much space is left on my C drive", 40_000));
+      await pass(r, 5 * 60_000 + 2_000);
+      expect(box.result).toMatchObject({ ok: false });
+      expect(box.result!.replies.at(-1)).toBe("That took more than five minutes, so I stopped it.");
+      expect((await inject(r, "open chrome")).ok).toBe(true);
+    });
+
+    it("that is a question ends the wait there, so it can be answered", async () => {
+      let answered: (turn: BrainTurn) => void = () => {};
+      const turn = new Promise<BrainTurn>((resolve) => (answered = resolve));
+      const slots: RunnerSlots = { permanent: { tools: ["delete_to_recycle_bin"], run: async () => ({ ok: true, text: "moved" }) } };
+      const r = rig({ brain: { status: { ok: true, model: "qwen3:8b" }, answer: { steps: [] } }, agent: { turns: [turn, { call: { name: "answer", args: { text: "Deleted it." } } }], slots } });
+      const box = late(await inject(r, "delete the file x dot exe", 40_000));
+      answered({ call: { name: "delete_to_recycle_bin", args: { path: "C:\\x.exe" } } });
+      await pass(r, 2_000);
+      expect(box.result!.replies.at(-1)).toContain("Say confirm, or no");
+      expect((await inject(r, "confirm", 40_000)).replies).not.toContain("Another spoken command is still running.");
+    });
+  });
+
   it("stops waiting after 20 s and says it is still working", async () => {
     const r = rig({
       brain: { status: { ok: true } as BrainStatus, answer: { steps: [] } },
