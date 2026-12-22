@@ -619,13 +619,38 @@ describe("the AI planner", () => {
     expect(r.events).toContainEqual({ level: "info", event: "control_understood", data: { via: "ai", steps: 1, ms: expect.any(Number) } });
   });
 
-  it("without the AI (off, or not ready) the phrase is 'I didn't understand that'", async () => {
-    for (const brain of ["off", { status: { ok: false, reason: "unreachable" } }] as const) {
-      const r = rig({ brain });
-      await r.start();
-      await r.say(PHRASE);
-      expect(r.overlays[0]!.pill()).toBe("I didn't understand that");
-    }
+  it("with the AI switched off the phrase is 'I didn't understand that'", async () => {
+    const r = rig({ brain: "off" });
+    await r.start();
+    await r.say(PHRASE);
+    expect(r.overlays[0]!.pill()).toBe("I didn't understand that");
+  });
+
+  it.each([
+    ["unreachable", "Only simple commands work: the PC's AI isn't running. Start Ollama, or add a Claude key."],
+    ["model_missing", "Only simple commands work: Ollama lacks the model. On the PC: ollama pull qwen3:8b"],
+  ] as const)("with no AI to ask (%s) the phrase says what to do", async (reason, told) => {
+    const r = rig({ brain: { status: { ok: false, reason } } });
+    await r.start();
+    await r.say(PHRASE);
+    expect(r.overlays[0]!.pill()).toBe(told);
+  });
+
+  it("starting Ollama is enough: the next phrase looks again, once, and reaches the AI", async () => {
+    const r = rig({ brain: { status: { ok: false, reason: "unreachable" }, answer: { steps: [] } } });
+    const brain = (r.controller as unknown as { deps: VoiceControllerDeps }).deps.brain!;
+    let looks = 0;
+    let up = false;
+    brain.status = async () => (looks++, up ? { ok: true, model: "qwen3:8b" } : { ok: false, reason: "unreachable" });
+    await r.start();
+    await r.say(PHRASE);
+    expect(looks).toBe(1);
+    expect(r.brainCalls.ask).toEqual([]);
+    up = true;
+    await r.say(PHRASE);
+    await settle();
+    expect(looks).toBe(2);
+    expect(r.brainCalls.ask).toEqual([`Request: ${PHRASE}`]);
   });
 
   it("an empty plan from the AI is 'I didn't understand that' and nothing runs", async () => {
@@ -939,7 +964,7 @@ describe("the PC agent (setting on)", () => {
     const r = rig({ brain: { status: { ok: false, reason: "unreachable" } }, agent: { turns: [answer("x")] } });
     await r.start();
     await r.say(QUESTION);
-    expect(r.overlays[0]!.pill()).toBe("I didn't understand that");
+    expect(r.overlays[0]!.pill()).toContain("the PC's AI isn't running");
     expect(r.agentCalls.next).toBe(0);
   });
 

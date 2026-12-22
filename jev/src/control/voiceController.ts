@@ -48,6 +48,11 @@ const NOTHING_TO_REPEAT = "Nothing to repeat yet";
 const SAY_A_NUMBER = "Say a number, or stop";
 const SAY_CONFIRM = "Say confirm, or no";
 const SPEECH_FAILED = "Couldn't download the speech model. Check the internet connection, then try again.";
+/** What a phrase that needs the AI is told when there is none; "off" is the owner's own choice and keeps the usual words. */
+const NO_AI_TEXT: Partial<Record<string, string>> = {
+  unreachable: "Only simple commands work: the PC's AI isn't running. Start Ollama, or add a Claude key.",
+  model_missing: "Only simple commands work: Ollama lacks the model. On the PC: ollama pull qwen3:8b",
+};
 const OVERLAY_FAILED = "The voice control overlay stopped.";
 const HELPER_FAILED = "The control helper stopped.";
 const MIC_FAILED = "Couldn't start the microphone.";
@@ -174,6 +179,10 @@ interface Session {
   /** The PC microphone is used. False when a phone command turned voice control on: only the phone's words count. */
   micOn: boolean;
   brainReady: boolean;
+  /** Why it isn't, in words for the person; null while ready or not known yet. */
+  brainProblem: string | null;
+  /** The phrase (by `seq`) the last look at the AI was for: one look per phrase. */
+  brainLookedFor: number;
   /** The brain's status check has come back, either way: until then "not ready" only means "not known yet". */
   brainChecked: boolean;
   /** The brain was asked to load, so it is asked to unload. */
@@ -422,6 +431,8 @@ export class VoiceController {
       listening: false,
       micOn: mic,
       brainReady: false,
+      brainProblem: null,
+      brainLookedFor: 0,
       brainChecked: false,
       brainTouched: false,
       stopTick: () => {},
@@ -607,11 +618,18 @@ export class VoiceController {
   private startBrain(s: Session): void {
     const brain = this.deps.brain;
     if (!brain) return;
-    brain.status().then(
+    // This first look is the one for the phrase that turned voice control on.
+    s.brainLookedFor = s.seq + 1;
+    void this.lookAtBrain(s, brain);
+  }
+
+  private lookAtBrain(s: Session, brain: VoiceBrain): Promise<void> {
+    return brain.status().then(
       (status) => {
         this.whenCurrent(s, () => {
           s.brainChecked = true;
           s.brainReady = status.ok;
+          s.brainProblem = status.ok ? null : (NO_AI_TEXT[status.reason] ?? null);
           this.deps.log.info("control_brain", status.ok ? { ok: true } : { ok: false, reason: status.reason });
           if (!status.ok) return;
           s.brainTouched = true;
@@ -896,9 +914,24 @@ export class VoiceController {
   /** Not a grammar command: the local AI may turn it into steps. */
   private askBrain(s: Session, text: string, seq: number, heardAt: number): void {
     const brain = this.deps.brain;
+    // Not ready at the last look: one more look for this phrase, so starting Ollama is enough.
+    if (brain && !s.brainReady && s.brainChecked && seq > s.brainLookedFor) {
+      s.brainLookedFor = seq;
+      s.planning = true;
+      s.planSeq = seq;
+      this.say(s, WORKING_PILL, "doing", true);
+      void this.lookAtBrain(s, brain).then(() =>
+        this.whenCurrent(s, () => {
+          if (this.endPlanning(s, seq)) return;
+          this.askBrain(s, text, seq, heardAt);
+        }),
+      );
+      return;
+    }
     if (!brain || !s.brainReady) {
       this.deps.log.info("control_understood", { via: "none", ai: false });
-      this.say(s, REFUSALS.not_understood, "warn");
+      // A new install: "I didn't understand that" alone would not say that nothing is set up to understand it.
+      this.say(s, s.brainProblem ?? REFUSALS.not_understood, "warn", false, s.brainProblem ? { long: true, ms: readingMs(s.brainProblem) } : undefined);
       return;
     }
     if (s.agent && (isFileRequest(text) || namedCloseTarget(text) !== null)) {

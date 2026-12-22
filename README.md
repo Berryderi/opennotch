@@ -42,7 +42,7 @@ Claude API use is billed to your key. OpenNotch also has a daily limit, US$1 by 
 
 **In both modes:**
 
-- On first use it downloads a speech model (about 660 MB) and a small matching model (about 37 MB) from Hugging Face. Both are pinned to a commit.
+- On its first start it downloads a speech model (about 660 MB) and a small matching model (about 37 MB) from Hugging Face. Both are pinned to a commit. Voice commands work once the speech model is in: the PC page says when.
 - `npm run voice:get`, if you run it, downloads the spoken voice from GitHub. The voice then runs on your PC. Without it, the phone speaks replies with its browser's speech synthesis. Depending on the phone and the voice, the reply text may be processed by an online speech service.
 - Some commands open things in your browser. A web search goes to Google or the site. An email draft or a calendar event opens a Gmail or Google Calendar address that already contains the text.
 - "Start Claude Code on this project" runs Claude Code, which talks to Anthropic with your own Claude Code account.
@@ -93,9 +93,16 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 - Node.js 22.18 or newer
 - [Tailscale](https://tailscale.com) on the PC and on the phone, same account, with MagicDNS and HTTPS Certificates on (the phone's microphone only works over HTTPS)
 - [Git for Windows](https://git-scm.com/download/win), to clone the repo
-- One of: a Claude API key, or [Ollama](https://ollama.com) with a model (the default is `qwen3:8b`: `ollama pull qwen3:8b`)
+- One of: a Claude API key, or [Ollama](https://ollama.com) installed and running, with a model. The default is `qwen3:8b`: run `ollama pull qwen3:8b` before you start OpenNotch.
+- [Google Chrome](https://www.google.com/chrome/) for web searches, email drafts and calendar events
 
 ## Build from source
+
+### 1. Turn on two Tailscale settings (once)
+
+In the Tailscale admin console, open the DNS page. Turn on MagicDNS, then under **HTTPS Certificates** select **Enable HTTPS**. Tailscale asks you to accept that your machine names and your tailnet's DNS name are published in a public certificate ledger, so check that they contain nothing private. The official steps: [set up HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates).
+
+### 2. Build and start the app
 
 On the PC:
 
@@ -108,15 +115,33 @@ npm run app:build
 npm run app
 ```
 
-The app opens a window with a 6-digit code. Closing the window keeps OpenNotch in the tray. Quit is in the tray menu.
+After each update, run `npm ci`, `node node_modules/electron/install.js` and `npm run app:build` again.
 
-Make it reachable from your phone, on your private network only:
+On the first start it asks **Start OpenNotch when Windows starts?** (No unless you say Yes; you can change it later from the tray icon). The window then shows **Code to pair a phone** with a 6-digit code. On a first start the line about Jev reads **Jev: downloading its speech model (first start only)…** (about 660 MB). Voice commands work once it reads **Jev ready: it acts on phone commands only (this PC's mic stays off)**. If it says it couldn't download the speech model, check the internet connection and free disk space; it keeps trying. Closing the window keeps OpenNotch in the tray. Quit is in the tray menu.
+
+### 3. Choose the model
+
+For Claude, create an API key in the [Claude Console](https://platform.claude.com/keys/api-keys) (**Create key**; official steps: [get an API key](https://platform.claude.com/docs/en/get-api-key)). On the PC page, paste it under **Jev's Claude brain** and press **Save**. The line then says **key saved**. Read [What leaves your PC](#what-leaves-your-pc) first.
+
+For a local model, leave the key empty and keep Ollama running.
+
+### 4. Make the PC reachable from your phone
+
+On your private network only:
 
 ```
 tailscale serve --bg --https=8443 3000
 ```
 
-This forwarding stays on after you quit OpenNotch and after Windows restarts. If another program starts using port 3000, it becomes reachable through it. Check what is served with `tailscale serve status`. Turn this one off with `tailscale serve --https=8443 off` when you stop using OpenNotch.
+If it prints a `login.tailscale.com` link and waits, HTTPS certificates are still off: open the link and turn them on.
+
+Use port 8443. Run `tailscale serve status` and check that it lists this one, and that nothing else is served under this PC's Tailscale name, on port 443 or any other port. Never use `tailscale funnel` or a public tunnel.
+
+This forwarding stays on after you quit OpenNotch and after Windows restarts. If another program starts using port 3000, it becomes reachable through it. Turn this one off with `tailscale serve --https=8443 off` when you stop using OpenNotch.
+
+So that the PC page can show the address to open, type `https://<pc-name>.<tailnet>.ts.net:8443` there, under **Details**, in **Phone address (remembered here)**. `tailscale serve status` shows the real name.
+
+### 5. Check it before you pair a phone
 
 Check that the session endpoint refuses a request that doesn't carry the desktop app's key. Run it in a terminal on **another device on your tailnet**. A phone browser can't do this. Replace the example hostname with the one `tailscale serve status` shows.
 
@@ -134,18 +159,20 @@ curl -sS -o /dev/null -w '%{http_code}\n' -X POST 'https://example-pc.example-ta
 
 Continue only if it prints `403`. For anything else, including an error, run `tailscale serve --https=8443 off` and find out why before you pair a phone. This is a basic check, not a complete security test.
 
-On the phone:
+### 6. Pair your phone
+
+On the phone, with Tailscale connected:
 
 1. Open `https://<pc-name>.<tailnet>.ts.net:8443/desk`.
-2. Type the code from the PC.
-3. Tap the big button once and allow the microphone.
-4. Hold the button, say what you want, let go.
+2. Type the code from the PC. The PC page then says **Phone: connected**.
+3. Tap the big button (**Tap to start**) and allow the microphone. You see the PC's screen.
+4. Hold the button (**Hold to talk**), say "open the calculator", let go.
 
 Optional, for a better spoken voice (about 350 MB, runs on the PC): `npm run voice:get`.
 
 To turn it off: `tailscale serve --https=8443 off`, then Quit from the tray menu.
 
-Troubleshooting is in [docs/TRY-IT.md](docs/TRY-IT.md). More on the desktop app and staying paired is in [docs/DESK.md](docs/DESK.md).
+Using it from the phone and troubleshooting are in [docs/TRY-IT.md](docs/TRY-IT.md). More on the desktop app and staying paired is in [docs/DESK.md](docs/DESK.md).
 
 ## Known limits
 

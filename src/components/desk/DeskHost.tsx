@@ -10,7 +10,7 @@ import { useSearchParams } from "next/navigation";
 import { Button, Stage } from "@/components/ui";
 import { DESK_CODE_HEADER, DeskError, createSession, devices as getDevices, jevHealth, markPlayed, nextSay, postFrame, postJev, postJevText, postReply, postReplyText, postScreens, removeAllDevices, removeDevice, status as getStatus } from "@/lib/desk/client";
 import type { DeskClip, DeskDevice, DeskStatus } from "@/lib/desk/client";
-import { JEV_WORKING_TEXT, jevReply, replyBody, type ReplyCard } from "@/lib/desk/jev";
+import { JEV_WORKING_TEXT, jevFailureText, jevReply, jevStatusText, replyBody, type JevHealth, type ReplyCard } from "@/lib/desk/jev";
 import { clipToWav16k } from "@/lib/desk/jevAudio";
 import { clampScreen } from "@/lib/desk/screens";
 import { newPhones } from "./deskLogic";
@@ -131,7 +131,8 @@ export default function DeskHost() {
   const [typedPhoneUrl, setTypedPhoneUrl] = useState("");
   const [, tick] = useState(0);
   const [jevOn, setJevOn] = useState(false); // jev engine: the clip loop is running
-  const [jevUp, setJevUp] = useState<boolean | null>(null); // jev bridge answered /v1/health (null = not asked yet)
+  const [jevState, setJevState] = useState<JevHealth | null>(null); // jev bridge's /v1/health (null = not asked yet)
+  const jevReady = jevState?.ok === true && jevState.speechReady !== false;
 
   const codeRef = useRef<string | null>(null);
   const sinkRef = useRef("");
@@ -230,14 +231,14 @@ export default function DeskHost() {
     return () => clearInterval(timer);
   }, [code]);
 
-  // jev engine: "jev connected" comes from the bridge's /v1/health, through the server (the token never gets here).
+  // jev engine: "jev ready" comes from the bridge's /v1/health, through the server (the token never gets here).
   useEffect(() => {
     if (!jev) return;
     let stop = false;
     const poll = () =>
       jevHealth().then(
-        (h) => !stop && setJevUp(h.ok === true),
-        () => !stop && setJevUp(false),
+        (h) => !stop && setJevState(h),
+        () => !stop && setJevState({ ok: false }),
       );
     void poll();
     const timer = setInterval(poll, JEV_HEALTH_EVERY_MS);
@@ -513,7 +514,7 @@ export default function DeskHost() {
       } catch (err) {
         error = message(err);
         setAudioError(error);
-        text = `jev could not run that: ${error}`;
+        text = jevFailureText(err instanceof DeskError ? err.status : undefined, error);
       }
       try {
         const body = replyBody(text, card);
@@ -871,11 +872,9 @@ export default function DeskHost() {
               </li>
             ) : null}
             {jev ? (
-              <li data-on={jevUp === true}>
+              <li data-on={jevReady}>
                 <span className="desk-dot" aria-hidden="true" />
-                <span data-jev={jevUp === null ? "unknown" : jevUp ? "connected" : "off"}>
-                  {jevUp === null ? "Jev: checking…" : jevUp ? "Jev ready: it acts on phone commands only (this PC's mic stays off)" : "Jev isn't running: it starts with the OpenNotch app"}
-                </span>
+                <span data-jev={jevState === null ? "unknown" : jevReady ? "connected" : "off"}>{jevStatusText(jevState)}</span>
               </li>
             ) : null}
             {jev ? <DesktopKeyRow /> : null}

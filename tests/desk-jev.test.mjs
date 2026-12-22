@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { JEV_RATE, encodeWavPcm16, mixToMono } from "../src/lib/desk/wav.ts";
-import { JEV_WORKING_TEXT, fitReplyText, jevReplyText, MAX_REPLY_TEXT_BYTES, replacesSpeech } from "../src/lib/desk/jev.ts";
+import { JEV_WORKING_TEXT, fitReplyText, jevFailureText, jevReplyText, jevStatusText, MAX_REPLY_TEXT_BYTES, replacesSpeech } from "../src/lib/desk/jev.ts";
 import { defaultBridgeFile, readBridge } from "../src/lib/desk/jevBridge.ts";
 
 const ascii = (b, from, len) => String.fromCharCode(...b.slice(from, from + len));
@@ -102,4 +102,19 @@ test("the phone queues the result after Working on it for the same clip, and rep
   assert.equal(replacesSpeech(4, 4), false); // the result after Working on it: queue
   assert.equal(replacesSpeech(4, 5), true); // a newer clip: replace
   assert.equal(replacesSpeech(4, null), true); // unknown clip: replace
+});
+
+test("PC page: the Jev line says when the speech model is still coming, failed, or ready", () => {
+  assert.equal(jevStatusText(null), "Jev: checking…");
+  assert.equal(jevStatusText({ ok: false }), "Jev isn't running: it starts with the OpenNotch app");
+  assert.equal(jevStatusText({ ok: true, speechReady: false }), "Jev: downloading its speech model (first start only)…");
+  assert.equal(jevStatusText({ ok: true, speechReady: false, speechFailed: true }), "Jev: couldn't download its speech model. Check the internet connection and free disk space; it keeps trying.");
+  assert.equal(jevStatusText({ ok: true, speechReady: true }), "Jev ready: it acts on phone commands only (this PC's mic stays off)");
+  assert.equal(jevStatusText({ ok: true }), "Jev ready: it acts on phone commands only (this PC's mic stays off)");
+});
+
+test("phone: a 503 is already a whole sentence; any other failure keeps the prefix", () => {
+  assert.equal(jevFailureText(503, "I'm still downloading my speech model."), "I'm still downloading my speech model.");
+  assert.equal(jevFailureText(504, "jev took too long to answer."), "jev could not run that: jev took too long to answer.");
+  assert.equal(jevFailureText(undefined, "boom"), "jev could not run that: boom");
 });
