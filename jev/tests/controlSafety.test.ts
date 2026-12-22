@@ -70,6 +70,8 @@ describe("REFUSALS", () => {
     "no_window", "cancelled", "mouse", "timeout", "helper", "not_understood", "no_pointer", "moved", "unreadable",
     // Follow-up 2, item 4: Enter in a command window only on a line typed by voice and shown whole.
     "terminal_line",
+    // A key waits for "confirm" by the focused thing's name, and goes only while that still has the keyboard.
+    "focus_moved",
   ];
 
   it("has exactly the spec's codes, each with a short plain pill text", () => {

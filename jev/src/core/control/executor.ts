@@ -7,9 +7,11 @@ import type { Rect } from "../screen/displays";
 import { SCROLL_NOTCHES, type CursorCommand } from "../screen/commands";
 import type { Point } from "../screen/point";
 import type { Logger } from "../log";
+import { readingMs } from "../agent/describe";
+import { clickAsk, keyAsk } from "./askText";
 import { fileLabel, fileQueryWords, openablePath } from "./files";
 import type { GroundResult } from "./ground";
-import type { ControlHelperPort, HitReply, InputReply, UiElement, WindowInfo } from "./helper";
+import type { ControlHelperPort, FocusReply, HitReply, InputReply, UiElement, WindowInfo } from "./helper";
 import { isRiskyName, refusalText, type RefusalCode } from "./safety";
 import type { ScreenInfo } from "./screens";
 import { describeStep, type KeyChord, type MouseButton, type ScrollAmount, type Step } from "./steps";
@@ -153,7 +155,10 @@ interface ClickTarget {
   /** Kept in memory to check the thing is still there at click time; never logged or shown. */
   name: string;
   hwnd: number;
+  /** The window it was read from, for the app's name in the question. */
+  win: WindowInfo;
   risky: boolean;
+  cut: boolean;
 }
 
 interface Numbered extends ClickTarget {
@@ -168,7 +173,6 @@ function needsConfirm(element: Pick<UiElement, "name" | "cut">): boolean {
   return element.cut === true || isRiskyName(element.name);
 }
 
-const CLICK_ASK = "Say confirm to click it, or stop";
 /** A spoken or planned Delete, in fixed words (follow-up 5.1; security row 7). */
 const PLAN_DELETE_ASK = "Press Delete in File Explorer: this deletes what is selected. Say confirm, or stop";
 const PLAN_DELETE_NO_WINDOW_ASK = "Press Delete with no window in front: it may delete what is selected. Say confirm, or stop";
@@ -181,6 +185,11 @@ function isExplorer(win: WindowInfo): boolean {
 /** Chrome's windows (the helper sends the process name without ".exe"; either form is accepted). */
 function isChrome(win: WindowInfo): boolean {
   return win.process.toLowerCase().replace(/\.exe$/, "") === "chrome";
+}
+
+function sameFocus(a: FocusReply, b: FocusReply): boolean {
+  if (!a.ok || !b.ok) return a.ok === b.ok;
+  return a.name === b.name && a.cut === b.cut && a.editable === b.editable && a.page === b.page;
 }
 
 function centre(rect: Rect): Point {
@@ -353,8 +362,8 @@ export class Executor {
     this.ports.ui.badges(this.numbered.map(({ n, rect }) => ({ n, rect })));
   }
 
-  private target(hwnd: number, element: UiElement): ClickTarget {
-    return { rect: element.rect, name: element.name, hwnd, risky: needsConfirm(element) };
+  private target(win: WindowInfo, element: UiElement): ClickTarget {
+    return { rect: element.rect, name: element.name, hwnd: win.hwnd, win, risky: needsConfirm(element), cut: element.cut === true };
   }
 
   // ---------- the steps ----------
@@ -444,6 +453,8 @@ export class Executor {
           // owner's "confirm". The agent's own keys are confirmed by its driver. The key still goes only to `win`
           // (the helper refuses it once another window is in front).
           await this.askConfirm(s, win ? win.rect : null, win ? PLAN_DELETE_ASK : PLAN_DELETE_NO_WINDOW_ASK);
+        } else if (!(win && isTerminal(win))) {
+          await this.askAboutKey(s, win, step.keys);
         }
         return this.input(s, () => this.ports.helper.keys(step.keys, win ? win.hwnd : null));
       }
@@ -717,7 +728,7 @@ export class Executor {
   }
 
   private async clickNamed(s: Session, what: string, button: MouseButton, opts: RunOptions): Promise<void> {
-    const { hwnd, elements, win } = await this.scanTarget(s);
+    const { elements, win } = await this.scanTarget(s);
     // The click is sent only to this window (the hit test before it refuses any other), so this is the one checked.
     if (opts.inputGuard && !opts.inputGuard(win, "click")) throw new Stop("blocked");
     if (isTerminal(win)) {
@@ -736,19 +747,19 @@ export class Executor {
     if (found.kind === "one") {
       index = found.index;
     } else if (found.kind === "many" && found.indexes.length > 0) {
-      index = await this.chooseAmong(s, hwnd, elements, found.indexes);
+      index = await this.chooseAmong(s, win, elements, found.indexes);
     } else {
       throw new Stop("not_found");
     }
     const el = elements[index];
     if (!el) throw new Stop("not_found");
-    await this.clickElement(s, this.target(hwnd, el), button);
+    await this.clickElement(s, this.target(win, el), button);
   }
 
   /** Numbers the candidates, waits for the user to say one, and returns the chosen element's index. */
-  private async chooseAmong(s: Session, hwnd: number, elements: UiElement[], indexes: number[]): Promise<number> {
+  private async chooseAmong(s: Session, win: WindowInfo, elements: UiElement[], indexes: number[]): Promise<number> {
     const picks = indexes.filter((i) => elements[i] !== undefined).slice(0, MAX_NUMBERED);
-    this.setNumbers(picks.map((i) => this.target(hwnd, elements[i]!)));
+    this.setNumbers(picks.map((i) => this.target(win, elements[i]!)));
     s.choiceBadges = true;
     this.ports.ui.say("Say the number of the one you want", "info");
     const answer = await this.wait(s, ANSWER_WAIT_MS, "number");
@@ -780,7 +791,7 @@ export class Executor {
     const at = centre(target.rect);
     let confirmed = false;
     if (target.risky) {
-      await this.askConfirm(s, target.rect);
+      await this.askConfirm(s, target.rect, clickAsk(target.name, target.win, { nameCut: target.cut }));
       confirmed = true;
     }
     await this.ring(s, target.rect);
@@ -788,26 +799,45 @@ export class Executor {
     if (confirmed) {
       // The user said yes to this thing by its name: it must still be what the click would reach.
       if (!there.names.includes(target.name)) throw new Stop("moved");
-    } else if (there.cut || there.names.some(isRiskyName)) {
-      await this.askConfirm(s, target.rect);
-      // As on the early path: the ring shows again after the yes, and moving the mouse during it stops the click.
-      await this.ring(s, target.rect);
-      // The yes was for what was there when it was asked; anything different by now is not what was confirmed.
-      const now = await this.hitAt(s, at, target.hwnd);
-      if (now.cut !== there.cut || now.names.length !== there.names.length || now.names.some((n, i) => n !== there.names[i])) throw new Stop("moved");
+    } else {
+      await this.askIfRisky(s, at, target.rect, target.win, there);
     }
     await this.input(s, () => this.ports.helper.click(at, button, target.hwnd));
     this.clearNumbers();
     s.lastPointer = at;
   }
 
-  /** Shows the ring and waits for "confirm"; no answer in time ends the run. */
-  private async askConfirm(s: Session, rect: Rect | null, ask = CLICK_ASK): Promise<void> {
+  /** Asks about something risky or unread found at the point right before a click, naming what is really there. */
+  private async askIfRisky(s: Session, at: Point, rect: Rect, win: WindowInfo | null, there: Extract<HitReply, { ok: true }>): Promise<void> {
+    const risky = there.names.find(isRiskyName);
+    if (!there.cut && risky === undefined) return;
+    await this.askConfirm(s, rect, clickAsk(risky ?? there.names[0] ?? "", win, { unread: there.cut }));
+    // As on the early path: the ring shows again after the yes, and moving the mouse during it stops the click.
+    await this.ring(s, rect);
+    // The yes was for what was there when it was asked; anything different by now is not what was confirmed.
+    const now = await this.hitAt(s, at, there.hwnd);
+    if (now.cut !== there.cut || now.names.length !== there.names.length || now.names.some((n, i) => n !== there.names[i])) throw new Stop("moved");
+  }
+
+  /** Enter, Space and Delete can press or remove what has the keyboard: asked about by name (askText.ts). */
+  private async askAboutKey(s: Session, win: WindowInfo | null, keys: KeyChord): Promise<void> {
+    if (keys !== "enter" && keys !== "ctrl+enter" && keys !== "space" && keys !== "delete") return;
+    const focus = await this.call(s, () => this.ports.helper.focused());
+    const ask = keyAsk(keys, focus, win);
+    if (ask === null) return;
+    await this.askConfirm(s, win ? win.rect : null, ask);
+    // The yes was for that thing: the key goes only if it still has the keyboard.
+    if (!sameFocus(focus, await this.call(s, () => this.ports.helper.focused()))) throw new Stop("focus_moved");
+  }
+
+  /** Shows the ring and waits for "confirm": time to read the question, then to answer. No answer ends the run. */
+  private async askConfirm(s: Session, rect: Rect | null, ask: string): Promise<void> {
+    const ms = ANSWER_WAIT_MS + readingMs(ask);
     this.confirming = true;
-    if (rect) this.ports.ui.cue(rect, ANSWER_WAIT_MS);
+    if (rect) this.ports.ui.cue(rect, ms);
     this.ports.ui.say(ask, "warn");
     try {
-      const answer = await this.wait(s, ANSWER_WAIT_MS, "confirm");
+      const answer = await this.wait(s, ms, "confirm");
       if (answer === TIMEOUT) throw new Stop("timeout");
     } finally {
       this.confirming = false;
@@ -846,13 +876,18 @@ export class Executor {
     const half = HERE_BOX_PX / 2;
     const box: Rect = { x: at.x - half, y: at.y - half, w: HERE_BOX_PX, h: HERE_BOX_PX };
     await this.ring(s, box);
+    // The same rule as a click by name: what is under the pointer is read, and a risky thing is asked about.
+    const there = await this.call(s, () => this.ports.helper.hit(at));
+    if (!there.ok) throw new Stop(there.reason === "blocked" ? "unreadable" : there.reason);
+    const win = (await this.call(s, () => this.ports.helper.windows())).find((w) => w.hwnd === there.hwnd) ?? null;
+    await this.askIfRisky(s, at, box, win, there);
     await this.input(s, () => this.ports.helper.clickHere(button));
     s.lastPointer = at;
   }
 
   private async showNumbers(s: Session, screen: number | undefined): Promise<void> {
-    const { hwnd, elements } = await this.scanTarget(s, screen);
-    this.setNumbers(elements.slice(0, MAX_NUMBERED).map((e) => this.target(hwnd, e)));
+    const { elements, win } = await this.scanTarget(s, screen);
+    this.setNumbers(elements.slice(0, MAX_NUMBERED).map((e) => this.target(win, e)));
     if (this.numbered.length > 0) this.stopNumbersTimer = this.ports.after(NUMBERS_SHOWN_MS, () => this.clearNumbers());
     this.ports.ui.say(this.numbered.length > 0 ? "Say a number" : "Nothing to click here", "info");
   }

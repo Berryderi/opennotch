@@ -42,7 +42,7 @@ const ENTER_KEYS = new Set(["enter", "ctrl+enter"]);
  * notepad, notepad++: a new line in a text file; winword, excel, powerpnt, onenote: a new paragraph, cell or line;
  * calculatorapp: equals.
  */
-const ENTER_FREE = new Set([...BROWSER_PROCESSES, "notepad", "notepad++", "winword", "excel", "powerpnt", "onenote", "calculatorapp"]);
+export const ENTER_FREE = new Set([...BROWSER_PROCESSES, "notepad", "notepad++", "winword", "excel", "powerpnt", "onenote", "calculatorapp"]);
 
 const processOf = (front: FrontWindow): string => front.process.trim().toLowerCase().replace(/\.exe$/, "");
 

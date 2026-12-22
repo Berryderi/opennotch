@@ -268,6 +268,9 @@ function windowAppLabel(win: { process: string; title: string }): string {
   return title === "" ? "a Store app" : `the Store app “${title}”`;
 }
 
+/** For the executor's own questions (askText.ts). */
+export const appLabelOf = windowAppLabel;
+
 /** Characters of the front window's title in a send's confirm: enough to tell the chat or the mail. */
 const SEND_TITLE_CHARS = 60;
 const SEND_TAIL = ": this sends what is typed";

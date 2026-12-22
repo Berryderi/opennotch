@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Executor, type Outcome, type RunOptions } from "../src/core/control/executor";
-import type { ControlHelperPort, FindReply, HitReply, InputReply, ScanReply, ThemeFacts, ThemeMode, UiElement, VolumeFacts, WindowInfo } from "../src/core/control/helper";
+import type { FocusReply, ControlHelperPort, FindReply, HitReply, InputReply, ScanReply, ThemeFacts, ThemeMode, UiElement, VolumeFacts, WindowInfo } from "../src/core/control/helper";
 import { REFUSALS } from "../src/core/control/safety";
 import type { ScreenInfo } from "../src/core/control/screens";
 import type { Step } from "../src/core/control/steps";
@@ -28,6 +28,7 @@ class FakeDesktop implements ControlHelperPort, AgentActHelper {
   settings: string[] = [];
   failSettings = false;
   windows = async (): Promise<WindowInfo[]> => this.wins.map((w) => ({ ...w }));
+  focused = async (): Promise<FocusReply> => ({ ok: true, name: "", cut: false, editable: false, page: false });
   scan = async (hwnd: number): Promise<ScanReply> => ({ window: this.wins.find((w) => w.hwnd === hwnd)!, elements: this.elements, truncated: false, ms: 1 });
   pointer = async (): Promise<Point> => ({ x: 5, y: 5 });
   hit = async (): Promise<HitReply> => ({ ok: true, hwnd: 1, names: this.elements.map((e) => e.name), cut: false });
@@ -353,7 +354,7 @@ describe("agentActTools with the real executor: every guard applies unchanged", 
     desk.elements = [{ type: "Button", name: "Delete account", rect: rect(10, 10, 40, 20), enabled: true, editable: false, password: false }];
     const r = await run("click", { target: "Delete account" });
     expect(r).toEqual({ ok: false, reason: `${REFUSALS.timeout}. Nobody said confirm: do not try again.` });
-    expect(said).toContain("Say confirm to click it, or stop");
+    expect(said).toContainEqual(expect.stringMatching(/^Click “Delete account” in .+\. Say confirm to click it, or stop$/));
     expect(desk.inputs).toEqual([]);
   });
 
@@ -476,13 +477,13 @@ describe("agentActTools with the real executor: every guard applies unchanged", 
       bare.desk.elements = [element];
       const r = await bare.run(send.name, send.args);
       expect(!r.ok && r.reason).toContain("look again first");
-      expect(bare.said).not.toContain("Say confirm to click it, or stop");
+      expect(bare.said.join(" ")).not.toContain("Say confirm to click it");
       const ok = withRealExecutor();
       ok.desk.wins = [discord()];
       ok.desk.elements = [element];
       ok.run.confirmedWindow(send, { hwnd: 7, title: "#general - Discord" });
       await ok.run(send.name, send.args);
-      expect(ok.said).toContain("Say confirm to click it, or stop");
+      expect(ok.said).toContainEqual(expect.stringMatching(/^Click “Send” in .+\. Say confirm to click it, or stop$/));
     });
   });
 
