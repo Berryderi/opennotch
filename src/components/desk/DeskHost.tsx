@@ -203,6 +203,7 @@ export default function DeskHost() {
 
   function stopSharing() {
     stoppedRef.current = true;
+    setShareError(null); // it may still say "Trying again"
     releaseScreen("stopped");
   }
 
@@ -731,7 +732,7 @@ export default function DeskHost() {
         frameTimes.current = [...frameTimes.current.filter((t) => now - t < FPS_WINDOW_MS), now];
         const ft = frameTimes.current; // frames per second between the first and last upload in the window
         setFps(ft.length > 1 ? Math.round(((ft.length - 1) / ((ft[ft.length - 1] - ft[0]) / 1000)) * 10) / 10 : 0);
-        setShareError(null);
+        if (failedAtRef.current === null) setShareError(null); // a failed monitor switch stays on screen while the old one still streams
       } catch (err) {
         if (!sharingRef.current || genRef.current !== gen || track.readyState !== "live") break;
         setShareError(message(err));
