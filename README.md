@@ -64,7 +64,7 @@ So:
 
 - **Use it on your private tailnet only.** `tailscale serve`, never `tailscale funnel`, never a public tunnel. On the open internet a 6-digit code is not enough.
 - **Pair only your own phone.** Don't show or send the code to anyone. If you lose the phone, first revoke it in Tailscale (remove the device in the Tailscale admin console), then remove it on the PC (Paired phones, Remove).
-- **Don't put the code in a link.** The API also accepts it as `?code=` in a URL, and URLs end up in logs and browser history.
+- **Don't put the code in a link.** The API accepts pairing codes only in the `x-desk-code` header. URLs can end up in logs and browser history.
 - **Don't serve anything else under your PC's Tailscale name.** Browsers send the pairing cookie to every port of the same name, so a program behind another port could read it and act as your phone.
 
 ### What the code does

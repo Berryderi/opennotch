@@ -18,7 +18,7 @@ assert(own.status === 200 && /^\d{6}$/.test(code), "session from the app's own p
 
 assert((await req("/api/desk/status")).status === 401, "no code -> 401");
 assert((await req("/api/desk/status", { code: "000000" === code ? "111111" : "000000" })).status === 401, "wrong code -> 401");
-assert((await req(`/api/desk/status?code=${code}`)).status === 200, "?code= works like the header");
+assert((await req(`/api/desk/status?code=${code}`)).status === 401, "a valid pairing code in ?code= is refused");
 const cfg = await (await req("/api/desk/config")).json();
 assert("phoneUrl" in cfg, `config needs no code -> {phoneUrl: ${JSON.stringify(cfg.phoneUrl)}}`);
 
@@ -151,7 +151,8 @@ assert((await req("/api/desk/status", { code: code3, headers: tailnet })).status
 // Anything but six ASCII digits is a wrong try like any other: refused, counted, never an error.
 const odd = ["١٢٣٤٥٦", "１２３４５６", "ééé123", "12345", "1234567"];
 const oddStatus = [];
-for (const c of odd) oddStatus.push((await req(`/api/desk/status?code=${encodeURIComponent(c)}`, { headers: tailnet })).status);
+// Fetch headers take byte strings. Send the UTF-8 bytes of the non-ASCII digits.
+for (const c of odd) oddStatus.push((await req("/api/desk/status", { code: Buffer.from(c).toString("latin1"), headers: tailnet })).status);
 assert(oddStatus.join() === "401,401,401,401,429", `non-ASCII and wrong-length codes from the tailnet -> ${oddStatus.join(",")} (counted, never 500)`);
 await req("/api/desk/session", { method: "POST" });
 

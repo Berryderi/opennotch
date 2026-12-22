@@ -10,11 +10,11 @@ export const json = (body: unknown, status = 200) =>
 export const fail = (status: number, error: string) => json({ error }, status);
 
 const WRONG_CODE = "Wrong or expired pairing code.";
-const givenCode = (request: Request) => request.headers.get(DESK_CODE_HEADER) ?? new URL(request.url).searchParams.get("code");
+const givenCode = (request: Request) => request.headers.get(DESK_CODE_HEADER);
 /** The account `tailscale serve` says is asking (it drops any value a client sends), or null: tagged device, or no serve. */
 export const tailscaleLogin = (request: Request) => request.headers.get("tailscale-user-login");
 
-/** null when the pairing code (header x-desk-code or ?code=) is right; otherwise the 401/429 to return.
+/** null when the pairing code (x-desk-code header) is right; otherwise the 401/429 to return.
  *  `pairing`: only the code the PC shows now will do (see codeMatches in ./store). */
 export function requireCode(request: Request, pairing = false): Response | null {
   const result = checkCode(givenCode(request), Date.now(), codeSource(request), pairing);
@@ -52,7 +52,7 @@ function codeAuth(request: Request): Auth {
 
 /**
  * null when the request may go on, else the 401/403/429 to return. Allowed when EITHER
- * - the pairing code (header x-desk-code or ?code=) is right (unchanged: the PC page and the test scripts use it), OR
+ * - the pairing code (x-desk-code header) is right (unchanged: the PC page and the test scripts use it), OR
  * - the device cookie is valid AND the request has `x-opennotch-device: 1` AND it comes from our own page
  *   (Sec-Fetch-Site same-origin or absent): the CSRF guard of design doc section 4. Tokens are never read from a URL.
  */
