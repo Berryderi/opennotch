@@ -93,6 +93,9 @@ export function silentWav(samples = 800, rate = 8000): Uint8Array {
 /** Only answers to clips this phone sent in this session are played (old replies on the server are skipped). */
 export const isOurReply = (sayId: number | null, sent: ReadonlySet<number>): boolean => sayId !== null && sent.has(sayId);
 
+/** A due reminder newer than the last one this phone showed (kept across reloads). */
+export const isNewReminder = (at: number | undefined, lastShown: number): boolean => at !== undefined && at > lastShown;
+
 export const BACKOFF_MIN_MS = 2_000;
 export const BACKOFF_MAX_MS = 30_000;
 /** Reconnect wait after a failed request: 2 s, then doubling up to 30 s (0 = the last request worked). */

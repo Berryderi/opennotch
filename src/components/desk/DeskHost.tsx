@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useSearchParams } from "next/navigation";
 import { Button, Stage } from "@/components/ui";
-import { DESK_CODE_HEADER, DeskError, createSession, devices as getDevices, getLateJev, jevHealth, markPlayed, nextSay, postFrame, postJev, postJevText, postReply, postReplyText, postScreens, removeAllDevices, removeDevice, status as getStatus } from "@/lib/desk/client";
+import { DESK_CODE_HEADER, DeskError, createSession, devices as getDevices, getLateJev, jevHealth, markPlayed, postReminder, nextSay, postFrame, postJev, postJevText, postReply, postReplyText, postScreens, removeAllDevices, removeDevice, status as getStatus } from "@/lib/desk/client";
 import type { DeskClip, DeskDevice, DeskStatus } from "@/lib/desk/client";
 import { JEV_WORKING_TEXT, jevFailureText, jevReply, jevStatusText, replyBody, type JevHealth, type ReplyCard } from "@/lib/desk/jev";
 import { ClipQueue, NOT_SENT } from "@/lib/desk/clipQueue";
@@ -47,6 +47,7 @@ const DROPPED_TEXT = {
   late: "Skipped: that waited too long. Say it again.",
 } as const;
 const STOP_EXPECT = "stop"; // a tapped "stop" answers no particular question, but the route wants one named
+const KEPT_REMINDERS = 10; // for a phone that is not connected yet
 // "both" keeps the original subtitle word for word.
 const ROLE_SUBTITLE: Record<HostRole, string> = {
   both: "Keep this tab open on the Mac. It shares the screen and plays the phone's voice for VoiceOS.",
@@ -266,13 +267,39 @@ export default function DeskHost() {
     setTypedPhoneUrl(window.localStorage.getItem(PHONE_URL_KEY) ?? "");
   }, [newSession, host.join, host.joinError]);
 
+  const phoneOnlineRef = useRef(false);
+  useEffect(() => {
+    phoneOnlineRef.current = stat?.phoneOnline === true;
+  }, [stat]);
+
   // jev engine: "jev ready" comes from the bridge's /v1/health, through the server (the token never gets here).
   useEffect(() => {
     if (!jev) return;
     let stop = false;
+    let sending = false;
+    let held: { text: string; at: number }[] = []; // due reminders the phone has not had; a reload of this page drops them
+    const send = async () => {
+      if (sending) return;
+      sending = true;
+      try {
+        while (!stop && held.length > 0 && phoneOnlineRef.current && codeRef.current) {
+          await postReminder(codeRef.current, held[0]!.text, held[0]!.at);
+          held = held.slice(1);
+        }
+      } catch (err) {
+        console.warn(JSON.stringify({ event: "desk.reminder_failed", error: message(err) }));
+      } finally {
+        sending = false;
+      }
+    };
     const poll = () =>
       jevHealth().then(
-        (h) => !stop && setJevState(h),
+        (h) => {
+          if (stop) return;
+          setJevState(h);
+          held = [...held, ...(h.notices ?? [])].slice(-KEPT_REMINDERS);
+          void send();
+        },
         () => !stop && setJevState({ ok: false }),
       );
     void poll();

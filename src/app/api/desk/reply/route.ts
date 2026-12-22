@@ -1,7 +1,8 @@
 // The phone hears VoiceOS answer (desk-lock.md "Extension 14:21"). Mirrors /api/desk/say, the other way round:
 // POST /api/desk/reply (host, audio/* <= 3 MB, header x-say-id = the clip it answers) -> {id}
 // Also POST application/json {text, card?} (<= 4 KB): a text reply (the jev engine); card (#29, optional) says how the
-// phone shows it (a confirm, numbered choices, or done) and is kept only when valid. It is stored as the JSON body itself, so
+// phone shows it (a confirm, numbered choices, or done) and is kept only when valid; reminder (a time) marks a due
+// reminder, which answers no clip. It is stored as the JSON body itself, so
 // the GET serves it with content-type application/json and the same x-id / x-say-id headers.
 // GET  /api/desk/reply?after=<id> (phone) -> long-poll <= 25 s: 200 audio (original type) or JSON + x-id + x-say-id, or 204.
 import { afterParam, fail, json, readBytes, refuseUnlessThisMac, requireAuth } from "@/lib/desk/http";
@@ -13,12 +14,14 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 /** The trimmed text of a {"text": "...", "card"?: ...} body and its card if valid, or null when it is not that. */
-function textOf(body: Uint8Array): { text: string; card?: ReturnType<typeof cleanCard> } | null {
+function textOf(body: Uint8Array): { text: string; card?: ReturnType<typeof cleanCard>; reminder?: number } | null {
   try {
-    const parsed = JSON.parse(new TextDecoder().decode(body)) as { text?: unknown; card?: unknown } | null;
+    const parsed = JSON.parse(new TextDecoder().decode(body)) as { text?: unknown; card?: unknown; reminder?: unknown } | null;
     const text = parsed?.text;
     if (typeof text !== "string" || !text.trim()) return null;
     const card = cleanCard(parsed?.card);
+    const reminder = parsed?.reminder;
+    if (typeof reminder === "number" && Number.isFinite(reminder)) return { text: text.trim(), reminder };
     return card ? { text: text.trim(), card } : { text: text.trim() };
   } catch {
     return null;

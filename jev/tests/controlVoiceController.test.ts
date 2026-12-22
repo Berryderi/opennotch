@@ -1380,6 +1380,22 @@ describe("announce: a note from outside a command (an agent timer that came due,
     r.controller.announce("Reminder: check the oven");
     expect(r.overlays[0]!.pill()).toBe("Reminder: check the oven");
   });
+
+  it("never becomes part of a running command's reply: the phone gets it on its own", async () => {
+    const r = rig({ brain: { status: { ok: true } as BrainStatus, answer: new Promise(() => {}) as never } });
+    await r.start();
+    r.transcripts.push("frobnicate the quux");
+    let result: Awaited<ReturnType<VoiceController["inject"]>> | undefined;
+    void r.controller.inject(AUDIO).then((x) => (result = x));
+    await settle();
+    r.controller.announce("Reminder: check the oven");
+    r.controller.stopTap();
+    for (let i = 0; i < 5 && result === undefined; i++) {
+      r.timers.advance(BATCH_MS);
+      await settle();
+    }
+    expect(result!.replies).not.toContain("Reminder: check the oven");
+  });
 });
 
 describe("a waiting question stays (follow-up 2, item 1)", () => {

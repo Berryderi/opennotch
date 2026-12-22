@@ -469,3 +469,12 @@ describe("bridge: an answer that comes after the first reply", () => {
     expect((await r.call(`/v1/late/${id}`)).status).toBe(404);
   });
 });
+
+describe("bridge: due reminders", () => {
+  it("go out with the health answer, scrubbed, once", async () => {
+    let held = [{ text: "Reminder: open C:\\Users\\casey\\x", at: 5 }];
+    const r = await makeRig({ takeNotices: () => held.splice(0) });
+    expect((await r.call("/v1/health")).json.notices).toEqual([{ text: "Reminder: open <profile>\\x", at: 5 }]);
+    expect((await r.call("/v1/health")).json).not.toHaveProperty("notices");
+  });
+});

@@ -51,6 +51,8 @@ export interface BridgeDeps {
   stopCheck(samples: Float32Array): Promise<InjectResult | null>;
   /** VoiceController.stopTap: the same for a tapped "stop". */
   stopTap(): InjectResult;
+  /** Reminders that came due since the last call. */
+  takeNotices?(): { text: string; at: number }[];
   /** A timer; returns its cancel. A test seam: setTimeout otherwise. */
   after?(ms: number, fn: () => void): () => void;
   /** Errors shown to the caller never carry the user's profile path. */
@@ -207,7 +209,8 @@ export class Bridge {
     const pathname = (req.url ?? "").split("?")[0];
     if (req.method === "GET" && pathname === "/v1/health") {
       const failed = this.deps.speechFailed?.() ? { speechFailed: true } : {};
-      return sendJson(res, 200, { ok: true, voiceOn: this.deps.voiceOn(), speechReady: this.deps.speechReady(), ...failed });
+      const notices = (this.deps.takeNotices?.() ?? []).map(({ text, at }) => ({ text: this.deps.scrub(text), at }));
+      return sendJson(res, 200, { ok: true, voiceOn: this.deps.voiceOn(), speechReady: this.deps.speechReady(), ...failed, ...(notices.length ? { notices } : {}) });
     }
     const late = /^\/v1\/late\/([0-9a-f]{32})$/.exec(pathname ?? "");
     if (req.method === "GET" && late) return this.poll(res, late[1]!);

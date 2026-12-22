@@ -282,7 +282,10 @@ export class VoiceController {
    */
   announce(text: string): void {
     const s = this.session;
-    if (s) this.say(s, text, "info", false, { long: true, ms: readingMs(text) });
+    if (!s) return;
+    // Drawn, not said: say() would put it in a running command's reply too, and the phone gets reminders on their own.
+    s.message = { text: clip(text, MAX_LONG_PILL_CHARS), tone: "info", until: this.deps.now() + readingMs(text), long: true };
+    this.redraw(s);
   }
 
   /**

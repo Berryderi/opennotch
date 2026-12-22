@@ -30,7 +30,7 @@ export type DeskFrame = { seq: number; blob: Blob };
  *  expect: the exact question of the card it answers (set by the server from the card's reply). */
 export type DeskClip = { id: number; blob: Blob; type: string; at?: number | null; text?: string; expect?: string };
 /** VoiceOS's spoken answer recorded on the Mac; sayId = the phone clip it answers (null if unknown). */
-export type DeskReply = DeskClip & { sayId: number | null; text?: string; card?: ReplyCard }; // text: a text reply (jev), spoken by the phone; card: how to show it
+export type DeskReply = DeskClip & { sayId: number | null; text?: string; card?: ReplyCard; reminder?: number }; // text: a text reply (jev), spoken by the phone; card: how to show it
 
 /** Why a paired phone got a 401: removed on the PC, unused for 90 days, or not paired at all. */
 export type DeskRefusal = "removed" | "expired" | "unknown";
@@ -123,6 +123,11 @@ export async function postReplyText(auth: DeskAuth, text: string, sayId?: number
   return (await call("/api/desk/reply", auth, { method: "POST", headers, body: JSON.stringify(card ? { text, card } : { text }) })).json();
 }
 
+/** Host: a due reminder, which answers no clip. */
+export async function postReminder(auth: DeskAuth, text: string, at: number): Promise<void> {
+  await call("/api/desk/reply", auth, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, reminder: at }) });
+}
+
 /** Phone: the next reply newer than `after` (long-poll, up to 25 s). null = nothing yet: call again. */
 export async function nextReply(auth: DeskAuth, after: number, signal?: AbortSignal): Promise<DeskReply | null> {
   const res = await call(`/api/desk/reply?after=${after}`, auth, { signal });
@@ -132,8 +137,9 @@ export async function nextReply(auth: DeskAuth, after: number, signal?: AbortSig
   const blob = await res.blob();
   const reply: DeskReply = { id: Number(res.headers.get("x-id")), sayId: sayId ? Number(sayId) : null, blob, type };
   if (type.startsWith("application/json")) {
-    const body = JSON.parse(await blob.text()) as { text?: unknown; card?: unknown };
+    const body = JSON.parse(await blob.text()) as { text?: unknown; card?: unknown; reminder?: unknown };
     if (typeof body.text === "string") reply.text = body.text;
+    if (typeof body.reminder === "number") reply.reminder = body.reminder;
     const card = cleanCard(body.card);
     if (card && reply.text !== undefined) reply.card = card;
   }
@@ -169,8 +175,8 @@ export async function status(auth: DeskAuth): Promise<DeskStatus> {
   return (await call("/api/desk/status", auth)).json();
 }
 
-/** Host (jev engine): the bridge's /v1/health ({ok, voiceOn, speechReady, speechFailed?}); throws DeskError(503) when jev's bridge is off. */
-export async function jevHealth(): Promise<{ ok: boolean; voiceOn?: boolean; speechReady?: boolean; speechFailed?: boolean }> {
+/** Host (jev engine): the bridge's /v1/health ({ok, voiceOn, speechReady, speechFailed?, notices?}); throws DeskError(503) when jev's bridge is off. */
+export async function jevHealth(): Promise<{ ok: boolean; voiceOn?: boolean; speechReady?: boolean; speechFailed?: boolean; notices?: { text: string; at: number }[] }> {
   return (await call("/api/desk/jev", null)).json();
 }
 

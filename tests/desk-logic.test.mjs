@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { CAPTURE_RETRY_MS, captureDecision, cleanCode, fmtTimer, fpsFrom, level, linkState, macHeard, NEW_PHONE_MS, newPhones, pickMime } from "../src/components/desk/deskLogic.ts";
+import { CAPTURE_RETRY_MS, captureDecision, cleanCode, fmtTimer, fpsFrom, isNewReminder, level, linkState, macHeard, NEW_PHONE_MS, newPhones, pickMime } from "../src/components/desk/deskLogic.ts";
 
 test("desktop waits at startup and resumes on the first connected poll", () => {
   assert.equal(captureDecision(false, null, false), "pause");
@@ -103,4 +103,11 @@ test("the PC flags a phone paired in the last few minutes, and only those", () =
   assert.deepEqual(newPhones(list, now).map((d) => d.name), ["just", "edge"]);
   assert.deepEqual(newPhones([], now), []);
   assert.equal(NEW_PHONE_MS, 5 * 60 * 1000);
+});
+
+test("a reminder is shown once, also after a reload", () => {
+  assert.equal(isNewReminder(10, 0), true);
+  assert.equal(isNewReminder(10, 10), false);
+  assert.equal(isNewReminder(9, 10), false);
+  assert.equal(isNewReminder(undefined, 0), false);
 });

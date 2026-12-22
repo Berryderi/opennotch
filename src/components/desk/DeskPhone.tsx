@@ -5,10 +5,24 @@ import { DeskError, PAIRED, chooseScreen, fetchSpeech, forgetThisPc, nextFrame, 
 import { swipeTo } from "@/lib/desk/screens";
 import type { DeskStatus } from "@/lib/desk/client";
 import { choicesQuestion, replacesSpeech, type ReplyCard } from "@/lib/desk/jev";
-import { clipFate, CODE_LEN, cleanCode, fmtTimer, fpsFrom, goesQuiet, isOurReply, level as levelOf, linkState, macHeard, MAX_CLIP_MS, MIC_KEY, micAllowed, micKeeper, nextBackoff, pickMime, refusedNotice, silentWav, startOrRelease, tapOutcome, type TapOutcome } from "./deskLogic";
+import { clipFate, CODE_LEN, cleanCode, fmtTimer, fpsFrom, goesQuiet, isNewReminder, isOurReply, level as levelOf, linkState, macHeard, MAX_CLIP_MS, MIC_KEY, micAllowed, micKeeper, nextBackoff, pickMime, refusedNotice, silentWav, startOrRelease, tapOutcome, type TapOutcome } from "./deskLogic";
 import "./desk.css";
 
 const STATUS_MS = 1500;
+/** When the last due reminder shown here came due, so a reload does not show it again. */
+const REMINDER_KEY = "opennotch-last-reminder";
+const lastReminder = (): number => {
+  try {
+    return Number(localStorage.getItem(REMINDER_KEY)) || 0;
+  } catch {
+    return 0; // storage off: a reload may show it once more
+  }
+};
+const keepLastReminder = (at: number) => {
+  try {
+    localStorage.setItem(REMINDER_KEY, String(at));
+  } catch {}
+};
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** 401: the code is wrong, or this phone's pairing was removed (or expired) on the PC. */
 const isAuth = (e: unknown) => e instanceof DeskError && e.status === 401;
@@ -536,7 +550,19 @@ function LiveScreen({ pcName, onUnpair, onDisconnect }: { pcName: string; onUnpa
           if (!r) continue;
           after = Number.isFinite(r.id) ? r.id : after + 1;
           const audio = audioRef.current;
-          if (!audio || !isOurReply(r.sayId, sentIds.current)) continue;
+          if (!audio) continue;
+          if (r.reminder !== undefined) {
+            const text = r.text;
+            if (text === undefined || !isNewReminder(r.reminder, lastReminder())) continue;
+            keepLastReminder(r.reminder);
+            setCaption(text); // a question's card stays, and what is being said is finished first
+            const turn = voiceTurn;
+            queue = queue.then(async () => {
+              if (!ac.signal.aborted && turn === voiceTurn && document.visibilityState === "visible") speak(text, false);
+            });
+            continue;
+          }
+          if (!isOurReply(r.sayId, sentIds.current)) continue;
           if (r.text !== undefined) {
             const text = r.text;
             setCaption(text);
