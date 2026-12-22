@@ -57,6 +57,12 @@ export type InputReply = { ok: true } | { ok: false; reason: InputFailure };
  */
 export type HitReply = { ok: true; hwnd: number; names: string[]; cut: boolean } | { ok: false; reason: InputFailure };
 
+/**
+ * What has the keyboard in the front window. `editable`: a text field that takes typing. `page`: a whole read-only
+ * document, whose name is its title rather than something a key presses.
+ */
+export type FocusReply = { ok: true; name: string; cut: boolean; editable: boolean; page: boolean } | { ok: false; reason: InputFailure };
+
 /** Files and folders whose names hold every word, newest first (Windows Search; reads only). */
 export type FindReply = { ok: true; items: { path: string; folder: boolean }[] } | { ok: false; reason: InputFailure };
 
@@ -139,6 +145,7 @@ export interface ControlHelperPort {
   pointer(): Promise<Point>;
   /** Reads only: asked right before a click, so the risky-name rule sees what is really there by then. */
   hit(at: Point): Promise<HitReply>;
+  focused(): Promise<FocusReply>;
   find(words: string[]): Promise<FindReply>;
   /** Moves the pointer there, then clicks, only while the window at the point is `expectHwnd` ("changed" otherwise). */
   click(at: Point, button: MouseButton, expectHwnd: number): Promise<InputReply>;
@@ -282,6 +289,12 @@ export function parseHit(body: Record<string, unknown>): Extract<HitReply, { ok:
   if (!Number.isSafeInteger(hwnd) || (hwnd as number) <= 0 || (hwnd as number) > MAX_HWND) return null;
   if (!Array.isArray(names) || names.length > MAX_HIT_NAMES || !names.every(elementName) || !flag(cut)) return null;
   return { ok: true, hwnd: hwnd as number, names: names as string[], cut };
+}
+
+export function parseFocus(body: Record<string, unknown>): Extract<FocusReply, { ok: true }> | null {
+  const { name, cut, editable, page } = body;
+  if (!elementName(name) || !flag(cut) || !flag(editable) || !flag(page)) return null;
+  return { ok: true, name, cut, editable, page };
 }
 
 export function parseFind(body: Record<string, unknown>): Extract<FindReply, { ok: true }> | null {
@@ -435,6 +448,7 @@ export type ControlRequest =
   | { cmd: "scan"; hwnd: number }
   | { cmd: "pos" }
   | { cmd: "hit"; at: Point }
+  | { cmd: "focused" }
   | { cmd: "find"; words: string[] }
   | { cmd: "sysinfo"; topic: SysTopic }
   | { cmd: "click"; at: Point; button: MouseButton; hwnd: number }
@@ -461,6 +475,7 @@ export function controlRequestLine(id: number, req: ControlRequest): string {
   switch (req.cmd) {
     case "wins":
     case "pos":
+    case "focused":
       return `${id} ${req.cmd}`;
     case "scan":
       return `${id} scan ${hwndArg(req.hwnd)}`;
@@ -597,6 +612,13 @@ export class ControlHelper implements ControlHelperPort {
     return this.ask({ cmd: "hit", at }, this.timeouts.scanTimeoutMs).then(
       (body): HitReply => parseHit(body) ?? this.client.invalid(),
       (err: unknown): HitReply => this.refusal(err),
+    );
+  }
+
+  focused(): Promise<FocusReply> {
+    return this.ask({ cmd: "focused" }, this.timeouts.scanTimeoutMs).then(
+      (body): FocusReply => parseFocus(body) ?? this.client.invalid(),
+      (err: unknown): FocusReply => this.refusal(err),
     );
   }
 

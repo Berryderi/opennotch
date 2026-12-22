@@ -11,6 +11,7 @@ import {
   MAX_ELEMENTS,
   MAX_NAME_CHARS,
   MAX_TEXT_CHARS,
+  parseFocus,
 } from "../src/core/control/helper";
 import { KEY_CHORDS, MAX_TYPE_CHARS } from "../src/core/control/steps";
 import { HelperError, parseHelperLineWith, type HelperProcess } from "../src/core/helperClient";
@@ -467,5 +468,14 @@ describe("find (files and folders by name)", () => {
     expect(parseFind({ items: [{ path: "x".repeat(401), folder: false }] })).toBeNull();
     expect(parseFind({ items: Array.from({ length: 21 }, () => ({ path: dir, folder: true })) })).toBeNull();
     expect(parseFind({})).toBeNull();
+  });
+});
+
+describe("what has the keyboard", () => {
+  it("is asked for with one bare word, and only a whole reply is taken", () => {
+    expect(controlRequestLine(7, { cmd: "focused" })).toBe("7 focused");
+    expect(parseFocus({ name: "Delete", cut: false, editable: false, page: false })).toEqual({ ok: true, name: "Delete", cut: false, editable: false, page: false });
+    expect(parseFocus({ name: "Delete", cut: false, editable: false })).toBeNull();
+    expect(parseFocus({ name: "x".repeat(201), cut: true, editable: false, page: false })).toBeNull();
   });
 });

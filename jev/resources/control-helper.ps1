@@ -316,6 +316,7 @@ public static class ControlHelper {
     switch (a[1]) {
       case "wins":
       case "hit":
+      case "focused":
       case "find":
       case "sysinfo":
       case "setvolume":
@@ -383,6 +384,7 @@ public static class ControlHelper {
         switch (a[1]) {
           case "wins": return Windows(ids);
           case "hit": return Hit(ids, a);
+          case "focused": return Focused(ids);
           case "find": return Find(ids, a);
           case "sysinfo": return SysInfo(ids, a);
           case "setvolume": return SetVolume(ids, a);
@@ -1090,6 +1092,30 @@ public static class ControlHelper {
       return Fail(id, "blocked");
     }
     return "{\"id\":" + id + ",\"ok\":true,\"hwnd\":" + root.ToInt64().ToString(CultureInfo.InvariantCulture) + ",\"names\":[" + names + "],\"cut\":" + Bool(cut) + "}";
+  }
+
+  // What has the keyboard in the front window. Reads only; not read (or outside that window) is "blocked", and the
+  // launcher then asks before it presses a key that could activate something.
+  static string Focused(string id) {
+    IntPtr front = GetAncestor(GetForegroundWindow(), GA_ROOT);
+    if (front == IntPtr.Zero) return Fail(id, "blocked");
+    try {
+      AutomationElement e = AutomationElement.FocusedElement;
+      if (e == null || !InRoot(e, front)) return Fail(id, "blocked");
+      AutomationElement.AutomationElementInformation info = e.Current;
+      if (info.ProcessId == (int)ownerPid || info.ProcessId == (int)ownPid) return Fail(id, "blocked");
+      bool textKind = info.ControlType == ControlType.Edit || info.ControlType == ControlType.Document || info.ControlType == ControlType.ComboBox;
+      bool editable = false;
+      if (textKind) {
+        object value;
+        editable = e.TryGetCurrentPattern(ValuePattern.Pattern, out value) ? !((ValuePattern)value).Current.IsReadOnly : info.ControlType == ControlType.Edit;
+      }
+      bool page = info.ControlType == ControlType.Document && !editable;
+      string name = info.Name ?? "";
+      return "{\"id\":" + id + ",\"ok\":true,\"name\":" + Quote(name, MAX_NAME) + ",\"cut\":" + Bool(name.Length > MAX_NAME) + ",\"editable\":" + Bool(editable) + ",\"page\":" + Bool(page) + "}";
+    } catch (Exception) {
+      return Fail(id, "blocked");
+    }
   }
 
   // Whether an element sits in the top-level window `root`: its own window handle, or else its nearest ancestor's,
