@@ -153,6 +153,7 @@ export default function DeskHost() {
   const targetRef = useRef<{ index: number } | null>(null);
   const stoppedRef = useRef(false);
   const lastPhoneRef = useRef<number | null>(null);
+  const failedAtRef = useRef<number | null>(null); // the last capture that failed or ended by itself, until one works
   const autoStarted = useRef(false);
   const [monitor, setMonitor] = useState<{ index: number; count: number } | null>(null);
   const listenAbort = useRef<AbortController | null>(null);
@@ -204,6 +205,20 @@ export default function DeskHost() {
     stoppedRef.current = true;
     releaseScreen("stopped");
   }
+
+  // A capture that ends by itself. In a browser that is Chrome's own "Stop sharing": the owner's choice. The desktop
+  // app has no such button, so there it is the PC (locked, waking, a monitor gone): tried again, since whoever holds
+  // the phone can't click anything here.
+  const captureEnded = useCallback(() => {
+    if (!desktopApi()) {
+      stoppedRef.current = true;
+      releaseScreen("stopped");
+      return;
+    }
+    releaseScreen("ready");
+    failedAtRef.current = Date.now();
+    setShareError("The screen capture stopped. Trying again while a phone is connected.");
+  }, [releaseScreen]);
 
   const newSession = useCallback(async () => {
     setCodeError(null);
@@ -727,11 +742,8 @@ export default function DeskHost() {
       if (wait > 0) await sleep(wait);
     }
     // The track can end without an 'ended' event (stopped from code): show it as stopped either way.
-    if (track.readyState !== "live" && sharingRef.current && genRef.current === gen) {
-      stoppedRef.current = true;
-      releaseScreen("stopped");
-    }
-  }, [releaseScreen]);
+    if (track.readyState !== "live" && sharingRef.current && genRef.current === gen) captureEnded();
+  }, [captureEnded]);
 
   // A new stream (from the picker or the app): preview it and send its frames.
   const showStream = useCallback(
@@ -742,9 +754,7 @@ export default function DeskHost() {
       streamRef.current?.getTracks().forEach((t) => t.stop());
       streamRef.current = stream;
       const ended = () => {
-        if (genRef.current !== gen) return;
-        stoppedRef.current = true;
-        releaseScreen("stopped");
+        if (genRef.current === gen) captureEnded();
       };
       if (!video || !track || track.readyState !== "live") return ended();
       track.addEventListener("ended", ended);
@@ -756,7 +766,7 @@ export default function DeskHost() {
       setShare("on");
       void frameLoop(video, track, gen);
     },
-    [frameLoop, releaseScreen],
+    [frameLoop, captureEnded],
   );
 
   const shareAppScreen = useCallback(
@@ -775,14 +785,12 @@ export default function DeskHost() {
         target.index = selected;
         setMonitor({ index: selected, count: list.length });
         setShareError(null);
+        failedAtRef.current = null;
         await showStream(stream);
       } catch (err) {
         if (targetRef.current !== target) return;
         targetRef.current = null;
-        if (!streamRef.current) {
-          stoppedRef.current = true;
-          setShare("off");
-        }
+        failedAtRef.current = Date.now(); // a later status poll tries again; the error stays until one works
         setShareError(message(err));
       }
     },
@@ -794,6 +802,7 @@ export default function DeskHost() {
     const app = desktopApi();
     if (app) {
       stoppedRef.current = false;
+      failedAtRef.current = null;
       setShare("ready");
       return;
     }
@@ -839,7 +848,8 @@ export default function DeskHost() {
           if (app) {
             const now = Date.now();
             const elapsed = lastPhoneRef.current === null ? null : now - lastPhoneRef.current;
-            const decision = captureDecision(s.phoneOnline, elapsed, stoppedRef.current);
+            const sinceFailure = failedAtRef.current === null ? null : now - failedAtRef.current;
+            const decision = captureDecision(s.phoneOnline, elapsed, stoppedRef.current, sinceFailure);
             if (decision === "stream") {
               lastPhoneRef.current = now;
               const index = s.screen ?? 0;

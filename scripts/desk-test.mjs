@@ -39,16 +39,22 @@ assert(none.status === 204 && waited >= 4500 && waited < 7000, `no newer frame -
 assert((await req("/api/desk/frame", { code, method: "POST", headers: { "content-type": "image/jpeg" }, body: jpeg(600 * 1024 + 1) })).status === 413, "frame over 600 KB -> 413");
 assert((await req("/api/desk/frame", { code, method: "POST", headers: { "content-type": "image/png" }, body: jpeg(10) })).status === 415, "frame that is not image/jpeg -> 415");
 
-// Desktop capture may have paused immediately after the cached frame.
+// The desktop app pauses capture with no phone, so its cached frame can be hours old: never sent as if it were live.
 const screens = [{ label: "Monitor 1", width: 1920, height: 1080 }];
 await req("/api/desk/screens", { code, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ screens }) });
+const putFrame = async () => String((await (await req("/api/desk/frame", { code, method: "POST", headers: { "content-type": "image/jpeg" }, body: jpeg(1000) })).json()).seq);
+const cachedSeq = await putFrame();
+const fresh = await req("/api/desk/frame?after=0", { code });
+assert(fresh.headers.get("x-seq") === cachedSeq, "a frame just sent is served at once");
+await new Promise((r) => setTimeout(r, 3500));
 const joining = req("/api/desk/frame?after=0", { code });
-const watching = req(`/api/desk/frame?after=${seq}`, { code });
+const returning = req(`/api/desk/frame?after=${Number(cachedSeq) - 1}`, { code });
+const watching = req(`/api/desk/frame?after=${cachedSeq}`, { code });
 await new Promise((r) => setTimeout(r, 300));
-const resumed = await req("/api/desk/frame", { code, method: "POST", headers: { "content-type": "image/jpeg" }, body: jpeg(1000) });
-const nextSeq = String((await resumed.json()).seq);
-assert((await joining).headers.get("x-seq") === nextSeq, "new phone skips the cached desktop frame");
-assert((await watching).headers.get("x-seq") === nextSeq, "existing long-poll receives the same fresh frame");
+const nextSeq = await putFrame();
+assert((await joining).headers.get("x-seq") === nextSeq, "a joining phone skips the old cached frame");
+assert((await returning).headers.get("x-seq") === nextSeq, "a returning phone with an older `after` skips it too");
+assert((await watching).headers.get("x-seq") === nextSeq, "a watching phone's long-poll gets the next frame at once");
 
 // Say: a waiting host gets the phone's clip with its original type; played -> status.
 const hostWait = req("/api/desk/say?after=0", { code });

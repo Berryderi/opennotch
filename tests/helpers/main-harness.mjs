@@ -36,9 +36,10 @@ export async function startApp({ saved, answer = null, ownFolder = false, argv =
   let quitClicked = false;
   const paths = { appData: root, userData };
   class Window extends EventEmitter {
-    constructor() {
+    constructor(options) {
       super();
       seen.windows++;
+      seen.windowOptions = options;
       this.webContents = { id: 1, on() {}, setWindowOpenHandler() {} };
     }
     loadURL(url) {

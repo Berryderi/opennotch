@@ -50,3 +50,8 @@ test("No from a second copy with its own settings folder never removes the real 
   assert.deepEqual(app.read(), { startWithWindows: false });
   assert.deepEqual(app.loginItems, []);
 });
+
+test("the window's timers keep running in the tray: its status poll is what starts the screen capture", async () => {
+  const app = await start({ saved: { startWithWindows: false } });
+  assert.equal(app.windowOptions.webPreferences.backgroundThrottling, false);
+});

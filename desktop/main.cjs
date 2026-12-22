@@ -264,7 +264,9 @@ function createWindow(hidden) {
     title: "OpenNotch",
     backgroundColor: "#f3efe6",
     autoHideMenuBar: true,
-    webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, nodeIntegration: false },
+    // backgroundThrottling off: in the tray the page has no media while capture is paused, so Chromium would run its
+    // 1 s status poll about once a minute, and that poll is what notices a phone and starts the capture.
+    webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false },
   });
   // Only our own pages load in the window; https links open in the normal browser; nothing else opens.
   win.webContents.on("will-navigate", (e, url) => {

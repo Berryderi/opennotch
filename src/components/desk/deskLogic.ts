@@ -3,11 +3,13 @@ import type { DeskStatus } from "@/lib/desk/client";
 
 export const CODE_LEN = 6;
 export const CAPTURE_GRACE_MS = 15_000;
+/** A capture that failed or ended by itself (PC locked, waking, display reset) is tried again after this long. */
+export const CAPTURE_RETRY_MS = 5_000;
 
 /** A brief disconnect keeps an existing stream alive. Before the first phone there's nothing to keep. */
-export function captureDecision(phoneOnline: boolean | null, sincePhoneMs: number | null, stopped: boolean): "stream" | "pause" | "keep" {
+export function captureDecision(phoneOnline: boolean | null, sincePhoneMs: number | null, stopped: boolean, sinceFailureMs: number | null = null): "stream" | "pause" | "keep" {
   if (stopped || phoneOnline == null) return "keep";
-  if (phoneOnline) return "stream";
+  if (phoneOnline) return sinceFailureMs !== null && sinceFailureMs < CAPTURE_RETRY_MS ? "keep" : "stream";
   return sincePhoneMs === null || sincePhoneMs >= CAPTURE_GRACE_MS ? "pause" : "keep";
 }
 export const FRESH_MS = 5000; // a frame older than this means the live view is stale
