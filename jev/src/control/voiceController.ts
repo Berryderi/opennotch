@@ -328,7 +328,9 @@ export class VoiceController {
     if (this.session !== s) return null;
     if (s.agent?.awaitingConfirm && s.agent.status) return s.agent.status.text;
     if (s.executor.awaitingConfirm || s.executor.awaitingNumber) return s.ask?.text ?? null;
-    return s.agent?.askingText ?? null;
+    if (s.agent?.askingText) return s.agent.askingText;
+    // Numbers still on the screen: the list that named them can be tapped.
+    return s.executor.numbersShown && s.ask?.text.endsWith("Say a number") ? s.ask.text : null;
   }
 
   /** Is `expect` the open question, as the phone was shown it (whole, or cut to a pill's length)? */
@@ -859,7 +861,7 @@ export class VoiceController {
       // the question, which then waited 10 s unseen (the lee-chrome bug, 2026-11-25). "Stop" still cancels.
       this.deps.log.info("control_ignored", { reason: "awaiting_answer" });
       const reminder = waiting === "number" ? SAY_A_NUMBER : SAY_CONFIRM;
-      this.say(s, s.ask ? `${reminder} · ${s.ask.text}` : reminder, s.ask?.tone ?? "info");
+      this.say(s, s.ask ? `${reminder} · ${s.ask.text}` : reminder, s.ask?.tone ?? "info", false, undefined, true);
       return;
     }
     if (s.agent?.busy && parsed?.kind !== "meta") {
@@ -1144,9 +1146,9 @@ export class VoiceController {
 
   private uiFor(s: Session): ControlUi {
     return {
-      say: (text, tone) => {
+      say: (text, tone, whole) => {
         s.ask = { text, tone };
-        this.say(s, text, tone);
+        this.say(s, text, tone, false, undefined, whole);
       },
       cue: (rect, ms) =>
         this.whenCurrent(s, () => {
@@ -1171,11 +1173,11 @@ export class VoiceController {
    * `sticky`: stays until something replaces it (a download, the AI thinking), not for MESSAGE_MS only. `shown`: the
    * agent's result, which may wrap up to MAX_LONG_PILL_CHARS and stays `ms` (timed to be read).
    */
-  private say(s: Session, text: string, tone: PillTone, sticky = false, shown?: { long: boolean; ms: number }): void {
+  private say(s: Session, text: string, tone: PillTone, sticky = false, shown?: { long: boolean; ms: number }, whole = false): void {
     if (this.session !== s) return;
     const long = shown?.long === true;
     const shownText = clip(text, long ? MAX_LONG_PILL_CHARS : MAX_PILL_CHARS);
-    this.collect(shownText, tone);
+    this.collect(whole ? text : shownText, tone);
     s.message = {
       text: shownText,
       tone,

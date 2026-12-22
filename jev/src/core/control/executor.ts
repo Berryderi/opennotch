@@ -12,7 +12,7 @@ import { clickAsk, keyAsk } from "./askText";
 import { fileLabel, fileQueryWords, openablePath } from "./files";
 import type { GroundResult } from "./ground";
 import type { ControlHelperPort, FocusReply, HitReply, InputReply, UiElement, WindowInfo } from "./helper";
-import { isRiskyName, refusalText, type RefusalCode } from "./safety";
+import { HIDDEN_CHARS, isRiskyName, refusalText, type RefusalCode } from "./safety";
 import type { ScreenInfo } from "./screens";
 import { describeStep, type KeyChord, type MouseButton, type ScrollAmount, type Step } from "./steps";
 import { normalise } from "./text";
@@ -21,7 +21,8 @@ import { CLEAR_KEY, escClearsLine, isTerminal, mayPaste, pasteAsk, RUN_KEY, runL
 import { runningWindow } from "./windowMatch";
 
 export interface ControlUi {
-  say(text: string, tone: "info" | "doing" | "ok" | "warn"): void;
+  /** `whole`: a list to pick from, which the phone gets uncut however short the pill is. */
+  say(text: string, tone: "info" | "doing" | "ok" | "warn", whole?: boolean): void;
   cue(rect: Rect, ms: number): void; // the "clicking…" ring
   hideCue(): void;
   badges(items: { n: number; rect: Rect }[] | null): void;
@@ -106,6 +107,31 @@ export const MOUSE_MOVED_PX = 12;
 export const HERE_BOX_PX = 56;
 /** Most numbered badges (matches the overlay page). */
 export const MAX_NUMBERED = 99;
+/** A list said to the phone names this many, each cut to this many characters. */
+const MAX_SAID_ITEMS = 30;
+const MAX_SAID_NAME = 30;
+/** What "help" says. */
+const HELP_TEXT = "Try: open Chrome, click Send, type hello, press enter, scroll down, close window, show numbers, or ask a question. Say stop to cancel.";
+
+/** A name from the screen in a numbered list: one line, and nothing that reads as the next number or closes a quote. */
+function saidName(name: string): string {
+  const plain = name
+    .replace(HIDDEN_CHARS, "")
+    .replace(/[“”„‟«»"]/g, "'")
+    .replace(/[,;\s]+/g, " ")
+    .replace(/(\d)[.)]/g, "$1")
+    .trim();
+  const chars = Array.from(plain);
+  if (chars.length === 0) return "(no name)";
+  return chars.length > MAX_SAID_NAME ? `${chars.slice(0, MAX_SAID_NAME - 1).join("").trimEnd()}…` : plain;
+}
+
+/** "1 Save, 2 Open. Say a number" */
+function numberedList(names: string[]): string {
+  const items = names.slice(0, MAX_SAID_ITEMS).map((name, i) => `${i + 1} ${saidName(name)}`);
+  if (names.length > MAX_SAID_ITEMS) items.push(`and ${names.length - MAX_SAID_ITEMS} more`);
+  return `${items.join(", ")}. Say a number`;
+}
 /** Wheel notches for "a little" and "a lot"; "normal" is the head pointer's SCROLL_NOTCHES. */
 export const SCROLL_LITTLE_NOTCHES = 3;
 export const SCROLL_LOT_NOTCHES = 30;
@@ -147,6 +173,8 @@ interface Session {
   note: string | null;
   /** A terminal's command line as this run made it (emptied, then typed); text null: not known (null line: not touched). */
   line: { hwnd: number; text: string | null } | null;
+  /** The run has said its own answer (a list, help): no "Done" after it. */
+  quiet: boolean;
 }
 
 /** Something chosen to be clicked: where it is, the window it was read from, and whether it needs "confirm". */
@@ -259,7 +287,7 @@ export class Executor {
       return { ok: true };
     }
     this.abort("cancelled");
-    const s: Session = { cancelled: null, waiting: null, target: null, lastPointer: null, choiceBadges: false, note: null, line: null };
+    const s: Session = { cancelled: null, waiting: null, target: null, lastPointer: null, choiceBadges: false, note: null, line: null, quiet: false };
     this.session = s;
     const started = this.ports.now();
     let outcome: Outcome;
@@ -303,7 +331,8 @@ export class Executor {
   private report(s: Session, outcome: Outcome): void {
     if (this.session !== null) return; // a newer run owns the pill now
     if (outcome.ok) {
-      this.ports.ui.say(s.note ?? "Done", "ok");
+      // A list just said is the answer: a "Done" over it would take its card away.
+      if (!s.quiet || s.note) this.ports.ui.say(s.note ?? "Done", "ok");
     } else {
       this.ports.ui.say(refusalText(outcome.reason), outcome.reason === "cancelled" ? "info" : "warn");
     }
@@ -472,6 +501,8 @@ export class Executor {
         return this.windowStep(s, step.action, step.screen);
       case "help":
         this.ports.showHelp();
+        this.ports.ui.say(HELP_TEXT, "info");
+        s.quiet = true;
         return;
     }
   }
@@ -660,8 +691,9 @@ export class Executor {
     const list = choices.slice(0, MAX_OPEN_CHOICES);
     if (list.length === 0) throw new Stop("unsure_open");
     // Catalog labels (the launcher's own list), never screen text.
-    this.ports.ui.say(`Which one? ${list.map((label, i) => `${i + 1} ${label}`).join(", ")}. Say a number`, "info");
-    const answer = await this.wait(s, ANSWER_WAIT_MS, "number");
+    const ask = `Which one? ${list.map((label, i) => `${i + 1} ${label}`).join(", ")}. Say a number`;
+    this.ports.ui.say(ask, "info", true);
+    const answer = await this.wait(s, ANSWER_WAIT_MS + readingMs(ask), "number");
     if (answer === TIMEOUT) throw new Stop("timeout");
     if (answer === "confirm" || answer.n < 1 || answer.n > list.length) throw new Stop("unsure_open");
     return answer.n - 1;
@@ -765,8 +797,9 @@ export class Executor {
     const picks = indexes.filter((i) => elements[i] !== undefined).slice(0, MAX_NUMBERED);
     this.setNumbers(picks.map((i) => this.target(win, elements[i]!)));
     s.choiceBadges = true;
-    this.ports.ui.say("Say the number of the one you want", "info");
-    const answer = await this.wait(s, ANSWER_WAIT_MS, "number");
+    const ask = `Which one? ${numberedList(picks.map((i) => elements[i]!.name))}`;
+    this.ports.ui.say(ask, "info", true);
+    const answer = await this.wait(s, ANSWER_WAIT_MS + readingMs(ask), "number");
     if (answer === TIMEOUT) throw new Stop("timeout");
     if (answer === "confirm") throw new Stop("not_found");
     const chosen = picks[answer.n - 1];
@@ -909,7 +942,9 @@ export class Executor {
     const { elements, win } = await this.scanTarget(s, screen);
     this.setNumbers(elements.slice(0, MAX_NUMBERED).map((e) => this.target(win, e)));
     if (this.numbered.length > 0) this.stopNumbersTimer = this.ports.after(NUMBERS_SHOWN_MS, () => this.clearNumbers());
-    this.ports.ui.say(this.numbered.length > 0 ? "Say a number" : "Nothing to click here", "info");
+    const names = elements.slice(0, MAX_NUMBERED).map((e) => e.name);
+    this.ports.ui.say(names.length > 0 ? `Numbers: ${numberedList(names)}` : "Nothing to click here", "info", true);
+    s.quiet = true;
   }
 
   // ---------- scrolling and windows ----------

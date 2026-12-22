@@ -849,6 +849,30 @@ describe("click", () => {
 });
 
 describe("show numbers", () => {
+  it("names each number in the reply, one plain line, and says no \"Done\" over the list", async () => {
+    const r = rig();
+    r.helper.elements.set(1, [el("Save, now", 10, 10), el("2) “Open”\nfile\u200b", 200, 10), el("", 300, 10), el("a".repeat(80), 400, 10)]);
+    await r.start([{ op: "showNumbers" }]).promise;
+    expect(r.said.map((s) => s.text)).toEqual([`Numbers: 1 Save now, 2 2 'Open' file, 3 (no name), 4 ${"a".repeat(29)}…. Say a number`]);
+  });
+
+  it("names thirty and counts the rest", async () => {
+    const r = rig();
+    r.helper.elements.set(1, Array.from({ length: 35 }, (_, i) => el(`b${i + 1}`, 10 + i * 45, 10)));
+    await r.start([{ op: "showNumbers" }]).promise;
+    expect(r.said.at(-1)!.text).toContain("30 b30, and 5 more. Say a number");
+    expect(r.said.at(-1)!.text).not.toContain("b31");
+  });
+
+  it("\"help\" answers with a short text", async () => {
+    const r = rig();
+    await r.start([{ op: "help" }]).promise;
+    expect(r.state.helps).toBe(1);
+    expect(r.said).toHaveLength(1);
+    expect(r.said[0]!.text).toContain("show numbers");
+    expect(r.said[0]!.text.length).toBeLessThanOrEqual(200);
+  });
+
   it("numbers the elements, then a click-number step clicks one and removes the badges", async () => {
     const r = rig();
     r.helper.elements.set(1, [el("One", 10, 10), el("Two", 200, 10)]);

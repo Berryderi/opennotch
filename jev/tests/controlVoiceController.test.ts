@@ -877,6 +877,26 @@ describe("the PC agent (setting on)", () => {
     expect(result!.replies).toContain("I looked at your screen. It is the calendar.");
   });
 
+  it("\"show numbers\" from the phone gets the whole list, and a tapped number on it clicks", async () => {
+    const elements = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => ({ type: "Button", name: `Quarterly report number ${"x".repeat(i)}`, rect: { x: 20 * i, y: 10, w: 10, h: 10 }, enabled: true, editable: false, password: false }));
+    const r = rig({ scan: elements });
+    const shown = await inject(r, "show numbers", 30_000, true);
+    const list = shown.replies.at(-1)!;
+    expect(list.length).toBeGreaterThan(200);
+    expect(list.startsWith("Numbers: 1 Quarterly report number x, 2 ")).toBe(true);
+    expect(list.endsWith("Say a number")).toBe(true);
+    expect(shown.replies).not.toContain("Done");
+    let result: Awaited<ReturnType<VoiceController["injectText"]>> | undefined;
+    const done = r.controller.injectText("2", list).then((x) => (result = x));
+    for (let waited = 0; result === undefined && waited < 30_000; waited += BATCH_MS) {
+      r.timers.advance(BATCH_MS);
+      await settle();
+    }
+    await done;
+    expect(result!.ok).toBe(true);
+    expect(r.written().some((line) => / click /.test(line))).toBe(true);
+  });
+
   it("the question goes away when its time is up: the next phrase takes the usual path", async () => {
     const ASK = "Which file did you mean?";
     const r = rig({ brain: refuses, agent: { turns: [answer(ASK)] } });
