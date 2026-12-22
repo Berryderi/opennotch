@@ -233,9 +233,11 @@ export async function startJevEngine(options: EngineOptions): Promise<JevEngine>
   const recogniseFailed = async (err: unknown): Promise<void> => {
     log.error("voice_failed", { stage: "recognise", error: String(err) });
     if (String(err).includes(MODEL_LOAD_FAILED)) {
-      await removeCorruptFiles(voiceDir).then(
-        (removed) => log.warn("voice_model_checked", { removed }),
-        (checkErr: unknown) => log.error("voice_model_check_failed", { error: String(checkErr) }),
+      await speech.repair(() =>
+        removeCorruptFiles(voiceDir).then(
+          (removed) => log.warn("voice_model_checked", { removed }),
+          (checkErr: unknown) => log.error("voice_model_check_failed", { error: String(checkErr) }),
+        ),
       );
     }
   };

@@ -39,6 +39,12 @@ export class SpeechFetch {
     if (!this.deps.ready()) this.download().catch(() => {});
   }
 
+  /** For a model that would not load: removes the damaged files, then fetches them again. */
+  async repair(removeDamaged: () => Promise<unknown>): Promise<void> {
+    await removeDamaged();
+    this.ensure();
+  }
+
   /** The one running download, started if there is none. Rejects when this try fails. */
   download(): Promise<void> {
     if (this.running) return this.running;
@@ -51,6 +57,7 @@ export class SpeechFetch {
       .then(
         () => {
           this.running = null;
+          this.fraction = 0;
           this.failures = 0;
           this.deps.log.info("voice_download_finished", {});
         },

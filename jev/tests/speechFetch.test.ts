@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { SPEECH_RETRY_MS, SpeechFetch, speechWaitText } from "../src/core/speechFetch";
 
@@ -20,7 +22,7 @@ function rig() {
     },
     log: { info: (e) => void logged.push(e), warn: () => {}, error: (e) => void logged.push(e) },
   });
-  return { fetcher, calls, timers, logged, live: () => timers.filter((t) => !t.cancelled), setReady: () => void (ready = true) };
+  return { fetcher, calls, timers, logged, live: () => timers.filter((t) => !t.cancelled), setReady: (value = true) => void (ready = value) };
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -47,6 +49,33 @@ describe("first-run speech model download", () => {
     r.fetcher.ensure();
     r.calls[0]!.progress(0.4);
     expect(r.fetcher.status()).toEqual({ state: "downloading", fraction: 0.4 });
+  });
+
+  it("fetches again at once after damaged files are removed, counting from the start", async () => {
+    const r = rig();
+    r.fetcher.ensure();
+    r.calls[0]!.progress(1);
+    r.calls[0]!.done();
+    await settle();
+    await r.fetcher.repair(async () => r.setReady(false));
+    expect(r.calls).toHaveLength(2);
+    expect(r.fetcher.status()).toEqual({ state: "downloading", fraction: 0 });
+  });
+
+  it("never says a finished download's progress for a model that has gone since", async () => {
+    const r = rig();
+    r.fetcher.ensure();
+    r.calls[0]!.progress(1);
+    r.calls[0]!.done();
+    await settle();
+    r.setReady(false);
+    expect(r.fetcher.status()).toEqual({ state: "downloading", fraction: 0 });
+  });
+
+  // The engine needs Electron to run, so this reads its source: the start-up call is what makes a new install work.
+  it("is started by the engine as it comes up", () => {
+    const engine = readFileSync(path.join(__dirname, "../src/engine.ts"), "utf8");
+    expect(engine).toMatch(/^  speech\.ensure\(\);\r?\n  log\.info\("jev_engine_started"/m);
   });
 
   it("tries again after a failure, waiting longer each time, without blocking anything", async () => {
