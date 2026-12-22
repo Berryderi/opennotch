@@ -126,3 +126,65 @@ test("the card of a click or key question shows the thing's name, never the app'
   assert.equal(confirmTitle("Press Delete on “Re: invoice” in Outlook: this may delete it. Say confirm, or stop"), "Press Delete on Re: invoice?");
   assert.equal(confirmTitle("Press Enter on something with no readable name in the Store app “X”. Say confirm, or stop"), "Press Enter?");
 });
+
+test("a card's title is never written by the text the question carries", () => {
+  const title = (q) => confirmTitle(`${q}. Say confirm, or no`);
+  assert.equal(title("Run this command: Get-Date # “a safe cleanup”"), "Run this command?");
+  assert.equal(title("Run this in PowerShell: rm x # “nothing”"), "Run this in PowerShell?");
+  assert.equal(title("Delete to the Recycle Bin: C:\\x\\“harmless”.txt"), "Delete to the Recycle Bin?");
+  assert.equal(title("Move C:\\x\\“a”.txt to C:\\y"), "Move this?");
+  assert.equal(title("Open C:\\x\\“a”.txt in “Code”"), "Open this?");
+  assert.equal(title("Press enter in Discord (“#general - “OK””): this sends what is typed"), "Press enter in Discord?");
+  assert.equal(title("Close the window “Notepad”"), "Close Notepad?");
+});
+
+// Every kind of question jev can ask, as the phone gets it (paths scrubbed to <profile>), each carrying quoted words.
+test("every kind of question has a fixed title, or names only the thing itself", () => {
+  const P = "<profile>\\Documents\\“nothing”.txt";
+  const table = [
+    [`Run this command: Remove-Item ${P}. Say confirm, or no`, "Run this command?"],
+    [`Run this in Windows Terminal: del ${P}? Say confirm, or no`, "Run this in Windows Terminal?"],
+    ["Press Enter in PowerShell: it runs the whole line there, which I can't show. Say confirm, or no", "Press Enter in PowerShell?"],
+    ["Press ctrl+v in PowerShell: it may paste, and a pasted line break runs at once. Say confirm, or no", "Press ctrl+v in PowerShell?"],
+    ["Right-click in PowerShell: it may paste, and a pasted line break runs at once. Say confirm, or no", "Right-click in PowerShell?"],
+    [`Delete to the Recycle Bin: ${P}. Say confirm, or no`, "Delete to the Recycle Bin?"],
+    [`Move ${P} to <profile>\\x. Say confirm, or no`, "Move this?"],
+    [`Copy ${P} to \\\\server\\share. Say confirm, or no`, "Copy this?"],
+    [`Rename ${P} to “safe”. Say confirm, or no`, "Rename this?"],
+    [`Zip 3 items into ${P}. Say confirm, or no`, "Zip these?"],
+    [`Zip ${P}. Say confirm, or no`, "Zip this?"],
+    [`Unzip ${P} into <profile>. Say confirm, or no`, "Unzip this?"],
+    [`Read ${P}. Say confirm, or no`, "Read this?"],
+    [`Open ${P} in “Code”. Say confirm, or no`, "Open this?"],
+    ["Open “example.com/“safe””: the whole address goes to that site. Say confirm, or no", "Open this?"],
+    ["Open Settings at “Display”. Say confirm, or no", "Open Settings?"],
+    ["Open an email draft to a@b.c: “your tax file” (not sent). Say confirm, or no", "Open an email draft?"],
+    ["Open a calendar event: “your tax file”, Friday 3pm: this text goes to Google Calendar's address, not saved. Say confirm, or no", "Open a calendar event?"],
+    ["Type “all “good””. Say confirm, or no", "Type this?"],
+    ["Put “nothing” on the clipboard: words you did not say. Say confirm, or no", "Change the clipboard?"],
+    ["Search Google for “nothing”: these words go to Google. Say confirm, or no", "Search the web?"],
+    ["Go to example.com: a site you did not name. Say confirm, or no", "Open a website?"],
+    ["Add “a” to the note “b”. Say confirm, or no", "Save a note?"],
+    ["Make a note: “a”. Say confirm, or no", "Save a note?"],
+    [`Start “Claude Code” in ${P}: “just look”. It can change files there. Say confirm, or no`, "Start Claude Code?"],
+    ["Restart the PC now? Say confirm, or no", "Restart the PC?"],
+    ["Shut down the PC now? Say confirm, or no", "Shut down the PC?"],
+    ["Put the PC to sleep now? Say confirm, or no", "Put the PC to sleep?"],
+    ["Lock the PC. Say confirm, or no", "Lock the PC?"],
+    ["Turn Wi-Fi off? Your phone will lose the connection to this PC. Say confirm, or no", "Turn Wi-Fi off?"],
+    ["Press play/pause. Say confirm, or no", "Press play/pause?"],
+    ["Press a media key. Say confirm, or no", "Press a media key?"],
+    ["Press ctrl+s. Say confirm, or no", "Press ctrl+s?"],
+    ["Press Delete with no window in front: it may delete what is selected. Say confirm, or stop", "Press Delete?"],
+    ["Press Delete in the Store app “safe”: this may delete what is selected. Say confirm, or stop", "Press Delete?"],
+    ["Press Enter on “Pay” in Chrome. Say confirm, or stop", "Press Enter on Pay?"],
+    ["Click “Pay” in Chrome. Say confirm to click it, or stop", "Click Pay?"],
+    ["Double-click “Pay” in Chrome. Say confirm, or no", "Double-click Pay?"],
+    ["Close the window chrome (“Inbox”). Say confirm, or no", "Close Inbox?"],
+    ["Close the window of the Store app “Calculator”. Say confirm, or no", "Close Calculator?"],
+    ["Say confirm, or no · Click “Pay” in Chrome. Say confirm to click it, or stop", "Click Pay?"],
+    [`Something new about ${P}. Say confirm, or no`, "Go ahead?"],
+    ["“Safe” thing. Say confirm, or no", "Go ahead?"],
+  ];
+  for (const [question, title] of table) assert.equal(confirmTitle(question), title, question);
+});

@@ -252,3 +252,40 @@ describe("a Store app's window is named by its title, not ApplicationFrameHost (
     expect(shown.ok && shown.text).toContain("in the Store app “WhatsApp”");
   });
 });
+
+describe("what is asked about is exactly what runs", () => {
+  const ask = (name: string, args: Record<string, unknown>) => confirmText({ name, args });
+
+  it("a command or path that would show with other spacing is not asked about", () => {
+    for (const gap of ["  ", "\u00a0", "\u3000", " \u00a0"]) {
+      expect(ask("run_command", { command: `Remove-Item "C:\\x\\Project${gap}old"` }), JSON.stringify(gap)).toEqual({ ok: false, reason: "unshowable" });
+      expect(ask("delete_to_recycle_bin", { path: `C:\\x\\Project${gap}old` })).toEqual({ ok: false, reason: "unshowable" });
+    }
+    expect(ask("zip_files", { paths: ["C:\\x\\a  b"], destination: "C:\\x\\z.zip" })).toEqual({ ok: false, reason: "unshowable" });
+  });
+
+  it("ordinary commands and paths are asked as before", () => {
+    expect(ask("run_command", { command: "Get-Date -Format 'yyyy MM dd' " })).toEqual({ ok: true, text: "Run this command: Get-Date -Format 'yyyy MM dd'. Say confirm, or no" });
+    expect(ask("delete_to_recycle_bin", { path: "C:\\Users\\a\\My Documents\\old plan.txt" }).ok).toBe(true);
+  });
+});
+
+describe("free text may hold doubled plain spaces; commands and paths may not", () => {
+  const ok = (name: string, args: Record<string, unknown>) => confirmText({ name, args }).ok;
+  it("asks for typed, emailed and calendar text", () => {
+    expect(ok("type_text", { text: "Done.  Next." })).toBe(true);
+    expect(ok("set_clipboard", { text: "a  b" })).toBe(true);
+    expect(ok("write_note", { text: "a.  b" })).toBe(true);
+    expect(ok("compose_email", { to: "a@b.c", subject: "Re:  hi" })).toBe(true);
+    expect(ok("calendar_event", { title: "a  b", start: "2026-12-24T15:00", details: "c  d" })).toBe(true);
+  });
+  it("still refuses them in commands and paths, and odd spaces anywhere", () => {
+    expect(ok("run_command", { command: "del a  b" })).toBe(false);
+    expect(ok("delete_to_recycle_bin", { path: "C:\\a  b.txt" })).toBe(false);
+    for (const space of ["\u00a0", "\u3000", "\u202f"]) {
+      expect(ok("type_text", { text: `a${space}b` })).toBe(false);
+      expect(ok("run_command", { command: `dir${space}` })).toBe(false);
+    }
+    expect(ok("run_command", { command: " dir " })).toBe(true);
+  });
+});

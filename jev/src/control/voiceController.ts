@@ -4,6 +4,7 @@
 //
 // Privacy: what was said, window titles and element names are shown in the pill (on the user's own screen) and never
 // logged. Logs carry fixed event names, counts, timings and outcome codes.
+import { SAMPLE_RATE } from "../core/voice";
 import type { Brain, BrainStatus } from "../core/control/brain";
 import { Executor, type ControlUi, type OpenResult } from "../core/control/executor";
 import { isRepeatRequest, needsCurrentScreen, parseCommand, typeIntoWindow, type GrammarContext } from "../core/control/grammar";
@@ -20,7 +21,7 @@ import { normalise, typedPlaceholder } from "../core/control/text";
 import type { CursorCommand } from "../core/screen/commands";
 import { contains, sameRects, type Rect } from "../core/screen/displays";
 import type { Point } from "../core/screen/point";
-import { scrubError } from "../core/screen/scrub";
+import { scrubError, scrubReply } from "../core/screen/scrub";
 import type { Logger } from "../core/log";
 import { modelBytes } from "../core/voiceModel";
 import { AgentDriver, type VoiceAgentDeps } from "./agentVoice";
@@ -60,6 +61,9 @@ const AGENT_BUSY = "Still working on that · say stop to cancel";
 /** inject(): the OpenNotch bridge's hard limit for one command, and how often a running one is checked. */
 const INJECT_LIMIT_MS = 20_000;
 const INJECT_POLL_MS = 100;
+/** A command still running after INJECT_LIMIT_MS is waited for this long, then stopped. */
+const LATE_LIMIT_MS = 5 * 60_000;
+const TOOK_TOO_LONG = "That took more than five minutes, so I stopped it.";
 const INJECT_NOT_ON = "Voice control couldn't start.";
 const INJECT_BUSY = "Another spoken command is still running.";
 const INJECT_NO_WORDS = "I didn't catch any words in that.";
@@ -68,6 +72,18 @@ const INJECT_NOT_TAKEN = "That wasn't taken as a command.";
 const INJECT_STILL_WORKING = "Still working on that.";
 const INJECT_TURNED_OFF = "Voice control turned off.";
 const INJECT_NOT_OPEN = "That question isn't open any more.";
+/** Only a clip this short can be a stop: the longest stop phrase ("never mind") takes about a second to say. */
+const MAX_STOP_SECONDS = 3;
+const STOP_TOO_LATE = "That had already finished.";
+const DECLINED_ONE = "Said no to that step. The rest carries on.";
+const LOCKED_AS_ASKED = "The PC is locked now.";
+/** What the phone is told when voice control went off by itself under its command, by turnOff's reason. */
+const BROKE_OFF: Readonly<Record<string, string>> = {
+  helper_exit: "The control helper stopped, so that didn't finish. Try it again.",
+  helper_failed: "The control helper stopped, so that didn't finish. Try it again.",
+  displays: "A screen changed, so I stopped. Try it again.",
+  locked: "The PC locked, so I stopped. Unlock it and try again.",
+};
 const ORDINALS = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth"] as const;
 /** "type my name": only words the user says are typed, so the pill asks for the words themselves. */
 const PLACEHOLDER_PILL = "I only type the words you say: say them, like “type hello”";
@@ -94,6 +110,10 @@ export interface InjectResult {
   heard: string;
   replies: string[];
   ok: boolean;
+  /** For a "stop" only: it ended the command, only said no to one step of it, or came after it had finished. */
+  stop?: "stopped" | "declined" | "late";
+  /** Still running when this was answered: the whole answer. The command stays the running one until it resolves. */
+  later?: Promise<InjectResult>;
 }
 
 /** The texts say() shows while an injected command runs. */
@@ -103,6 +123,8 @@ interface Capture {
   replies: string[];
   /** A warning pill was shown: the command was refused or failed. */
   warned: boolean;
+  /** A stop ended this command. */
+  stopped?: boolean;
 }
 
 export type VoiceBrain = Brain & { status(): Promise<BrainStatus>; warm(): Promise<void>; unload(): Promise<void> };
@@ -209,6 +231,8 @@ interface Session {
   /** The `seq` of the newest request sent to the AI (or the helper): only its answer (or failure) ends `planning`. */
   planSeq: number;
   lastCommandAt: number;
+  /** Why it was turned off, once it is. */
+  ended?: string;
   /** The last picture sent to each screen, so an unchanged one isn't sent again. */
   drawn: Map<number, string>;
 }
@@ -226,6 +250,8 @@ export class VoiceController {
   private cueIds = 0;
   /** Set while inject() runs: one injected command at a time. */
   private capture: Capture | null = null;
+  /** One early clip is transcribed at a time, to see whether it is a stop. */
+  private checkingStop = false;
 
   constructor(private readonly deps: VoiceControllerDeps) {}
 
@@ -256,7 +282,10 @@ export class VoiceController {
    */
   announce(text: string): void {
     const s = this.session;
-    if (s) this.say(s, text, "info", false, { long: true, ms: readingMs(text) });
+    if (!s) return;
+    // Drawn, not said: say() would put it in a running command's reply too, and the phone gets reminders on their own.
+    s.message = { text: clip(text, MAX_LONG_PILL_CHARS), tone: "info", until: this.deps.now() + readingMs(text), long: true };
+    this.redraw(s);
   }
 
   /**
@@ -283,7 +312,7 @@ export class VoiceController {
     if (!still()) {
       const open = s ? this.openQuestion(s) : null;
       this.deps.log.info("control_inject_stale", { open: open !== null });
-      return { heard: text, replies: [open !== null ? this.scrub(open) : INJECT_NOT_OPEN], ok: false };
+      return { heard: text, replies: [open !== null ? this.scrubReply(open) : INJECT_NOT_OPEN], ok: false };
     }
     // A choice on the agent's follow-up question (#27) is said as "the second one": a bare "2" is the executor's
     // number grammar, which would drop the question instead of answering it.
@@ -302,7 +331,9 @@ export class VoiceController {
     if (this.session !== s) return null;
     if (s.agent?.awaitingConfirm && s.agent.status) return s.agent.status.text;
     if (s.executor.awaitingConfirm || s.executor.awaitingNumber) return s.ask?.text ?? null;
-    return s.agent?.askingText ?? null;
+    if (s.agent?.askingText) return s.agent.askingText;
+    // Numbers still on the screen: the list that named them can be tapped.
+    return s.executor.numbersShown && s.ask?.text.endsWith("Say a number") ? s.ask.text : null;
   }
 
   /** Is `expect` the open question, as the phone was shown it (whole, or cut to a pill's length)? */
@@ -311,18 +342,67 @@ export class VoiceController {
     if (open === null) return false;
     const forms = [open];
     if (this.agentAsks(s)) forms.push(s.agent!.asking!); // the question itself, without "Jev asked: "
-    const want = this.scrub(expect).trim();
-    return forms.flatMap((q) => [q, clip(q, MAX_PILL_CHARS), clip(q, MAX_LONG_PILL_CHARS)]).some((q) => this.scrub(q).trim() === want);
+    const want = this.scrubReply(expect).trim();
+    return forms.flatMap((q) => [q, clip(q, MAX_PILL_CHARS), clip(q, MAX_LONG_PILL_CHARS)]).some((q) => this.scrubReply(q).trim() === want);
+  }
+
+  /**
+   * A phone command that arrives while another runs: only a stop is acted on. A stop is a short clip that is a stop
+   * phrase as a whole. null: it is not one (or could not be checked), and the caller treats it as any second command.
+   * The stop is for the command that was running when it arrived, never one started since.
+   */
+  async stopCheck(samples: Float32Array): Promise<InjectResult | null> {
+    if (this.checkingStop || samples.length > MAX_STOP_SECONDS * SAMPLE_RATE) return null;
+    const running = this.capture;
+    this.checkingStop = true;
+    let heard: string;
+    try {
+      heard = (await this.deps.transcribe(samples)).trim();
+    } catch (err) {
+      this.deps.log.error("control_inject_failed", { stage: "stop_check", error: this.scrub(err) });
+      return null;
+    } finally {
+      this.checkingStop = false;
+    }
+    const s = this.session;
+    if (!s) return null;
+    const parsed = parseCommand(this.afterWakeWord(heard) ?? heard, this.grammarContext(s));
+    if (parsed?.kind !== "meta" || parsed.meta !== "cancel") return null;
+    return this.stopRunning(running, heard);
+  }
+
+  /** A tapped "stop" while a command runs: nothing to transcribe. */
+  stopTap(): InjectResult {
+    return this.stopRunning(this.capture, "stop");
+  }
+
+  private stopRunning(running: Capture | null, heard: string): InjectResult {
+    // Too late only for the command that was running when the stop arrived. With none then, one that turned up while
+    // the stop was being checked was said before it, and is the one meant.
+    if (running && this.capture !== running) return { heard, replies: [STOP_TOO_LATE], ok: true, stop: "late" };
+    const s = this.session;
+    // "cancel" to the agent's question says no to that one step: the command goes on, so don't say it stopped.
+    if (s && this.declinesStep(s, heard)) {
+      this.onMeta(s, "cancel", heard);
+      return { heard, replies: [DECLINED_ONE], ok: true, stop: "declined" };
+    }
+    if (this.capture) this.capture.stopped = true;
+    if (s) this.onMeta(s, "cancel", heard);
+    return { heard, replies: [REFUSALS.cancelled], ok: true, stop: "stopped" };
   }
 
   private async injectWords(words: () => Promise<string>, still?: () => boolean): Promise<InjectResult> {
     if (this.capture) return { heard: "", replies: [INJECT_BUSY], ok: false };
     const capture: Capture = { echo: "", replies: [], warned: false };
     this.capture = capture;
+    let running = false;
     try {
-      return await this.runInjected(words, capture, still);
+      const result = await this.runInjected(words, capture, still);
+      if (!result.later) return result;
+      running = true;
+      return { ...result, later: result.later.finally(() => (this.capture = null)) };
     } finally {
-      this.capture = null;
+      if (!running) this.capture = null;
     }
   }
 
@@ -333,6 +413,7 @@ export class VoiceController {
     if (!this.session) this.turnOn(false); // phone only: the PC microphone stays off (Andrei, 2026-11-29)
     const s = this.session;
     if (!s) return refused("", INJECT_NOT_ON);
+    const powerBefore = s.helper.powerAsked;
     let heard: string;
     try {
       heard = (await words()).trim();
@@ -343,8 +424,14 @@ export class VoiceController {
     if (heard === "") return refused("", INJECT_NO_WORDS);
     // Everything but the head pointer's commands needs the helper, and a phrase the grammar can't read needs the AI's
     // status: both start in the background at turn-on, and a microphone user takes seconds to speak, so they're ready.
-    await this.waitUntil(() => this.session !== s || (s.helperReady && (this.deps.brain === null || s.brainChecked)), left());
-    if (this.session !== s) return refused(heard, INJECT_TURNED_OFF);
+    // A clip being checked for "stop" holds the command too: decodes run one at a time, so the stop's words come after
+    // the command's, and a quick command would otherwise be done before the stop landed. A tapped stop ends the wait.
+    await this.waitUntil(
+      () => this.session !== s || capture.stopped || (!this.checkingStop && s.helperReady && (this.deps.brain === null || s.brainChecked)),
+      left(),
+    );
+    if (this.session !== s) return refused(heard, BROKE_OFF[s.ended ?? ""] ?? INJECT_TURNED_OFF);
+    if (capture.stopped) return refused(heard, REFUSALS.cancelled);
     if (still && !still()) return refused(heard, INJECT_NOT_OPEN); // the question changed while this waited
     capture.echo = `“${clip(heard, HEARD_CHARS)}”`;
     const before = s.seq;
@@ -352,19 +439,45 @@ export class VoiceController {
     // Only a phrase that was acted on counts (a wake word it lacks, the bar, a question still waiting say no).
     const acted = s.seq !== before;
     const finished = acted ? await this.waitUntil(() => this.commandDone(s), left()) : true;
-    const replies = capture.replies;
+    const answer = (done: boolean): InjectResult => this.injectAnswer(s, capture, { heard, acted, finished: done, powerBefore });
+    if (finished) return answer(true);
+    const soFar = answer(false);
+    const later = this.waitUntil(() => this.commandDone(s), LATE_LIMIT_MS).then((done) => {
+      if (done) return answer(true);
+      this.stopRunning(capture, "stop");
+      const gaveUp = answer(true);
+      return { ...gaveUp, replies: [...gaveUp.replies, TOOK_TOO_LONG] };
+    });
+    return { ...soFar, later };
+  }
+
+  /** What the caller is told about the command as it stands: `finished` false adds that it is still working. */
+  private injectAnswer(
+    s: Session,
+    capture: Capture,
+    { heard, acted, finished, powerBefore }: { heard: string; acted: boolean; finished: boolean; powerBefore: number },
+  ): InjectResult {
+    const replies = [...capture.replies];
     const asking = this.session === s && s.agent?.awaitingConfirm ? s.agent.status : null;
     if (asking) {
       // The agent's question is drawn, not said, so say() never kept it: the phone gets the exact thing it asks to
       // confirm (live run 2026-11-30: it got an earlier step's "Done" and the command timed out unseen). A question is
       // not a failure, so it does not count as warned.
-      const text = this.scrub(asking.text);
+      const text = this.scrubReply(asking.text);
       if (replies.at(-1) !== text) replies.push(text);
     }
     if (!acted && replies.length === 0) replies.push(INJECT_NOT_TAKEN);
     if (!finished) replies.push(INJECT_STILL_WORKING);
-    this.deps.log.info("control_inject", { acted, finished, replies: replies.length, ok: acted && !capture.warned });
-    return { heard, replies, ok: acted && !capture.warned };
+    // It broke off under the command (not by the command's own words): that is a failure, and the phone hears why.
+    // A lock this command asked for is what was wanted, not a break.
+    const lockedAsAsked = this.session !== s && s.ended === "locked" && s.helper.powerAsked > powerBefore;
+    if (lockedAsAsked) replies.push(LOCKED_AS_ASKED);
+    const broke = this.session !== s && !lockedAsAsked ? BROKE_OFF[s.ended ?? ""] : undefined;
+    if (broke !== undefined) replies.push(broke);
+    if (capture.stopped && !replies.includes(REFUSALS.cancelled)) replies.push(REFUSALS.cancelled);
+    const ok = acted && !capture.warned && !capture.stopped && broke === undefined;
+    this.deps.log.info("control_inject", { acted, finished, replies: replies.length, ok });
+    return { heard, replies, ok };
   }
 
   /** Nothing more will happen for this command without the user: it is over, or it waits for "confirm" or a number. */
@@ -403,6 +516,10 @@ export class VoiceController {
 
   private whenCurrent(s: Session, fn: () => void): void {
     if (this.session === s) fn();
+  }
+
+  private scrubReply(text: string): string {
+    return scrubReply(text, this.deps.profileDir);
   }
 
   private scrub(err: unknown): string {
@@ -487,6 +604,7 @@ export class VoiceController {
   private turnOff(reason: string): void {
     const s = this.session;
     if (!s) return;
+    s.ended = reason;
     s.executor.cancel("off");
     s.agent?.stop("off");
     this.session = null;
@@ -750,7 +868,7 @@ export class VoiceController {
       // the question, which then waited 10 s unseen (the lee-chrome bug, 2026-11-25). "Stop" still cancels.
       this.deps.log.info("control_ignored", { reason: "awaiting_answer" });
       const reminder = waiting === "number" ? SAY_A_NUMBER : SAY_CONFIRM;
-      this.say(s, s.ask ? `${reminder} · ${s.ask.text}` : reminder, s.ask?.tone ?? "info");
+      this.say(s, s.ask ? `${reminder} · ${s.ask.text}` : reminder, s.ask?.tone ?? "info", false, undefined, true);
       return;
     }
     if (s.agent?.busy && parsed?.kind !== "meta") {
@@ -880,6 +998,10 @@ export class VoiceController {
     }
   }
 
+  private declinesStep(s: Session, text: string): boolean {
+    return s.agent?.awaitingConfirm === true && AGENT_DECLINE.has(normalise(text));
+  }
+
   private onMeta(s: Session, meta: Meta, text: string): void {
     this.touch(s);
     this.deps.log.info("control_understood", { via: "grammar", meta });
@@ -888,8 +1010,8 @@ export class VoiceController {
         this.turnOff("voice");
         return;
       case "cancel": {
-        if (s.agent?.awaitingConfirm && AGENT_DECLINE.has(normalise(text))) {
-          s.agent.decline();
+        if (this.declinesStep(s, text)) {
+          s.agent?.decline();
           return;
         }
         s.seq++;
@@ -1031,9 +1153,9 @@ export class VoiceController {
 
   private uiFor(s: Session): ControlUi {
     return {
-      say: (text, tone) => {
+      say: (text, tone, whole) => {
         s.ask = { text, tone };
-        this.say(s, text, tone);
+        this.say(s, text, tone, false, undefined, whole);
       },
       cue: (rect, ms) =>
         this.whenCurrent(s, () => {
@@ -1058,11 +1180,11 @@ export class VoiceController {
    * `sticky`: stays until something replaces it (a download, the AI thinking), not for MESSAGE_MS only. `shown`: the
    * agent's result, which may wrap up to MAX_LONG_PILL_CHARS and stays `ms` (timed to be read).
    */
-  private say(s: Session, text: string, tone: PillTone, sticky = false, shown?: { long: boolean; ms: number }): void {
+  private say(s: Session, text: string, tone: PillTone, sticky = false, shown?: { long: boolean; ms: number }, whole = false): void {
     if (this.session !== s) return;
     const long = shown?.long === true;
     const shownText = clip(text, long ? MAX_LONG_PILL_CHARS : MAX_PILL_CHARS);
-    this.collect(shownText, tone);
+    this.collect(whole ? text : shownText, tone);
     s.message = {
       text: shownText,
       tone,
@@ -1076,7 +1198,7 @@ export class VoiceController {
   private collect(text: string, tone: PillTone): void {
     const c = this.capture;
     if (!c || text === c.echo || text === WORKING_PILL) return;
-    const scrubbed = this.scrub(text);
+    const scrubbed = this.scrubReply(text);
     if (c.replies.at(-1) !== scrubbed) c.replies.push(scrubbed);
     if (tone === "warn") c.warned = true;
   }

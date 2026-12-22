@@ -39,7 +39,8 @@ const fake = createServer((request, response) => {
     const reply = (status, body) => { response.writeHead(status, { "content-type": "application/json" }); response.end(JSON.stringify(body)); };
     if (request.headers.authorization !== `Bearer ${token}`) return reply(401, { error: "bad token" });
     if (request.method === "GET" && request.url === "/v1/health") return reply(200, { ok: true, voiceOn: true, speechReady: true });
-    if (request.method === "POST" && request.url === "/v1/utterance") return reply(200, fakeAnswer);
+    if (request.method === "POST" && (request.url === "/v1/utterance" || request.url === "/v1/utterance?early=1")) return reply(200, fakeAnswer);
+    if (request.method === "GET" && request.url === `/v1/late/${"a".repeat(32)}`) return reply(200, fakeAnswer);
     return reply(404, { error: "nope" });
   });
 });
@@ -53,7 +54,7 @@ writeFileSync(bridgeFile, JSON.stringify({ port: fakePort, token }));
 // ---- the app, started with the temp bridge file
 const nextBin = join(process.cwd(), "node_modules", "next", "dist", "bin", "next");
 const app = spawn(process.execPath, [nextBin, "start", "-p", String(port), "-H", "127.0.0.1"], {
-  env: { ...process.env, JEV_BRIDGE_FILE: bridgeFile, OPENNOTCH_HOST_KEY: hostKey, HUB_BACKEND_URL: "http://127.0.0.1:1" }, // the hub is not needed: played{} only warns
+  env: { ...process.env, JEV_BRIDGE_FILE: bridgeFile, OPENNOTCH_HOST_KEY: hostKey },
   stdio: ["ignore", "pipe", "pipe"],
 });
 let appLog = "";
@@ -93,6 +94,19 @@ try {
   const health = await req("/api/desk/jev");
   const healthText = await health.text();
   assert(health.status === 200 && JSON.parse(healthText).ok === true && !healthText.includes(token), "host GET /api/desk/jev -> health passthrough, no token");
+
+  // "?early=1" is passed on, and nothing else in the address is
+  const early = async (query) => {
+    await req(`/api/desk/jev${query}`, { method: "POST", headers: { "content-type": "audio/wav" }, body: clip });
+    return seen.at(-1).url;
+  };
+  assert((await early("?early=1&extra=2")) === "/v1/utterance?early=1", "?early=1 reaches jev, other parameters don't");
+  assert((await early("?early=yes&extra=2")) === "/v1/utterance", "anything but early=1 is dropped");
+
+  // the rest of a late answer: only a well-formed id goes to jev
+  assert((await (await req(`/api/desk/jev?late=${"a".repeat(32)}`)).json()).ok === true, "GET ?late=<id> -> jev's late answer");
+  const asked = seen.length;
+  assert((await req("/api/desk/jev?late=../health")).status === 404 && seen.length === asked, "a made-up id never reaches jev");
 
   // not the host
   const before = seen.length;

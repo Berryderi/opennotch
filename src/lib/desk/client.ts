@@ -30,7 +30,7 @@ export type DeskFrame = { seq: number; blob: Blob };
  *  expect: the exact question of the card it answers (set by the server from the card's reply). */
 export type DeskClip = { id: number; blob: Blob; type: string; at?: number | null; text?: string; expect?: string };
 /** VoiceOS's spoken answer recorded on the Mac; sayId = the phone clip it answers (null if unknown). */
-export type DeskReply = DeskClip & { sayId: number | null; text?: string; card?: ReplyCard }; // text: a text reply (jev), spoken by the phone; card: how to show it
+export type DeskReply = DeskClip & { sayId: number | null; text?: string; card?: ReplyCard; reminder?: number }; // text: a text reply (jev), spoken by the phone; card: how to show it
 
 /** Why a paired phone got a 401: removed on the PC, unused for 90 days, or not paired at all. */
 export type DeskRefusal = "removed" | "expired" | "unknown";
@@ -123,6 +123,11 @@ export async function postReplyText(auth: DeskAuth, text: string, sayId?: number
   return (await call("/api/desk/reply", auth, { method: "POST", headers, body: JSON.stringify(card ? { text, card } : { text }) })).json();
 }
 
+/** Host: a due reminder, which answers no clip. */
+export async function postReminder(auth: DeskAuth, text: string, at: number): Promise<void> {
+  await call("/api/desk/reply", auth, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, reminder: at }) });
+}
+
 /** Phone: the next reply newer than `after` (long-poll, up to 25 s). null = nothing yet: call again. */
 export async function nextReply(auth: DeskAuth, after: number, signal?: AbortSignal): Promise<DeskReply | null> {
   const res = await call(`/api/desk/reply?after=${after}`, auth, { signal });
@@ -132,8 +137,9 @@ export async function nextReply(auth: DeskAuth, after: number, signal?: AbortSig
   const blob = await res.blob();
   const reply: DeskReply = { id: Number(res.headers.get("x-id")), sayId: sayId ? Number(sayId) : null, blob, type };
   if (type.startsWith("application/json")) {
-    const body = JSON.parse(await blob.text()) as { text?: unknown; card?: unknown };
+    const body = JSON.parse(await blob.text()) as { text?: unknown; card?: unknown; reminder?: unknown };
     if (typeof body.text === "string") reply.text = body.text;
+    if (typeof body.reminder === "number") reply.reminder = body.reminder;
     const card = cleanCard(body.card);
     if (card && reply.text !== undefined) reply.card = card;
   }
@@ -169,17 +175,23 @@ export async function status(auth: DeskAuth): Promise<DeskStatus> {
   return (await call("/api/desk/status", auth)).json();
 }
 
-/** Host (jev engine): the bridge's /v1/health ({ok, voiceOn, speechReady, speechFailed?}); throws DeskError(503) when jev's bridge is off. */
-export async function jevHealth(): Promise<{ ok: boolean; voiceOn?: boolean; speechReady?: boolean; speechFailed?: boolean }> {
+/** Host (jev engine): the bridge's /v1/health ({ok, voiceOn, speechReady, speechFailed?, notices?}); throws DeskError(503) when jev's bridge is off. */
+export async function jevHealth(): Promise<{ ok: boolean; voiceOn?: boolean; speechReady?: boolean; speechFailed?: boolean; notices?: { text: string; at: number }[] }> {
   return (await call("/api/desk/jev", null)).json();
 }
 
 /** What jev made of one utterance. */
-export type JevResult = { heard?: string; replies?: string[]; ok?: boolean };
+/** `stop`: what a "stop" did: ended the command, only said no to one step of it, or came after it had finished. */
+export type JevResult = { heard?: string; replies?: string[]; ok?: boolean; stop?: "stopped" | "declined" | "late"; pending?: string };
+
+/** Host: the rest of an answer jev was still working on (`pending`). Held until it is in, or a while. */
+export async function getLateJev(id: string): Promise<JevResult> {
+  return (await call(`/api/desk/jev?late=${encodeURIComponent(id)}`, null)).json();
+}
 
 /** Host (jev engine): send one 16 kHz mono PCM16 WAV to jev and get what it heard and said back. */
-export async function postJev(wav: Blob): Promise<JevResult> {
-  return (await call("/api/desk/jev", null, { method: "POST", headers: { "content-type": "audio/wav" }, body: wav })).json();
+export async function postJev(wav: Blob, early = false): Promise<JevResult> {
+  return (await call(`/api/desk/jev${early ? "?early=1" : ""}`, null, { method: "POST", headers: { "content-type": "audio/wav" }, body: wav })).json();
 }
 
 /** Phone: trade the code for a pairing. The server sets the HttpOnly cookie; the body never has the token.
@@ -212,6 +224,6 @@ export async function removeAllDevices(): Promise<{ ok: true; removed: number }>
 
 /** Host (jev engine): a tapped answer from the phone ("confirm", "no", "stop", "1".."9"), run as if it was said, but
  *  only while `expect` (the card's exact question) is still the question jev has open. */
-export async function postJevText(text: string, expect: string): Promise<JevResult> {
-  return (await call("/api/desk/jev", null, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, expect }) })).json();
+export async function postJevText(text: string, expect: string, early = false): Promise<JevResult> {
+  return (await call(`/api/desk/jev${early ? "?early=1" : ""}`, null, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, expect }) })).json();
 }

@@ -52,7 +52,8 @@ import { AgentTimers, timerDueText } from "./core/agent/timers";
 import { appSlots } from "./control/agentRunner";
 import type { VoiceAgentDeps } from "./control/agentVoice";
 import { Bridge, BRIDGE_FILE } from "./control/bridge";
-import { scrubError } from "./core/screen/scrub";
+import { Notices } from "./control/notices";
+import { scrubError, scrubReply } from "./core/screen/scrub";
 import { AGENT_CONTEXT_TOKENS, OllamaToolBrain } from "./core/agent/ollamaToolBrain";
 import { VoiceController, type VoiceControllerDeps, type VoiceOverlayPort } from "./control/voiceController";
 import { spawnHelperProcess } from "./core/screen/helperProcess";
@@ -250,6 +251,7 @@ export async function startJevEngine(options: EngineOptions): Promise<JevEngine>
   let controller: VoiceController | null = null;
   // What the agent's file tools wrote this engine session: open_with never opens a folder they touched (review of #41).
   const agentWrites = new AgentWrites();
+  const notices = new Notices(); // due reminders, for the phone
   const agentTimers = new AgentTimers({
     now: Date.now,
     after,
@@ -257,6 +259,7 @@ export async function startJevEngine(options: EngineOptions): Promise<JevEngine>
       const text = timerDueText(timer); // the owner's own words: shown, never logged
       options.notify("Reminder", text);
       controller?.announce(text);
+      notices.add(text);
       log.info("agent_timer_due", {});
     },
   });
@@ -492,7 +495,11 @@ export async function startJevEngine(options: EngineOptions): Promise<JevEngine>
     speechFailed: () => speech.status().state === "failed",
     inject: (samples) => voiceForBridge().inject(samples),
     injectText: (text, expect) => voiceForBridge().injectText(text, expect),
+    stopCheck: (samples) => voiceForBridge().stopCheck(samples),
+    stopTap: () => voiceForBridge().stopTap(),
+    notices: () => notices.list(),
     scrub: (text) => scrubError(text, "", profileDir),
+    scrubReply: (text) => scrubReply(text, profileDir),
   });
   await bridge.start();
   // Not awaited: a new install takes about 660 MB, and the PC page and the phone say so meanwhile.

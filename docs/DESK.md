@@ -6,7 +6,7 @@ This is the longer guide. Setup is in the [README](../README.md#build-from-sourc
 
 ## Desktop app (Windows)
 
-The app runs the OpenNotch server, shares the screen by itself, lists every monitor left to right (the phone swipes between them, or taps 1 2 3) and lives in the tray. On the first start it asks whether to start with Windows: off unless you say yes, and you can change it later in the tray menu.
+The app runs the OpenNotch server, shares the screen while a phone is connected, lists every monitor left to right (the phone swipes between them, or taps 1 2 3) and lives in the tray. On the first start it asks whether to start with Windows: off unless you say yes, and you can change it later in the tray menu.
 
 ### Set it up
 Follow [Build from source](../README.md#build-from-source) in the README.

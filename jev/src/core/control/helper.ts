@@ -561,6 +561,7 @@ const DEFAULT_TIMEOUTS: ControlHelperTimeouts = {
 /** One helper process for one voice session: `start`, requests, then `stop`. Not restarted: the controller decides. */
 export class ControlHelper implements ControlHelperPort {
   private readonly client: HelperClient;
+  private asked = 0;
 
   constructor(
     spawn: () => HelperProcess,
@@ -657,7 +658,16 @@ export class ControlHelper implements ControlHelperPort {
 
   /** Locks the session, or puts the PC to sleep half a second after answering (so the answer gets out first). */
   power(op: PowerOp): Promise<InputReply> {
-    return this.input({ cmd: "power", op });
+    this.asked++; // before the answer: Windows' lock event can come first
+    return this.input({ cmd: "power", op }).then((reply) => {
+      if (!reply.ok) this.asked--;
+      return reply;
+    });
+  }
+
+  /** How often this session was asked to lock or sleep the PC and Windows did not refuse. */
+  get powerAsked(): number {
+    return this.asked;
   }
 
   /**

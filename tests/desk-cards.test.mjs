@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { choicesQuestion, cleanCard, confirmTitle, doneLine, isTapAnswer, jevReply, jevReplyText, MAX_REPLY_TEXT_BYTES, numberedChoices, replyBody, tapFits } from "../src/lib/desk/jev.ts";
+import { choicesQuestion, cleanCard, confirmTitle, doneLine, fitReplyText, isTapAnswer, jevReply, jevReplyText, MAX_REPLY_TEXT_BYTES, numberedChoices, replyBody, tapFits } from "../src/lib/desk/jev.ts";
 import { tapOutcome } from "../src/components/desk/deskLogic.ts";
 
 const ASK = "Close the window of the Store app “Calculator”. Say confirm, or no";
@@ -11,13 +11,17 @@ test("confirm question -> a card with a short title; the text stays the exact fu
   assert.deepEqual(r.card, { kind: "confirm", title: "Close Calculator?", no: "no" });
 });
 
+test("\"it ran\" keeps its done card behind the note about the screen", () => {
+  assert.deepEqual(jevReply({ replies: ["I looked at your screen. Done: Open “Calculator”"] }), { text: "I looked at your screen. Opened Calculator", card: { kind: "done" } });
+});
+
 test("confirm titles for jev's other confirm lines", () => {
   assert.equal(confirmTitle("Restart the PC now? Say confirm, or no"), "Restart the PC?");
   assert.equal(confirmTitle("Run this in PowerShell: dir? Say confirm, or no"), "Run this in PowerShell?");
   assert.equal(confirmTitle("Say confirm to click it, or stop"), "Click it?");
   assert.equal(confirmTitle("Press Delete in File Explorer: this deletes what is selected. Say confirm, or stop"), "Press Delete in File Explorer?");
   assert.equal(confirmTitle("Delete to the Recycle Bin: C:\\Users\\a\\Downloads\\setup.exe. Say confirm, or no"), "Delete to the Recycle Bin?");
-  assert.equal(confirmTitle("Type “hello there” into “Notepad”. Say confirm, or no"), "Type hello there?");
+  assert.equal(confirmTitle("Type “hello there” into “Notepad”. Say confirm, or no"), "Type this?");
   assert.ok(confirmTitle(`Open “${"x".repeat(200)}”. Say confirm, or no`).length <= 48);
 });
 
@@ -163,4 +167,12 @@ test("a confirm question keeps every word: the full command and the full path", 
   assert.equal(jevReply({ replies: [ask] }).text, ask);
   const del = "Delete to the Recycle Bin: C:\\Users\\a\\Downloads\\setup.exe. Say confirm, or no";
   assert.equal(jevReply({ replies: [del] }).text, del);
+});
+
+test("a list too long for the reply route loses whole items and keeps its ending", () => {
+  const items = Array.from({ length: 30 }, (_, i) => `${i + 1} ${"é".repeat(90)}`);
+  const fit = fitReplyText(`Numbers: ${items.join(", ")}, and 5 more. Say a number`);
+  assert.ok(new TextEncoder().encode(JSON.stringify({ text: fit })).length <= MAX_REPLY_TEXT_BYTES);
+  assert.ok(fit.endsWith(`${"é".repeat(90)}, and more. Say a number`), fit.slice(-60));
+  assert.ok(fit.startsWith("Numbers: 1 é"));
 });

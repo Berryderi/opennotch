@@ -195,15 +195,20 @@ async function startServer() {
     stdio: ["ignore", out, out],
     windowsHide: true,
   });
-  server.on("exit", (code) => {
-    log("server_exit", { code });
+  function serverStopped(code, error) {
+    if (!server) return; // A failed spawn can emit both error and exit.
+    if (error) log("server_start_failed", { error: error.message });
+    else log("server_exit", { code });
     server = null;
     if (quitting) return;
     // First the window: it must not go on talking to whatever program takes the port next.
     dropWindow();
-    dialog.showErrorBox("OpenNotch", "The OpenNotch server stopped. Start OpenNotch again.");
+    const reason = error ? "didn't start" : "stopped";
+    dialog.showErrorBox("OpenNotch", `The OpenNotch server ${reason}. Start OpenNotch again.`);
     app.quit();
-  });
+  }
+  server.on("error", (error) => serverStopped(null, error));
+  server.on("exit", (code) => serverStopped(code));
   // The tray is there for the whole wait (up to 5 minutes), so closing the "Starting" window never leaves nothing visible and Quit works.
   buildTray();
   const until = Date.now() + SERVER_WAIT_MAX_MS;
@@ -214,7 +219,7 @@ async function startServer() {
     }
     await new Promise((r) => setTimeout(r, SERVER_POLL_MS));
   }
-  if (!server) return false; // it exited: its exit handler has said so
+  if (!server) return false; // serverStopped already reported the failure.
   log("server_timeout", { port: PORT });
   dropWindow();
   dialog.showErrorBox("OpenNotch", "The OpenNotch server didn't start in time.");
@@ -264,7 +269,9 @@ function createWindow(hidden) {
     title: "OpenNotch",
     backgroundColor: "#f3efe6",
     autoHideMenuBar: true,
-    webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, nodeIntegration: false },
+    // backgroundThrottling off: in the tray the page has no media while capture is paused, so Chromium would run its
+    // 1 s status poll about once a minute, and that poll is what notices a phone and starts the capture.
+    webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false },
   });
   // Only our own pages load in the window; https links open in the normal browser; nothing else opens.
   win.webContents.on("will-navigate", (e, url) => {
@@ -365,7 +372,10 @@ if (!app.requestSingleInstanceLock()) {
     jevEnginePromise = startJev().then((engine) => (jev = engine));
     const hidden = process.argv.includes(HIDDEN_FLAG);
     createWindow(hidden); // shows "Starting OpenNotch…" while the server starts
-    if (!(await startServer())) return app.quit();
+    if (!(await startServer())) {
+      if (!quitting) app.quit();
+      return;
+    }
     void win.loadURL(HOST_URL);
     // Never chosen yet: ask, over the window when it is showing. Not awaited, so the phone can connect while it waits.
     if (typeof startWithWindows !== "boolean") {

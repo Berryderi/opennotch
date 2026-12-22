@@ -18,7 +18,7 @@ assert(own.status === 200 && /^\d{6}$/.test(code), "session from the app's own p
 
 assert((await req("/api/desk/status")).status === 401, "no code -> 401");
 assert((await req("/api/desk/status", { code: "000000" === code ? "111111" : "000000" })).status === 401, "wrong code -> 401");
-assert((await req(`/api/desk/status?code=${code}`)).status === 200, "?code= works like the header");
+assert((await req(`/api/desk/status?code=${code}`)).status === 401, "a valid pairing code in ?code= is refused");
 const cfg = await (await req("/api/desk/config")).json();
 assert("phoneUrl" in cfg, `config needs no code -> {phoneUrl: ${JSON.stringify(cfg.phoneUrl)}}`);
 
@@ -38,6 +38,23 @@ const waited = Date.now() - t1;
 assert(none.status === 204 && waited >= 4500 && waited < 7000, `no newer frame -> 204 after ${waited} ms (<= 5 s)`);
 assert((await req("/api/desk/frame", { code, method: "POST", headers: { "content-type": "image/jpeg" }, body: jpeg(600 * 1024 + 1) })).status === 413, "frame over 600 KB -> 413");
 assert((await req("/api/desk/frame", { code, method: "POST", headers: { "content-type": "image/png" }, body: jpeg(10) })).status === 415, "frame that is not image/jpeg -> 415");
+
+// The desktop app pauses capture with no phone, so its cached frame can be hours old: never sent as if it were live.
+const screens = [{ label: "Monitor 1", width: 1920, height: 1080 }];
+await req("/api/desk/screens", { code, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ screens }) });
+const putFrame = async () => String((await (await req("/api/desk/frame", { code, method: "POST", headers: { "content-type": "image/jpeg" }, body: jpeg(1000) })).json()).seq);
+const cachedSeq = await putFrame();
+const fresh = await req("/api/desk/frame?after=0", { code });
+assert(fresh.headers.get("x-seq") === cachedSeq, "a frame just sent is served at once");
+await new Promise((r) => setTimeout(r, 3500));
+const joining = req("/api/desk/frame?after=0", { code });
+const returning = req(`/api/desk/frame?after=${Number(cachedSeq) - 1}`, { code });
+const watching = req(`/api/desk/frame?after=${cachedSeq}`, { code });
+await new Promise((r) => setTimeout(r, 300));
+const nextSeq = await putFrame();
+assert((await joining).headers.get("x-seq") === nextSeq, "a joining phone skips the old cached frame");
+assert((await returning).headers.get("x-seq") === nextSeq, "a returning phone with an older `after` skips it too");
+assert((await watching).headers.get("x-seq") === nextSeq, "a watching phone's long-poll gets the next frame at once");
 
 // Say: a waiting host gets the phone's clip with its original type; played -> status.
 const hostWait = req("/api/desk/say?after=0", { code });
@@ -134,7 +151,8 @@ assert((await req("/api/desk/status", { code: code3, headers: tailnet })).status
 // Anything but six ASCII digits is a wrong try like any other: refused, counted, never an error.
 const odd = ["١٢٣٤٥٦", "１２３４５６", "ééé123", "12345", "1234567"];
 const oddStatus = [];
-for (const c of odd) oddStatus.push((await req(`/api/desk/status?code=${encodeURIComponent(c)}`, { headers: tailnet })).status);
+// Fetch headers take byte strings. Send the UTF-8 bytes of the non-ASCII digits.
+for (const c of odd) oddStatus.push((await req("/api/desk/status", { code: Buffer.from(c).toString("latin1"), headers: tailnet })).status);
 assert(oddStatus.join() === "401,401,401,401,429", `non-ASCII and wrong-length codes from the tailnet -> ${oddStatus.join(",")} (counted, never 500)`);
 await req("/api/desk/session", { method: "POST" });
 
@@ -576,7 +594,7 @@ async function stayPaired() {
 
     // 11. The host's half of the relay is the PC's alone: a paired phone or the live code is not enough.
     await stop();
-    await start({ ...noBridge, OPENNOTCH_HOST_KEY: key, OPENNOTCH_DEV_NO_HOST_KEY: "", HUB_BACKEND_URL: "http://127.0.0.1:1" });
+    await start({ ...noBridge, OPENNOTCH_HOST_KEY: key, OPENNOTCH_DEV_NO_HOST_KEY: "" });
     const own = (await (await fetch(`${pbase}/api/desk/session`, { method: "POST", headers: app })).json()).code;
     const phone = await pairWith(await shown(own, app), "Relay phone");
     assert(phone.token, "a phone pairs for the host-route checks");

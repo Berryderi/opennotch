@@ -21,7 +21,7 @@ export const LOCKOUT_MS = 60_000;
 export type Frame = { bytes: Uint8Array; seq: number; at: number };
 export type Clip = { id: number; type: string; bytes: Uint8Array; at: number; playedAt: number | null };
 /** VoiceOS's spoken answer, recorded by the host from the Mac mic after a clip played; sayId = the clip it answers. */
-export type Reply = { id: number; sayId: number | null; type: string; bytes: Uint8Array; at: number };
+export type Reply = { id: number; sayId: number | null; type: string; bytes: Uint8Array; at: number; reminder?: true };
 type Waiter = () => void;
 export type Engine = "mac" | "jev";
 
@@ -158,10 +158,10 @@ export function putClip(bytes: Uint8Array, type: string, now = Date.now()): numb
   return clip.id;
 }
 
-/** sayId: the clip this answers; when the host does not say, the clip that played last (if any). */
-export function putReply(bytes: Uint8Array, type: string, sayId: number | null, now = Date.now()): number {
-  const answers = sayId ?? [...desk.clips].filter((c) => c.playedAt !== null).sort((a, b) => b.playedAt! - a.playedAt!)[0]?.id ?? null;
-  const reply: Reply = { id: desk.nextReplyId++, sayId: answers, type, bytes, at: now };
+/** sayId: the clip this answers; when the host does not say, the clip that played last (if any). A due reminder answers none. */
+export function putReply(bytes: Uint8Array, type: string, sayId: number | null, now = Date.now(), reminder = false): number {
+  const answers = reminder ? null : (sayId ?? [...desk.clips].filter((c) => c.playedAt !== null).sort((a, b) => b.playedAt! - a.playedAt!)[0]?.id ?? null);
+  const reply: Reply = { id: desk.nextReplyId++, sayId: answers, type, bytes, at: now, ...(reminder ? { reminder: true as const } : {}) };
   desk.replies = [...desk.replies, reply].slice(-KEEP_CLIPS);
   desk.lastReplyAt = now;
   wakeAll(desk.replyWaiters);
@@ -178,6 +178,11 @@ export function markPlayed(id: number, now = Date.now()): boolean {
 
 export const frameAfter = (after: number) => (desk.frame && desk.frame.seq > after ? desk.frame : null);
 export const clipAfter = (after: number) => desk.clips.find((c) => c.id > after) ?? null;
+/** A phone was removed: a phone paired later does not get the reminders of before. */
+export function dropReminders(): void {
+  desk.replies = desk.replies.filter((r) => !r.reminder);
+}
+
 export const replyAfter = (after: number) => desk.replies.find((r) => r.id > after) ?? null;
 
 function wakeAll(waiters: Set<Waiter>) {

@@ -45,10 +45,24 @@ export function jevReplyText(answer: JevAnswer | null): string {
 /** Cut the text until {"text": ...} fits the reply route's limit. */
 export function fitReplyText(text: string): string {
   const enc = new TextEncoder();
+  const over = (t: string): boolean => enc.encode(JSON.stringify({ text: t })).length > MAX_REPLY_TEXT_BYTES;
   let t = text;
-  while (t && enc.encode(JSON.stringify({ text: t })).length > MAX_REPLY_TEXT_BYTES) t = t.slice(0, Math.floor(t.length * 0.9));
+  // A list to pick from loses whole items from its end and keeps the words that make it a list.
+  if (over(t) && LIST_END.test(t)) {
+    let body = t.replace(LIST_END, "");
+    while (LAST_ITEM.test(body)) {
+      body = body.replace(LAST_ITEM, "");
+      t = `${body}, and more. Say a number`;
+      if (!over(t)) break;
+    }
+  }
+  while (t && over(t)) t = t.slice(0, Math.floor(t.length * 0.9));
   return t;
 }
+
+const LIST_END = /\. Say a number$/;
+/** ", 7 name" at the end (with any "and 5 more" behind it). */
+const LAST_ITEM = /, \d+ (?:(?!, \d+ )[\s\S])*$/;
 
 /* ---- #29: answers on the phone as cards ---- */
 
@@ -80,25 +94,56 @@ const CONFIRM_TAIL = /(?:^|[.?!]?\s+)(?:now\?\s+)?Say confirm(?: to (click it))?
 
 const cut = (s: string, max: number): string => (s.length <= max ? s : `${s.slice(0, max - 1).trimEnd()}…`);
 
+/** jev repeating a question it waits on: "Say confirm, or no · <question>". */
+const REMINDER = /^(?:Say confirm, or no|Say a number, or stop) · /;
+
+/**
+ * A card's title, by the kind of question: fixed words, and a name from the question only where that name is the thing
+ * itself (a click, a key on a thing, closing a window). Everything else in a question is free text or a path, which
+ * must never write the title. A question of no known kind is "Go ahead?"; the full question is shown under it.
+ * $1, $2: what the kind's pattern captured.
+ */
+const TITLES: readonly (readonly [RegExp, string])[] = [
+  [/^(Click|Double-click|Right-click) “([^”]+)”/, "$1 $2"],
+  [/^Click /, "Click it"],
+  [/^Press (\S+) on “([^”]+)”/, "Press $1 on $2"],
+  [/^Press a media key$/, "Press a media key"],
+  [/^(Right-click|Press [A-Za-z0-9+\/]+) in ([A-Za-z0-9 ._+-]+?)(?=:| \(|$)/, "$1 in $2"],
+  [/^Press ([A-Za-z0-9+\/]+)/, "Press $1"],
+  [/^Close the window of the Store app “([^”]+)”/, "Close $1"],
+  [/^Close [^“]*“([^”]+)”/, "Close $1"],
+  [/^Close /, "Close the window"],
+  [/^Run this command:/, "Run this command"],
+  [/^Run this in ([A-Za-z0-9 ._-]+?):/, "Run this in $1"],
+  [/^Delete to the Recycle Bin:/, "Delete to the Recycle Bin"],
+  [/^(Move|Copy|Rename|Unzip|Read) /, "$1 this"],
+  [/^Zip \d+ items /, "Zip these"],
+  [/^Zip /, "Zip this"],
+  [/^Open an email draft/, "Open an email draft"],
+  [/^Open a calendar event:/, "Open a calendar event"],
+  [/^Open Settings at /, "Open Settings"],
+  [/^Open /, "Open this"],
+  [/^Type /, "Type this"],
+  [/^Put [\s\S]* on the clipboard/, "Change the clipboard"],
+  [/^Search /, "Search the web"],
+  [/^Go to /, "Open a website"],
+  [/^(?:Add|Make a note)\b/, "Save a note"],
+  [/^Start “Claude Code” in /, "Start Claude Code"],
+  [/^(Restart the PC|Shut down the PC|Put the PC to sleep|Lock the PC)$/, "$1"],
+  [/^Turn (Wi-Fi|Bluetooth) (on|off)\b/, "Turn $1 $2"],
+];
+
 /** "Close the window of the Store app “Calculator”. Say confirm, or no" -> "Close Calculator?". */
 export function confirmTitle(question: string): string {
-  const m = CONFIRM_TAIL.exec(question);
-  const action = (m ? question.slice(0, m.index) : question).replace(/\s+now$/, "").trim();
-  // A click or a key names its thing right after the verb. A quoted name later on is the app's, never the thing's.
-  if (m?.[1] || action.startsWith("Click ")) {
-    const thing = /^Click “([^”]+)”/.exec(action)?.[1]?.trim();
-    return thing ? `${cut(`Click ${thing}`, MAX_TITLE_CHARS - 1)}?` : "Click it?";
+  const asked = question.replace(REMINDER, "");
+  const m = CONFIRM_TAIL.exec(asked);
+  const action = (m ? asked.slice(0, m.index) : asked).replace(/\s+now$/, "").trim();
+  if (action === "" && m?.[1]) return "Click it?";
+  for (const [kind, title] of TITLES) {
+    const found = kind.exec(action);
+    if (found) return `${cut(title.replace(/\$(\d)/g, (_, n: string) => (found[Number(n)] ?? "").trim()), MAX_TITLE_CHARS - 1)}?`;
   }
-  const key = /^Press (\S+) on /.exec(action)?.[1];
-  if (key) {
-    const thing = /^Press \S+ on “([^”]+)”/.exec(action)?.[1]?.trim();
-    return `${cut(thing ? `Press ${key} on ${thing}` : `Press ${key}`, MAX_TITLE_CHARS - 1)}?`;
-  }
-  const verb = action.split(/\s+/)[0] ?? "";
-  const named = /“([^”]+)”/.exec(action)?.[1]?.trim();
-  if (verb && named) return cut(`${verb} ${named}`, MAX_TITLE_CHARS - 1) + "?";
-  const head = action.split(":")[0]!.trim();
-  return head ? cut(head, MAX_TITLE_CHARS - 1) + "?" : "Go ahead?";
+  return "Go ahead?";
 }
 
 /** "Which one? 1 Calculator, 2 Calculator Plus. Say a number" (also "1. a 2. b", "1) a, 2) b") -> the labels, in order. */
@@ -166,10 +211,15 @@ const pastTense = (item: string): string | null => {
 
 /** "Done: Open “Calculator”" -> "Opened Calculator" (each " · " item); null when a verb is unknown. */
 export function doneLine(reply: string): string | null {
-  if (!reply.startsWith("Done: ")) return null;
-  const items = reply.slice("Done: ".length).split(" · ").map(pastTense);
-  return items.every((i): i is string => i !== null && i !== "") ? items.join(" · ") : null;
+  const note = LOOKED_NOTE.exec(reply)?.[0] ?? "";
+  const ran = reply.slice(note.length);
+  if (!ran.startsWith("Done: ")) return null;
+  const items = ran.slice("Done: ".length).split(" · ").map(pastTense);
+  return items.every((i): i is string => i !== null && i !== "") ? note + items.join(" · ") : null;
 }
+
+/** jev's words in front of an answer it looked at the screen for. */
+const LOOKED_NOTE = /^I looked at your screen\. /;
 
 const BARE_DONE = /^Done\.?$/;
 
@@ -196,7 +246,7 @@ export function jevReply(answer: JevAnswer | null): { text: string; card?: Reply
     if (choices.length) return { text: last, card: { kind: "choices", choices } };
     const ran = replies.some((r) => r.includes("Done: "));
     const kept = ran ? replies.filter((r) => !BARE_DONE.test(r)) : replies;
-    if (kept.length === 1 && (BARE_DONE.test(kept[0]!) || kept[0]!.startsWith("Done: "))) {
+    if (kept.length === 1 && (BARE_DONE.test(kept[0]!) || kept[0]!.replace(LOOKED_NOTE, "").startsWith("Done: "))) {
       return { text: doneLine(kept[0]!) ?? kept[0]!, card: { kind: "done" } };
     }
     return { text: kept.map(commandReply).join(" ") };

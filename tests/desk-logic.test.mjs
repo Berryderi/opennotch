@@ -1,6 +1,30 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cleanCode, fmtTimer, fpsFrom, level, linkState, macHeard, NEW_PHONE_MS, newPhones, pickMime } from "../src/components/desk/deskLogic.ts";
+import { CAPTURE_RETRY_MS, captureDecision, cleanCode, fmtTimer, fpsFrom, isNewReminder, level, linkState, macHeard, NEW_PHONE_MS, newPhones, nextReminder, pickMime, rememberedNumber, reminderSaid, showReply } from "../src/components/desk/deskLogic.ts";
+
+test("desktop waits at startup and resumes on the first connected poll", () => {
+  assert.equal(captureDecision(false, null, false), "pause");
+  assert.equal(captureDecision(true, null, false), "stream");
+  assert.equal(captureDecision(true, 60_000, false), "stream");
+});
+test("desktop gives the phone 15 seconds to reconnect", () => {
+  assert.equal(captureDecision(false, 14_999, false), "keep");
+  assert.equal(captureDecision(false, 15_000, false), "pause");
+});
+test("unknown status and an owner stop leave capture alone", () => {
+  assert.equal(captureDecision(null, 30_000, false), "keep");
+  assert.equal(captureDecision(null, null, false), "keep");
+  assert.equal(captureDecision(true, 0, true), "keep");
+  assert.equal(captureDecision(false, 30_000, true), "keep");
+});
+
+test("a failed start is tried again after a pause, not on every poll and not never", () => {
+  assert.equal(captureDecision(true, 0, false, 0), "keep");
+  assert.equal(captureDecision(true, 0, false, CAPTURE_RETRY_MS - 1), "keep");
+  assert.equal(captureDecision(true, 0, false, CAPTURE_RETRY_MS), "stream");
+  assert.equal(captureDecision(true, 0, true, CAPTURE_RETRY_MS), "keep");
+  assert.equal(captureDecision(false, 30_000, false, 0), "pause");
+});
 
 test("pairing code keeps only 6 digits", () => {
   assert.equal(cleanCode("123 456"), "123456");
@@ -79,4 +103,57 @@ test("the PC flags a phone paired in the last few minutes, and only those", () =
   assert.deepEqual(newPhones(list, now).map((d) => d.name), ["just", "edge"]);
   assert.deepEqual(newPhones([], now), []);
   assert.equal(NEW_PHONE_MS, 5 * 60 * 1000);
+});
+
+test("a reminder is shown once, also after a reload", () => {
+  assert.equal(isNewReminder(10, 0), true);
+  assert.equal(isNewReminder(10, 10), false);
+  assert.equal(isNewReminder(9, 10), false);
+  assert.equal(isNewReminder(undefined, 0), false);
+});
+
+test("a reminder has its own line: an open card and its words stay as they were", () => {
+  const card = { kind: "confirm", title: "Restart the PC?", no: "no" };
+  const open = showReply({ caption: null, card: null, reminder: null }, { id: 4, text: "Restart the PC now? Say confirm, or no", card });
+  const after = showReply(open, { id: 5, text: "Reminder: something else", reminder: 10 });
+  assert.equal(after.card, open.card);
+  assert.equal(after.card.text, "Restart the PC now? Say confirm, or no");
+  assert.equal(after.caption, open.caption);
+  assert.equal(after.reminder.text, "Reminder: something else");
+});
+
+test("the reminder line goes with the answer to a newer command, but never while it is being said", () => {
+  const empty = { caption: null, card: null, reminder: null };
+  const arrived = showReply(empty, { id: 5, text: "Reminder: x", reminder: 10 }, 3);
+  const said = { ...arrived, reminder: reminderSaid(arrived.reminder, 5) };
+  // More from a command sent before the reminder leaves it alone.
+  assert.equal(showReply(said, { id: 6, sayId: 3, text: "Still working on that." }).reminder.text, "Reminder: x");
+  assert.equal(showReply(said, { id: 7, sayId: 4, text: "Opened Notepad" }).reminder, null);
+  // While it is being said it stays, and goes once said.
+  const meanwhile = showReply(arrived, { id: 7, sayId: 4, text: "Opened Notepad" });
+  assert.equal(meanwhile.reminder.text, "Reminder: x");
+  assert.equal(reminderSaid(meanwhile.reminder, 5), null);
+  // The end of an earlier reminder's speech says nothing about this one.
+  assert.equal(reminderSaid(arrived.reminder, 4), arrived.reminder);
+});
+
+test("the last posted reminder is remembered when storage is off", () => {
+  const off = rememberedNumber("k", () => {
+    throw new Error("off");
+  });
+  assert.equal(off.get(), 0);
+  off.set(10);
+  assert.equal(off.get(), 10);
+  const kept = new Map([["k", "20"]]);
+  const on = rememberedNumber("k", () => ({ getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => void kept.set(k, v) }));
+  assert.equal(on.get(), 20);
+  on.set(30);
+  assert.equal(kept.get("k"), "30");
+});
+
+test("the PC page posts each kept reminder once, oldest first", () => {
+  const kept = [{ text: "b", at: 20 }, { text: "a", at: 10 }];
+  assert.equal(nextReminder(kept, 0).text, "a");
+  assert.equal(nextReminder(kept, 10).text, "b");
+  assert.equal(nextReminder(kept, 20), undefined);
 });

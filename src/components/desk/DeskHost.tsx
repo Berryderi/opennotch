@@ -8,12 +8,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useSearchParams } from "next/navigation";
 import { Button, Stage } from "@/components/ui";
-import { DESK_CODE_HEADER, DeskError, createSession, devices as getDevices, jevHealth, markPlayed, nextSay, postFrame, postJev, postJevText, postReply, postReplyText, postScreens, removeAllDevices, removeDevice, status as getStatus } from "@/lib/desk/client";
+import { DESK_CODE_HEADER, DeskError, createSession, devices as getDevices, getLateJev, jevHealth, markPlayed, postReminder, nextSay, postFrame, postJev, postJevText, postReply, postReplyText, postScreens, removeAllDevices, removeDevice, status as getStatus } from "@/lib/desk/client";
 import type { DeskClip, DeskDevice, DeskStatus } from "@/lib/desk/client";
 import { JEV_WORKING_TEXT, jevFailureText, jevReply, jevStatusText, replyBody, type JevHealth, type ReplyCard } from "@/lib/desk/jev";
+import { ClipQueue, NOT_SENT } from "@/lib/desk/clipQueue";
+import { followLate } from "@/lib/desk/lateAnswer";
 import { clipToWav16k } from "@/lib/desk/jevAudio";
 import { clampScreen } from "@/lib/desk/screens";
-import { newPhones } from "./deskLogic";
+import { captureDecision, newPhones, nextReminder, rememberedNumber } from "./deskLogic";
 import { captureAppScreen, desktopApi, type DesktopApi } from "./desktopCapture";
 import { ClaudeKeyRow } from "./ClaudeKeyRow";
 import { autoOutput, parseHostParams, parsePredelay, playsAudio, showsScreen } from "./hostParams";
@@ -37,6 +39,16 @@ const FPS_WINDOW_MS = 3000;
 const CLIPS_SHOWN = 6;
 const PHONE_URL_KEY = "desk.phoneUrl";
 const JEV_HEALTH_EVERY_MS = 3000;
+const MAX_CLIP_WAIT_MS = 60_000; // a command that waited longer behind others is not run
+/** What the phone is told about a clip that was not run. */
+const DROPPED_TEXT = {
+  stopped: "Stopped",
+  full: "Skipped: too many commands were waiting.",
+  late: "Skipped: that waited too long. Say it again.",
+} as const;
+const STOP_EXPECT = "stop"; // a tapped "stop" answers no particular question, but the route wants one named
+/** The last due reminder posted to the phone (or cleared by a removal), so a reload of this page does not post it again. */
+const postedReminder = rememberedNumber("opennotch-posted-reminder", () => localStorage);
 // "both" keeps the original subtitle word for word.
 const ROLE_SUBTITLE: Record<HostRole, string> = {
   both: "Keep this tab open on the Mac. It shares the screen and plays the phone's voice for VoiceOS.",
@@ -68,7 +80,7 @@ const REPLY_TEXT: Record<ReplyView["state"], string> = {
   error: "The reply could not be sent",
 };
 
-type Share = "off" | "starting" | "on" | "stopped";
+type Share = "ready" | "off" | "starting" | "on" | "stopped";
 type ClipRow = { id: number; type: string; size: number; at: number; playedAt?: number; error?: string; reply?: ReplyOutcome };
 type Output = { id: string; label: string };
 type SinkAudio = HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
@@ -111,6 +123,13 @@ function beepWav(): Blob {
   return new Blob([buf], { type: "audio/wav" });
 }
 
+async function listScreens(app: DesktopApi, code: string) {
+  const list = await app.screens();
+  if (!list.length) throw new Error("The app found no monitors.");
+  await postScreens(code, list.map(({ label, width, height }) => ({ label, width, height })));
+  return list;
+}
+
 export default function DeskHost() {
   const [code, setCode] = useState<string | null>(null);
   // The code to type on the next phone. It changes after each pairing, while this page keeps its own `code`.
@@ -141,13 +160,15 @@ export default function DeskHost() {
   const sharingRef = useRef(false);
   // Each stream gets a turn: an older stream's frame loop and 'ended' event then do nothing (switching monitors).
   const genRef = useRef(0);
-  // Desktop app: the monitor streamed now, the one the phone wants, and whether a switch is under way.
-  const screenRef = useRef(0);
-  const wantRef = useRef(0);
-  const switchingRef = useRef(false);
+  // The request itself identifies a switch: even a pause and resume on the same monitor invalidates it.
+  const targetRef = useRef<{ index: number } | null>(null);
+  const stoppedRef = useRef(false);
+  const lastPhoneRef = useRef<number | null>(null);
+  const failedAtRef = useRef<number | null>(null); // the last capture that failed or ended by itself, until one works
   const autoStarted = useRef(false);
   const [monitor, setMonitor] = useState<{ index: number; count: number } | null>(null);
   const listenAbort = useRef<AbortController | null>(null);
+  const dropCommandsRef = useRef<() => void>(() => {}); // set by the jev loop: a phone was removed
   const retryRef = useRef<((choice: RetryChoice) => void) | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<SinkAudio | null>(null);
@@ -180,17 +201,53 @@ export default function DeskHost() {
 
   // ?engine=jev: the PC runs jev-launcher instead of Mac + VoiceOS. Clips go to jev's bridge, not to a speaker.
   const jev = searchParams.get("engine") === "jev";
+  const releaseScreen = useCallback((state: "ready" | "stopped") => {
+    targetRef.current = null;
+    genRef.current++;
+    sharingRef.current = false;
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+    frameTimes.current = [];
+    setShare(state);
+    setFps(0);
+  }, []);
+
+  function stopSharing() {
+    stoppedRef.current = true;
+    setShareError(null); // it may still say "Trying again"
+    releaseScreen("stopped");
+  }
+
+  // A capture that ends by itself. In a browser that is Chrome's own "Stop sharing": the owner's choice. The desktop
+  // app has no such button, so there it is the PC (locked, waking, a monitor gone): tried again, since whoever holds
+  // the phone can't click anything here.
+  const captureEnded = useCallback(() => {
+    if (!desktopApi()) {
+      stoppedRef.current = true;
+      releaseScreen("stopped");
+      return;
+    }
+    releaseScreen("ready");
+    failedAtRef.current = Date.now();
+    setShareError("The screen capture stopped. Trying again while a phone is connected.");
+  }, [releaseScreen]);
+
   const newSession = useCallback(async () => {
     setCodeError(null);
     try {
       const { code: c } = await createSession(jev ? "jev" : undefined);
+      if (desktopApi() && showsScreen(host.role)) {
+        lastPhoneRef.current = null;
+        if (!stoppedRef.current) releaseScreen("ready");
+      }
       codeRef.current = c;
       setCode(c);
       setServerPhoneUrl(await getConfig(c));
     } catch (err) {
       setCodeError(message(err));
     }
-  }, [jev]);
+  }, [jev, host.role, releaseScreen]);
 
   // One session per page load (the ref keeps React's dev double-mount from making two). A bad ?join= creates nothing.
   useEffect(() => {
@@ -211,33 +268,41 @@ export default function DeskHost() {
     setTypedPhoneUrl(window.localStorage.getItem(PHONE_URL_KEY) ?? "");
   }, [newSession, host.join, host.joinError]);
 
-  // Status dots + server fps, and a re-render for the "x s ago" labels. A 401 means the code has no session.
+  const phoneOnlineRef = useRef(false);
   useEffect(() => {
-    if (!code) return;
-    const timer = setInterval(() => {
-      getStatus(code).then(
-        (s) => {
-          setStat(s);
-          setRotated(s.pairCode ? { session: code, pairCode: s.pairCode } : null);
-          setWrongCode(false);
-        },
-        (err: unknown) => {
-          setStat(null);
-          setWrongCode(err instanceof DeskError && err.status === 401);
-        },
-      );
-      tick((n) => n + 1);
-    }, STATUS_EVERY_MS);
-    return () => clearInterval(timer);
-  }, [code]);
+    phoneOnlineRef.current = stat?.phoneOnline === true;
+  }, [stat]);
 
   // jev engine: "jev ready" comes from the bridge's /v1/health, through the server (the token never gets here).
   useEffect(() => {
     if (!jev) return;
     let stop = false;
+    let sending = false;
+    let kept: { text: string; at: number }[] = []; // the engine's due reminders, as of the last health answer
+    const send = async () => {
+      if (sending) return;
+      sending = true;
+      try {
+        let next = nextReminder(kept, postedReminder.get());
+        while (!stop && next && phoneOnlineRef.current && codeRef.current) {
+          await postReminder(codeRef.current, next.text, next.at);
+          postedReminder.set(next.at);
+          next = nextReminder(kept, next.at);
+        }
+      } catch (err) {
+        console.warn(JSON.stringify({ event: "desk.reminder_failed", error: message(err) }));
+      } finally {
+        sending = false;
+      }
+    };
     const poll = () =>
       jevHealth().then(
-        (h) => !stop && setJevState(h),
+        (h) => {
+          if (stop) return;
+          setJevState(h);
+          kept = h.notices ?? [];
+          void send();
+        },
         () => !stop && setJevState({ ok: false }),
       );
     void poll();
@@ -471,6 +536,85 @@ export default function DeskHost() {
     listenAbort.current?.abort();
     const ctrl = new AbortController();
     listenAbort.current = ctrl;
+    type Heard = DeskClip & { code: string; rowId: number; epoch: number };
+    let epoch = 0; // goes up when a phone is removed: what was said before that is nobody's any more
+    const stopRunning = async () => void (await postJevText("stop", STOP_EXPECT, true));
+    const gone = (clip: Heard) => ctrl.signal.aborted || clip.code !== codeRef.current || clip.epoch !== epoch;
+    // A tapped card answer (#29) goes in as the word itself; a voice clip is converted and transcribed by jev.
+    // Converting a voice clip takes a moment: what returns is the sending, so a stop can be checked in between.
+    const ready = async (clip: Heard, early: boolean) => {
+      if (clip.text !== undefined) {
+        const { text, expect = "" } = clip;
+        return () => postJevText(text, expect, early);
+      }
+      const wav = await clipToWav16k(clip.blob);
+      return () => postJev(wav, early);
+    };
+    const send = async (clip: Heard, early: boolean) => (await ready(clip, early))();
+    const queue = new ClipQueue<Heard, Awaited<ReturnType<typeof send>>>({
+      run: async (clip, stopped) => {
+        // First answer right away, so the phone says something while jev works (the result follows with the same x-say-id).
+        try {
+          await postReplyText(clip.code, JEV_WORKING_TEXT, clip.id);
+        } catch (err) {
+          console.warn(JSON.stringify({ event: "desk.jev_ack_failed", error: message(err) }));
+        }
+        const post = await ready(clip, false);
+        if (stopped() || clip.epoch !== epoch) return NOT_SENT;
+        const first = await post();
+        const whole = await followLate(first, {
+          interim: async (answer) => {
+            try {
+              await postReplyText(clip.code, replyBody(jevReply(answer).text).text, clip.id);
+            } catch (err) {
+              console.warn(JSON.stringify({ event: "desk.jev_interim_failed", error: message(err) }));
+            }
+          },
+          poll: getLateJev,
+          wait: sleep,
+          stop: stopRunning,
+          live: () => !gone(clip),
+        });
+        return whole ?? first;
+      },
+      early: (clip) => send(clip, true),
+      stops: (answer) => answer.stop === "stopped",
+      expired: (clip) => clip.at != null && Date.now() - clip.at > MAX_CLIP_WAIT_MS,
+      isBusy: (err) => err instanceof DeskError && err.status === 409,
+      done: async (clip, outcome) => {
+        // A new pairing code, or the page stopped listening: the answer belongs to nobody who is here now.
+        if (gone(clip)) return;
+        let text: string;
+        let card: ReplyCard | undefined;
+        let error: string | undefined;
+        if (outcome.dropped) {
+          text = DROPPED_TEXT[outcome.dropped];
+        } else if (outcome.error !== undefined) {
+          error = message(outcome.error);
+          setAudioError(error);
+          text = jevFailureText(outcome.error instanceof DeskError ? outcome.error.status : undefined, error);
+        } else {
+          ({ text, card } = jevReply(outcome.answer ?? null));
+          setAudioError(null);
+        }
+        try {
+          const body = replyBody(text, card);
+          await postReplyText(clip.code, body.text, clip.id, body.card);
+          await markPlayed(clip.code, clip.id);
+        } catch (err) {
+          error ??= message(err);
+          setAudioError(error);
+        }
+        setClips((cs) => cs.map((r) => (r.id === clip.rowId ? { ...r, playedAt: error ? undefined : Date.now(), error } : r)));
+      },
+    });
+    ctrl.signal.addEventListener("abort", () => queue.clear());
+    // A phone was removed. Which clip was whose is not worked out: what runs and what waits is ended for every phone.
+    dropCommandsRef.current = () => {
+      epoch++;
+      queue.clear();
+      stopRunning().catch((err) => console.warn(JSON.stringify({ event: "desk.jev_stop_failed", error: message(err) })));
+    };
     let after = 0;
     let forCode = codeRef.current;
     const startedAt = Date.now() - STALE_GRACE_MS; // same rule as listen(): never replay clips from before the loop
@@ -483,6 +627,7 @@ export default function DeskHost() {
       if (c !== forCode) {
         after = 0;
         forCode = c;
+        queue.clear();
       }
       let clip: DeskClip | null = null;
       try {
@@ -498,33 +643,7 @@ export default function DeskHost() {
       if (clip.at != null && clip.at < startedAt) continue;
       const row: ClipRow = { id: clip.id, type: clip.type, size: clip.blob.size, at: Date.now() };
       setClips((cs) => [row, ...cs].slice(0, CLIPS_SHOWN));
-      // First answer right away, so the phone says something while jev works (the result follows with the same x-say-id).
-      try {
-        await postReplyText(c, JEV_WORKING_TEXT, clip.id);
-      } catch (err) {
-        console.warn(JSON.stringify({ event: "desk.jev_ack_failed", error: message(err) }));
-      }
-      let text: string;
-      let card: ReplyCard | undefined;
-      let error: string | undefined;
-      try {
-        // A tapped card answer (#29) goes in as the word itself; a voice clip is converted and transcribed by jev.
-        ({ text, card } = jevReply(clip.text !== undefined ? await postJevText(clip.text, clip.expect ?? "") : await postJev(await clipToWav16k(clip.blob))));
-        setAudioError(null);
-      } catch (err) {
-        error = message(err);
-        setAudioError(error);
-        text = jevFailureText(err instanceof DeskError ? err.status : undefined, error);
-      }
-      try {
-        const body = replyBody(text, card);
-        await postReplyText(c, body.text, clip.id, body.card);
-        await markPlayed(c, clip.id);
-      } catch (err) {
-        error ??= message(err);
-        setAudioError(error);
-      }
-      setClips((cs) => cs.map((r) => (r.id === row.id ? { ...r, playedAt: error ? undefined : Date.now(), error } : r)));
+      await queue.add({ ...clip, code: c, rowId: row.id, epoch });
     }
   }, []);
 
@@ -542,6 +661,8 @@ export default function DeskHost() {
       noiseRef.current?.pause();
       if (noiseUrlRef.current) URL.revokeObjectURL(noiseUrlRef.current);
       void audioCtxRef.current?.close().catch(() => undefined);
+      targetRef.current = null;
+      genRef.current++;
       sharingRef.current = false;
       streamRef.current?.getTracks().forEach((t) => t.stop());
     },
@@ -671,12 +792,14 @@ export default function DeskHost() {
         let jpeg = await encode(FRAME_WIDTH, JPEG_QUALITY);
         if (jpeg && jpeg.size > SHRINK_ABOVE_BYTES) jpeg = await encode(FRAME_WIDTH_SMALL, JPEG_QUALITY_SMALL); // busy screen: downscale
         if (!jpeg || jpeg.size > MAX_FRAME_BYTES) throw new Error("A frame is too large to send");
+        if (genRef.current !== gen) break;
         await postFrame(c, jpeg); // the next frame waits for this upload
+        if (genRef.current !== gen) break;
         const now = Date.now();
         frameTimes.current = [...frameTimes.current.filter((t) => now - t < FPS_WINDOW_MS), now];
         const ft = frameTimes.current; // frames per second between the first and last upload in the window
         setFps(ft.length > 1 ? Math.round(((ft.length - 1) / ((ft[ft.length - 1] - ft[0]) / 1000)) * 10) / 10 : 0);
-        setShareError(null);
+        if (failedAtRef.current === null) setShareError(null); // a failed monitor switch stays on screen while the old one still streams
       } catch (err) {
         if (!sharingRef.current || genRef.current !== gen || track.readyState !== "live") break;
         setShareError(message(err));
@@ -687,63 +810,57 @@ export default function DeskHost() {
       if (wait > 0) await sleep(wait);
     }
     // The track can end without an 'ended' event (stopped from code): show it as stopped either way.
-    if (track.readyState !== "live" && sharingRef.current && genRef.current === gen) {
-      sharingRef.current = false;
-      setShare("stopped");
-      setFps(0);
-    }
-  }, []);
+    if (track.readyState !== "live" && sharingRef.current && genRef.current === gen) captureEnded();
+  }, [captureEnded]);
 
   // A new stream (from the picker or the app): preview it and send its frames.
   const showStream = useCallback(
     async (stream: MediaStream) => {
       const gen = ++genRef.current;
-      streamRef.current = stream;
-      const [track] = stream.getVideoTracks();
-      track.addEventListener("ended", () => {
-        if (genRef.current !== gen) return;
-        sharingRef.current = false;
-        streamRef.current = null;
-        setShare("stopped");
-        setFps(0);
-      });
       const video = videoRef.current;
-      if (!video) return;
+      const [track] = stream.getVideoTracks();
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      streamRef.current = stream;
+      const ended = () => {
+        if (genRef.current === gen) captureEnded();
+      };
+      if (!video || !track || track.readyState !== "live") return ended();
+      track.addEventListener("ended", ended);
       video.srcObject = stream;
       await video.play().catch(() => undefined);
+      if (genRef.current !== gen) return;
+      if (track.readyState !== "live") return ended();
       sharingRef.current = true;
       setShare("on");
       void frameLoop(video, track, gen);
     },
-    [frameLoop],
+    [frameLoop, captureEnded],
   );
 
-  // Desktop app: list the monitors (they may have changed), tell the server, stream monitor `want` without the picker.
-  // The old stream stops only once the new one runs, so the phone never sees a gap. A choice made meanwhile is next.
   const shareAppScreen = useCallback(
-    async (app: DesktopApi, want: number) => {
-      if (switchingRef.current) return;
-      switchingRef.current = true;
+    async (app: DesktopApi, code: string, index: number) => {
+      const target = { index };
+      targetRef.current = target;
       try {
-        const list = await app.screens();
-        if (!list.length) throw new Error("The app found no monitors.");
-        const index = clampScreen(want, list.length);
-        const c = codeRef.current;
-        if (c) await postScreens(c, list.map(({ label, width, height }) => ({ label, width, height }))).catch(() => undefined);
-        const stream = await captureAppScreen(list[index].id, MAX_FPS);
-        const old = streamRef.current;
-        screenRef.current = index;
-        setMonitor({ index, count: list.length });
-        await showStream(stream);
-        old?.getTracks().forEach((t) => t.stop());
+        const list = await listScreens(app, code);
+        if (targetRef.current !== target) return;
+        const selected = clampScreen(index, list.length);
+        const stream = await captureAppScreen(list[selected].id, MAX_FPS);
+        if (targetRef.current !== target) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        target.index = selected;
+        setMonitor({ index: selected, count: list.length });
         setShareError(null);
+        failedAtRef.current = null;
+        await showStream(stream);
       } catch (err) {
-        setShare((s) => (s === "on" ? s : "off"));
+        if (targetRef.current !== target) return;
+        targetRef.current = null;
+        failedAtRef.current = Date.now(); // a later status poll tries again; the error stays until one works
         setShareError(message(err));
-      } finally {
-        switchingRef.current = false;
       }
-      if (sharingRef.current && wantRef.current !== screenRef.current) void shareAppScreen(app, wantRef.current);
     },
     [showStream],
   );
@@ -752,8 +869,9 @@ export default function DeskHost() {
     setShareError(null);
     const app = desktopApi();
     if (app) {
-      setShare("starting");
-      void shareAppScreen(app, wantRef.current);
+      stoppedRef.current = false;
+      failedAtRef.current = null;
+      setShare("ready");
       return;
     }
     if (!navigator.mediaDevices?.getDisplayMedia) {
@@ -771,24 +889,61 @@ export default function DeskHost() {
     );
   }
 
-  // Desktop app: the phone picked another monitor (status.screen): stream that one.
-  const wantScreen = stat?.screen;
+  // The phone needs the monitor buttons before it can ask for its first frame.
   useEffect(() => {
     const app = desktopApi();
-    if (wantScreen === undefined) return;
-    wantRef.current = wantScreen;
-    if (!app || share !== "on" || wantScreen === screenRef.current) return;
-    void shareAppScreen(app, wantScreen);
-  }, [wantScreen, share, shareAppScreen]);
+    if (!app || !code || !showsScreen(host.role)) return;
+    let active = true;
+    void listScreens(app, code).catch((err) => {
+      if (active) setShareError(message(err));
+    });
+    return () => { active = false; };
+  }, [code, host.role]);
 
-  function stopSharing() {
-    sharingRef.current = false;
-    streamRef.current?.getTracks().forEach((t) => t.stop());
-    streamRef.current = null;
-    if (videoRef.current) videoRef.current.srcObject = null;
-    setShare("stopped");
-    setFps(0);
-  }
+  // Status dots + server fps, and a re-render for the "x s ago" labels. A 401 means the code has no session.
+  useEffect(() => {
+    if (!code) return;
+    const app = showsScreen(host.role) ? desktopApi() : null;
+    let active = true;
+    let poll = 0;
+    let applied = 0;
+    const timer = setInterval(() => {
+      const id = ++poll;
+      getStatus(code).then(
+        (s) => {
+          if (!active || codeRef.current !== code || id < applied) return;
+          applied = id;
+          if (app) {
+            const now = Date.now();
+            const elapsed = lastPhoneRef.current === null ? null : now - lastPhoneRef.current;
+            const sinceFailure = failedAtRef.current === null ? null : now - failedAtRef.current;
+            const decision = captureDecision(s.phoneOnline, elapsed, stoppedRef.current, sinceFailure);
+            if (decision === "stream") {
+              lastPhoneRef.current = now;
+              const index = s.screen ?? 0;
+              if (index !== targetRef.current?.index) void shareAppScreen(app, code, index);
+            } else if (decision === "pause" && (targetRef.current || streamRef.current)) {
+              releaseScreen("ready");
+            }
+          }
+          setStat(s);
+          setRotated(s.pairCode ? { session: code, pairCode: s.pairCode } : null);
+          setWrongCode(false);
+        },
+        (err: unknown) => {
+          if (!active || codeRef.current !== code || id < applied) return;
+          applied = id;
+          setStat(null);
+          setWrongCode(err instanceof DeskError && err.status === 401);
+        },
+      );
+      tick((n) => n + 1);
+    }, STATUS_EVERY_MS);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [code, host.role, releaseScreen, shareAppScreen]);
 
   function savePhoneUrl(value: string) {
     setTypedPhoneUrl(value);
@@ -857,7 +1012,7 @@ export default function DeskHost() {
               <li data-on={share === "on"}>
                 <span className="desk-dot" aria-hidden="true" />
                 <span className="desk-share__state" data-state={share}>
-                  {share === "on" ? `Screen: shared${monitor && monitor.count > 1 ? ` · monitor ${monitor.index + 1} of ${monitor.count}` : ""} · ${Math.round(fps)} fps` : share === "starting" ? "Screen: pick the screen to share" : share === "stopped" ? "Screen: sharing stopped" : "Screen: not shared"}
+                  {share === "on" ? `Screen: shared${monitor && monitor.count > 1 ? ` · monitor ${monitor.index + 1} of ${monitor.count}` : ""} · ${Math.round(fps)} fps` : share === "ready" ? "Screen: ready, shared when a phone connects" : share === "starting" ? "Screen: pick the screen to share" : share === "stopped" ? "Screen: sharing stopped" : "Screen: not shared"}
                 </span>
                 {share === "stopped" || share === "off" ? (
                   <Button variant="secondary" onClick={startSharing}>{share === "stopped" ? "Share again" : "Start sharing the screen"}</Button>
@@ -908,7 +1063,12 @@ export default function DeskHost() {
           </div>
         ) : null}
 
-        <PairedPhones />
+        <PairedPhones
+          onRemoved={() => {
+            dropCommandsRef.current();
+            postedReminder.set(Date.now()); // what came due before now is not for a phone paired later
+          }}
+        />
 
         <details className="desk-details">
           <summary>Details</summary>
@@ -925,10 +1085,10 @@ export default function DeskHost() {
               ) : (
                 <label className="desk-field">
                   <span className="desk-label">Phone address (remembered here)</span>
-                  <input value={typedPhoneUrl} onChange={(e) => savePhoneUrl(e.target.value.trim())} placeholder="https://your-tunnel-url" spellCheck={false} inputMode="url" />
+                  <input value={typedPhoneUrl} onChange={(e) => savePhoneUrl(e.target.value.trim())} placeholder="https://<pc-name>.<tailnet>.ts.net:8443" spellCheck={false} inputMode="url" />
                 </label>
               )}
-              {screenRole && share === "on" ? <Button variant="ghost" onClick={stopSharing}>Stop sharing</Button> : null}
+              {screenRole && (share === "on" || share === "ready") ? <Button variant="ghost" onClick={stopSharing}>Stop sharing</Button> : null}
             </div>
 
             <div className="desk-details__group">
@@ -1018,7 +1178,7 @@ function DesktopKeyRow() {
  * "Paired phones": every phone that paired once and reconnects without a code.
  * Remove / Remove all take effect at once. Only the PC itself can see this list (the server refuses anyone else).
  */
-function PairedPhones() {
+function PairedPhones({ onRemoved }: { onRemoved: () => void }) {
   const [list, setList] = useState<{ devices: DeskDevice[]; persistent: boolean; unsaved?: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [fresh, setFresh] = useState<DeskDevice[]>([]); // paired in the last few minutes
@@ -1044,6 +1204,8 @@ function PairedPhones() {
       await run();
     } catch (err) {
       setError(message(err));
+    } finally {
+      onRemoved(); // also when saving failed: the phone is removed for now all the same
     }
     await refresh();
   };

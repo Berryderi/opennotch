@@ -4,11 +4,15 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { DeskError, PAIRED, chooseScreen, fetchSpeech, forgetThisPc, nextFrame, nextReply, pair, postSay, postSayText, status as getStatus } from "@/lib/desk/client";
 import { swipeTo } from "@/lib/desk/screens";
 import type { DeskStatus } from "@/lib/desk/client";
-import { choicesQuestion, replacesSpeech, type ReplyCard } from "@/lib/desk/jev";
-import { clipFate, CODE_LEN, cleanCode, fmtTimer, fpsFrom, goesQuiet, isOurReply, level as levelOf, linkState, macHeard, MAX_CLIP_MS, MIC_KEY, micAllowed, micKeeper, nextBackoff, pickMime, refusedNotice, silentWav, startOrRelease, tapOutcome, type TapOutcome } from "./deskLogic";
+import { choicesQuestion, replacesSpeech } from "@/lib/desk/jev";
+import { clipFate, CODE_LEN, cleanCode, fmtTimer, fpsFrom, goesQuiet, endReminder, isNewReminder, isOurReply, REMINDER_SHOWN_MS, rememberedNumber, reminderSaid, showReply, type Shown, level as levelOf, linkState, macHeard, MAX_CLIP_MS, MIC_KEY, micAllowed, micKeeper, nextBackoff, pickMime, refusedNotice, silentWav, startOrRelease, tapOutcome, type TapOutcome } from "./deskLogic";
 import "./desk.css";
 
 const STATUS_MS = 1500;
+/** When the last due reminder shown here came due, so a reload does not show it again. */
+const lastReminder = rememberedNumber("opennotch-last-reminder", () => localStorage);
+/** Speech that never reports its end does not hold the reminder line for ever. */
+const SPEECH_WAIT_MS = 30_000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** 401: the code is wrong, or this phone's pairing was removed (or expired) on the PC. */
 const isAuth = (e: unknown) => e instanceof DeskError && e.status === 401;
@@ -120,7 +124,7 @@ function PairScreen({ onPaired, notice }: { onPaired: (pcName: string) => void; 
         }}
       >
         <label htmlFor="desk-code" className="desk-pair__label">
-          Enter the code on your computer (only once)
+          Enter the code from your PC
         </label>
         <div className="desk-code" data-busy={busy || undefined}>
           <input
@@ -143,7 +147,7 @@ function PairScreen({ onPaired, notice }: { onPaired: (pcName: string) => void; 
           ))}
         </div>
         <p id="desk-pair-help" className={error ? "desk-pair__error" : "desk-pair__help"} role={error ? "alert" : undefined}>
-          {error || (busy ? "Connecting…" : "On the computer, open /desk/host and press Start.")}
+          {error || (busy ? "Connecting…" : "Open OpenNotch on your PC to see the 6-digit code.")}
         </p>
       </form>
     </main>
@@ -185,16 +189,24 @@ function unlockAudio(ctx: AudioContext, audioRef: React.RefObject<HTMLAudioEleme
 }
 
 /** Speaks a text reply (jev). Only on a visible tab: a hidden tab would speak over whatever the person is doing. */
-function speak(text: string, replace: boolean) {
-  if (typeof window === "undefined" || !("speechSynthesis" in window) || document.visibilityState !== "visible") return;
-  try {
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.onerror = (e) => console.warn(JSON.stringify({ event: "desk.speech_failed", error: e.error }));
-    if (replace) window.speechSynthesis.cancel(); // a newer clip's answer replaces one still being spoken; the same clip's queues
-    window.speechSynthesis.speak(utterance);
-  } catch (error) {
-    console.warn(JSON.stringify({ event: "desk.speech_failed", error: error instanceof Error ? error.message : String(error) }));
-  }
+function speak(text: string, replace: boolean): Promise<void> {
+  if (typeof window === "undefined" || !("speechSynthesis" in window) || document.visibilityState !== "visible") return Promise.resolve();
+  return new Promise((done) => {
+    try {
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.onend = () => done();
+      utterance.onerror = (e) => {
+        console.warn(JSON.stringify({ event: "desk.speech_failed", error: e.error }));
+        done();
+      };
+      if (replace) window.speechSynthesis.cancel(); // a newer clip's answer replaces one still being spoken; the same clip's queues
+      window.speechSynthesis.speak(utterance);
+      setTimeout(done, SPEECH_WAIT_MS);
+    } catch (error) {
+      console.warn(JSON.stringify({ event: "desk.speech_failed", error: error instanceof Error ? error.message : String(error) }));
+      done();
+    }
+  });
 }
 
 /** Plays one answer and resolves when it ends, fails or is paused (the user started talking). */
@@ -513,10 +525,16 @@ function LiveScreen({ pcName, onUnpair, onDisconnect }: { pcName: string; onUnpa
   const [picked, setPicked] = useState<{ index: number; at: number } | null>(null); // the monitor just tapped or swiped to
   const swipeStart = useRef<{ x: number; y: number } | null>(null);
   const [answering, setAnswering] = useState(false);
-  const [caption, setCaption] = useState<string | null>(null); // the latest text reply (jev)
-  const [card, setCard] = useState<{ id: number; card: ReplyCard } | null>(null); // how to show it (#29); null = plain text
+  // The latest text reply (jev), how to show it (#29; card null = plain text), and a due reminder on its own line.
+  const [{ caption, card, reminder }, setShown] = useState<Shown>({ caption: null, card: null, reminder: null });
   const [answeredId, setAnsweredId] = useState<number | null>(null); // the card already answered with a tap
   const { micReady, audioRef, sentIds } = talk;
+  const reminderId = reminder?.id;
+  useEffect(() => {
+    if (reminderId === undefined) return;
+    const timer = setTimeout(() => setShown((now) => ({ ...now, reminder: endReminder(now.reminder) })), REMINDER_SHOWN_MS);
+    return () => clearTimeout(timer);
+  }, [reminderId]);
 
   // VoiceOS answers: long-poll replies, play each one (in order) that answers a clip this phone sent.
   useEffect(() => {
@@ -536,11 +554,24 @@ function LiveScreen({ pcName, onUnpair, onDisconnect }: { pcName: string; onUnpa
           if (!r) continue;
           after = Number.isFinite(r.id) ? r.id : after + 1;
           const audio = audioRef.current;
-          if (!audio || !isOurReply(r.sayId, sentIds.current)) continue;
+          if (!audio) continue;
+          if (r.reminder !== undefined) {
+            const text = r.text;
+            if (text === undefined || !isNewReminder(r.reminder, lastReminder.get())) continue;
+            lastReminder.set(r.reminder);
+            const newestSent = Math.max(0, ...sentIds.current);
+            setShown((now) => showReply(now, { id: r.id, text, reminder: r.reminder }, newestSent)); // said after what is being said
+            const turn = voiceTurn;
+            queue = queue.then(async () => {
+              if (!ac.signal.aborted && turn === voiceTurn && document.visibilityState === "visible") await speak(text, false);
+              setShown((now) => ({ ...now, reminder: reminderSaid(now.reminder, r.id) }));
+            });
+            continue;
+          }
+          if (!isOurReply(r.sayId, sentIds.current)) continue;
           if (r.text !== undefined) {
             const text = r.text;
-            setCaption(text);
-            setCard(r.card ? { id: r.id, card: r.card } : null);
+            setShown((now) => showReply(now, { id: r.id, sayId: r.sayId, text, card: r.card }));
             if (replacesSpeech(spokenSayId, r.sayId)) {
               // A newer clip's answer: drop what is still playing or waiting from the older one.
               voiceTurn++;
@@ -583,7 +614,10 @@ function LiveScreen({ pcName, onUnpair, onDisconnect }: { pcName: string; onUnpa
   const link = linkState(status, lastFrameAt, now);
   const fps = fpsFrom(frameTimes, now);
   const heard = talk.sent !== null && macHeard(talk.sent.prevSayAt, status);
-  const device = status?.engine === "jev" ? "PC" : "Mac"; // jev engine: the PC answers, not VoiceOS on the Mac
+  const device = status?.engine === "mac" ? "Mac" : "PC";
+  const offlineHelp = device === "PC"
+    ? "Your PC stopped sharing. Check that OpenNotch is running on your PC."
+    : "Your Mac stopped sharing. Open OpenNotch on the Mac and press Start.";
   const recording = talk.phase === "recording";
   const shownCard = card?.card ?? null;
   // The tap names the card (its reply id): the server and jev act on it only while that is still the open question.
@@ -667,7 +701,7 @@ function LiveScreen({ pcName, onUnpair, onDisconnect }: { pcName: string; onUnpa
       {link === "offline" || (link === "reconnecting" && frame) ? (
         <p className="desk-banner" data-link={link} role="status">
           <span className="desk-banner__dot" aria-hidden="true" />
-          {link === "offline" ? `Your ${device} stopped sharing. Open OpenNotch on the ${device} and press Start.` : `Reconnecting to your ${device}…`}
+          {link === "offline" ? offlineHelp : `Reconnecting to your ${device}…`}
         </p>
       ) : null}
       <section className="desk-screen" aria-label={`Your ${device}'s screen, live`} {...swipeProps}>
@@ -679,7 +713,11 @@ function LiveScreen({ pcName, onUnpair, onDisconnect }: { pcName: string; onUnpa
         ) : (
           <div className="desk-screen__empty">
             <p className="desk-screen__wait">Waiting for your {device}&apos;s screen…</p>
-            <p className="desk-muted">On the {device}, press Start on the OpenNotch page and share the screen.</p>
+            <p className="desk-muted">
+              {device === "PC"
+                ? "If sharing stopped, select Share again in OpenNotch on your PC."
+                : "On the Mac, press Start on the OpenNotch page and share the screen."}
+            </p>
           </div>
         )}
         {screens.length > 1 ? (
@@ -701,12 +739,17 @@ function LiveScreen({ pcName, onUnpair, onDisconnect }: { pcName: string; onUnpa
       </section>
 
       <footer className="desk-talk">
+        {reminder ? (
+          <p className="desk-talk__caption" role="status">
+            {reminder.text}
+          </p>
+        ) : null}
         {/* Always in the layout (2 lines reserved): a caption appearing would otherwise shrink the screen area and move the picture. */}
         {shownCard?.kind === "confirm" ? (
           <section className="desk-card" aria-label="Your PC asks" aria-live="polite">
             <p className="desk-card__title">{shownCard.title}</p>
             {/* The exact action, word for word (Andrei: a confirm always shows what would run). */}
-            <p className="desk-card__action">{caption}</p>
+            <p className="desk-card__action">{card?.text}</p>
             <div className="desk-card__answers">
               <button type="button" className="desk-card__yes" disabled={tapsOff} onClick={() => tap("confirm")}>
                 Yes
@@ -718,7 +761,7 @@ function LiveScreen({ pcName, onUnpair, onDisconnect }: { pcName: string; onUnpa
           </section>
         ) : shownCard?.kind === "choices" ? (
           <section className="desk-card" aria-label="Your PC asks" aria-live="polite">
-            <p className="desk-card__title">{choicesQuestion(caption ?? "")}</p>
+            <p className="desk-card__title">{choicesQuestion(card?.text ?? "")}</p>
             <ol className="desk-card__choices">
               {shownCard.choices.map((label, i) => (
                 <li key={i}>
@@ -750,7 +793,7 @@ function LiveScreen({ pcName, onUnpair, onDisconnect }: { pcName: string; onUnpa
                 <span />
                 <span />
               </span>
-              VoiceOS is answering
+              {device === "PC" ? "Jev is answering" : "VoiceOS is answering"}
             </span>
           ) : recording ? (
             mode === "hold" ? "Listening… let go to send" : "Listening… tap again to send"

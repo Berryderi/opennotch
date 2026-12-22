@@ -333,6 +333,23 @@ function rig(options: RigOptions = {}) {
   return { agentCalls, controller, timers, events, overlays, procs, transcripts, changes, notices, opened, brainCalls, download, warmed, pointerCommands, logged, written, start, say, cancelledCue: () => cancelledCue, helped: () => helped };
 }
 
+const AUDIO = new Float32Array(SAMPLE_RATE);
+/** Starts inject() and moves the fake clock until it answers (or `maxMs` pass). `pagesLoad`: the new overlay pages come up, as r.start() does. */
+async function inject(r: ReturnType<typeof rig>, text: string | Error, maxMs = 30_000, pagesLoad = false) {
+  r.transcripts.push(text);
+  let result: Awaited<ReturnType<VoiceController["inject"]>> | undefined;
+  const before = r.overlays.length;
+  const done = r.controller.inject(AUDIO).then((x) => (result = x));
+  if (pagesLoad) for (const o of r.overlays.slice(before)) o.emit("control:ready", {});
+  await settle();
+  for (let waited = 0; result === undefined && waited < maxMs; waited += BATCH_MS) {
+    r.timers.advance(BATCH_MS);
+    await settle();
+  }
+  await done;
+  return result!;
+}
+
 describe("turning on and off", () => {
   it("opens the audio page on screen 1 and a draw page on each other screen, then shows each screen's number for 2 s", async () => {
     const r = rig();
@@ -857,6 +874,54 @@ describe("the PC agent (setting on)", () => {
     expect(r.events).toContainEqual({ level: "info", event: "voice_agent_follow_up", data: { steps: 0 } });
   });
 
+  it("after a look at the screen, a tap on the choices card still answers it, and the note comes with the answer", async () => {
+    const ASK = "Which one? 1 Calendar, 2 Mail. Say a number";
+    const look: BrainTurn = { call: { name: "look_at_screen", args: {} } };
+    const slots: RunnerSlots = { read: { tools: ["look_at_screen"], run: async () => ({ ok: true, text: "a picture", image: { mediaType: "image/jpeg", base64: "x" } }) } };
+    const r = rig({ brain: refuses, agent: { turns: [look, answer(ASK), answer("It is the calendar.")], slots } });
+    await r.start();
+    await r.say("what is on my screen");
+    await settle();
+    let result: Awaited<ReturnType<VoiceController["injectText"]>> | undefined;
+    const done = r.controller.injectText("1", `Jev asked: ${ASK}`).then((x) => (result = x));
+    await settle();
+    for (let waited = 0; result === undefined && waited < 30_000; waited += BATCH_MS) {
+      r.timers.advance(BATCH_MS);
+      await settle();
+    }
+    await done;
+    expect(result!.heard).toBe("the first one");
+    expect(result!.replies).toContain("I looked at your screen. It is the calendar.");
+  });
+
+  it("a list longer than an error may be reaches the phone whole, ending included", async () => {
+    const elements = Array.from({ length: 20 }, (_, i) => ({ type: "Button", name: `Quarterly report number ${i}`, rect: { x: 20 * i, y: 10, w: 10, h: 10 }, enabled: true, editable: false, password: false }));
+    const r = rig({ scan: elements });
+    const list = (await inject(r, "show numbers", 30_000, true)).replies.at(-1)!;
+    expect(list.length).toBeGreaterThan(300);
+    expect(list).toContain("20 Quarterly report number 19. Say a number");
+  });
+
+  it("\"show numbers\" from the phone gets the whole list, and a tapped number on it clicks", async () => {
+    const elements = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => ({ type: "Button", name: `Quarterly report number ${"x".repeat(i)}`, rect: { x: 20 * i, y: 10, w: 10, h: 10 }, enabled: true, editable: false, password: false }));
+    const r = rig({ scan: elements });
+    const shown = await inject(r, "show numbers", 30_000, true);
+    const list = shown.replies.at(-1)!;
+    expect(list.length).toBeGreaterThan(200);
+    expect(list.startsWith("Numbers: 1 Quarterly report number x, 2 ")).toBe(true);
+    expect(list.endsWith("Say a number")).toBe(true);
+    expect(shown.replies).not.toContain("Done");
+    let result: Awaited<ReturnType<VoiceController["injectText"]>> | undefined;
+    const done = r.controller.injectText("2", list).then((x) => (result = x));
+    for (let waited = 0; result === undefined && waited < 30_000; waited += BATCH_MS) {
+      r.timers.advance(BATCH_MS);
+      await settle();
+    }
+    await done;
+    expect(result!.ok).toBe(true);
+    expect(r.written().some((line) => / click /.test(line))).toBe(true);
+  });
+
   it("the question goes away when its time is up: the next phrase takes the usual path", async () => {
     const ASK = "Which file did you mean?";
     const r = rig({ brain: refuses, agent: { turns: [answer(ASK)] } });
@@ -1340,6 +1405,22 @@ describe("announce: a note from outside a command (an agent timer that came due,
     r.controller.announce("Reminder: check the oven");
     expect(r.overlays[0]!.pill()).toBe("Reminder: check the oven");
   });
+
+  it("never becomes part of a running command's reply: the phone gets it on its own", async () => {
+    const r = rig({ brain: { status: { ok: true } as BrainStatus, answer: new Promise(() => {}) as never } });
+    await r.start();
+    r.transcripts.push("frobnicate the quux");
+    let result: Awaited<ReturnType<VoiceController["inject"]>> | undefined;
+    void r.controller.inject(AUDIO).then((x) => (result = x));
+    await settle();
+    r.controller.announce("Reminder: check the oven");
+    r.controller.stopTap();
+    for (let i = 0; i < 5 && result === undefined; i++) {
+      r.timers.advance(BATCH_MS);
+      await settle();
+    }
+    expect(result!.replies).not.toContain("Reminder: check the oven");
+  });
 });
 
 describe("a waiting question stays (follow-up 2, item 1)", () => {
@@ -1396,23 +1477,6 @@ describe("a waiting question stays (follow-up 2, item 1)", () => {
 });
 
 describe("inject: a command that arrives as audio from outside (the OpenNotch bridge)", () => {
-  const AUDIO = new Float32Array(SAMPLE_RATE);
-  /** Starts inject() and moves the fake clock until it answers (or `maxMs` pass). `pagesLoad`: the new overlay pages come up, as r.start() does. */
-  async function inject(r: ReturnType<typeof rig>, text: string | Error, maxMs = 30_000, pagesLoad = false) {
-    r.transcripts.push(text);
-    let result: Awaited<ReturnType<VoiceController["inject"]>> | undefined;
-    const before = r.overlays.length;
-    const done = r.controller.inject(AUDIO).then((x) => (result = x));
-    if (pagesLoad) for (const o of r.overlays.slice(before)) o.emit("control:ready", {});
-    await settle();
-    for (let waited = 0; result === undefined && waited < maxMs; waited += BATCH_MS) {
-      r.timers.advance(BATCH_MS);
-      await settle();
-    }
-    await done;
-    return result!;
-  }
-
   // Live run 2026-11-30: the phone got "Done" (an earlier step's pill) while the agent waited for "confirm" on a
   // command, so the owner never saw what would run and it timed out.
   it("an agent call waiting for 'confirm' hands the phone the exact confirm question; 'confirm' then runs it", async () => {
@@ -1550,6 +1614,71 @@ describe("inject: a command that arrives as audio from outside (the OpenNotch br
     expect(res.ok).toBe(true);
   });
 
+  describe("an answer that takes longer than 20 s", () => {
+    const slow = () => {
+      let answered: (turn: BrainTurn) => void = () => {};
+      const turn = new Promise<BrainTurn>((resolve) => (answered = resolve));
+      const r = rig({ brain: { status: { ok: true } as BrainStatus, answer: { steps: [] } }, agent: { turns: [turn] } });
+      return { r, answered };
+    };
+    async function pass(r: ReturnType<typeof rig>, ms: number): Promise<void> {
+      for (let waited = 0; waited < ms; waited += 1_000) {
+        r.timers.advance(1_000);
+        await settle();
+      }
+    }
+    const late = (res: Awaited<ReturnType<VoiceController["inject"]>>) => {
+      const box: { result?: Awaited<ReturnType<VoiceController["inject"]>> } = {};
+      void res.later!.then((x) => (box.result = x));
+      return box;
+    };
+
+    it("comes later as that command's answer, and nothing runs beside it until then", async () => {
+      const { r, answered } = slow();
+      const first = await inject(r, "how much space is left on my C drive", 40_000);
+      expect(first.replies.at(-1)).toBe("Still working on that.");
+      const box = late(first);
+      expect(await inject(r, "open chrome")).toMatchObject({ ok: false, replies: ["Another spoken command is still running."] });
+      answered({ call: { name: "answer", args: { text: "120 GB free." } } });
+      await pass(r, 2_000);
+      expect(box.result).toMatchObject({ ok: true });
+      expect(box.result!.replies.join(" ")).toContain("120 GB free.");
+      expect(box.result!.replies).not.toContain("Still working on that.");
+      expect((await inject(r, "open chrome")).ok).toBe(true);
+    });
+
+    it("stop ends it", async () => {
+      const { r } = slow();
+      const box = late(await inject(r, "how much space is left on my C drive", 40_000));
+      expect(r.controller.stopTap()).toMatchObject({ stop: "stopped" });
+      await pass(r, 2_000);
+      expect(box.result).toMatchObject({ ok: false });
+      expect(box.result!.replies).toContain("Stopped");
+      expect((await inject(r, "open chrome")).ok).toBe(true);
+    });
+
+    it("is given up after five minutes, so later commands are not refused for ever", async () => {
+      const { r } = slow();
+      const box = late(await inject(r, "how much space is left on my C drive", 40_000));
+      await pass(r, 5 * 60_000 + 2_000);
+      expect(box.result).toMatchObject({ ok: false });
+      expect(box.result!.replies.at(-1)).toBe("That took more than five minutes, so I stopped it.");
+      expect((await inject(r, "open chrome")).ok).toBe(true);
+    });
+
+    it("that is a question ends the wait there, so it can be answered", async () => {
+      let answered: (turn: BrainTurn) => void = () => {};
+      const turn = new Promise<BrainTurn>((resolve) => (answered = resolve));
+      const slots: RunnerSlots = { permanent: { tools: ["delete_to_recycle_bin"], run: async () => ({ ok: true, text: "moved" }) } };
+      const r = rig({ brain: { status: { ok: true, model: "qwen3:8b" }, answer: { steps: [] } }, agent: { turns: [turn, { call: { name: "answer", args: { text: "Deleted it." } } }], slots } });
+      const box = late(await inject(r, "delete the file x dot exe", 40_000));
+      answered({ call: { name: "delete_to_recycle_bin", args: { path: "C:\\x.exe" } } });
+      await pass(r, 2_000);
+      expect(box.result!.replies.at(-1)).toContain("Say confirm, or no");
+      expect((await inject(r, "confirm", 40_000)).replies).not.toContain("Another spoken command is still running.");
+    });
+  });
+
   it("stops waiting after 20 s and says it is still working", async () => {
     const r = rig({
       brain: { status: { ok: true } as BrainStatus, answer: { steps: [] } },
@@ -1579,6 +1708,218 @@ describe("inject: a command that arrives as audio from outside (the OpenNotch br
       await settle();
     }
     expect(result?.ok).toBe(true);
+  });
+
+  describe("stop from the phone while a command runs, and a run that breaks", () => {
+    /** The AI never answers: the command stays in flight until something ends it. */
+    const slowRig = () => rig({ brain: { status: { ok: true } as BrainStatus, answer: new Promise(() => {}) as never } });
+    type R = ReturnType<typeof rig>;
+    async function tick(r: R, times = 3): Promise<void> {
+      for (let i = 0; i < times; i++) {
+        await settle();
+        r.timers.advance(BATCH_MS);
+      }
+      await settle();
+    }
+    async function startSlow(r: R) {
+      r.transcripts.push("frobnicate the quux");
+      const box: { result?: Awaited<ReturnType<VoiceController["inject"]>> } = {};
+      void r.controller.inject(AUDIO).then((x) => (box.result = x));
+      await tick(r);
+      expect(box.result).toBeUndefined();
+      return box;
+    }
+
+    for (const phrase of ["stop", "Stop.", "cancel", "never mind"]) {
+      it(`"${phrase}" ends it before it would have ended by itself`, async () => {
+        const r = slowRig();
+        const first = await startSlow(r);
+        r.transcripts.push(phrase);
+        expect(await r.controller.stopCheck(AUDIO)).toMatchObject({ ok: true, replies: ["Stopped"] });
+        await tick(r);
+        expect(first.result).toMatchObject({ ok: false });
+        expect(first.result!.replies).toContain("Stopped");
+      });
+    }
+
+    it("a tapped stop needs no transcription", async () => {
+      const r = slowRig();
+      const first = await startSlow(r);
+      expect(r.controller.stopTap()).toMatchObject({ ok: true, replies: ["Stopped"] });
+      await tick(r);
+      expect(first.result).toMatchObject({ ok: false });
+    });
+
+    it("anything but a whole stop phrase leaves it running", async () => {
+      const r = slowRig();
+      const first = await startSlow(r);
+      for (const phrase of ["open chrome", "stop the music", "don't stop", ""]) {
+        r.transcripts.push(phrase);
+        expect(await r.controller.stopCheck(AUDIO), phrase).toBeNull();
+      }
+      await tick(r);
+      expect(first.result).toBeUndefined();
+    });
+
+    it("a clip too long to be a stop is not even transcribed", async () => {
+      const r = slowRig();
+      await startSlow(r);
+      r.transcripts.push("stop");
+      expect(await r.controller.stopCheck(new Float32Array(4 * SAMPLE_RATE))).toBeNull();
+      expect(r.transcripts).toEqual(["stop"]);
+    });
+
+    it("checks one clip at a time", async () => {
+      const r = slowRig();
+      await startSlow(r);
+      let say: (words: string) => void = () => {};
+      r.transcripts.push(new Promise<string>((resolve) => (say = resolve)) as never, "stop");
+      const one = r.controller.stopCheck(AUDIO);
+      expect(await r.controller.stopCheck(AUDIO)).toBeNull();
+      expect(r.transcripts).toEqual(["stop"]);
+      say("hello");
+      expect(await one).toBeNull();
+    });
+
+    it("a stop sent during one command never ends the next", async () => {
+      const r = slowRig();
+      await startSlow(r);
+      let say: (words: string) => void = () => {};
+      r.transcripts.push(new Promise<string>((resolve) => (say = resolve)) as never);
+      const late = r.controller.stopCheck(AUDIO);
+      r.controller.stopTap(); // the first one ends some other way
+      await tick(r);
+      const second = await startSlow(r);
+      say("stop");
+      expect(await late).toMatchObject({ replies: ["That had already finished."], stop: "late" });
+      await tick(r);
+      expect(second.result).toBeUndefined();
+    });
+
+    it("with nothing running it does no harm", async () => {
+      const r = rig();
+      await r.start();
+      r.transcripts.push("stop");
+      expect(await r.controller.stopCheck(AUDIO)).toMatchObject({ ok: true });
+      expect(r.controller.stopTap()).toMatchObject({ ok: true });
+      expect(r.controller.on).toBe(true);
+      expect(r.opened).toEqual([]);
+    });
+
+    it("a stop said before the first command was understood ends it: nothing is opened", async () => {
+      const r = rig();
+      await r.start();
+      let first: (words: string) => void = () => {};
+      let second: (words: string) => void = () => {};
+      r.transcripts.push(new Promise<string>((resolve) => (first = resolve)) as never, new Promise<string>((resolve) => (second = resolve)) as never);
+      const box: { result?: Awaited<ReturnType<VoiceController["inject"]>> } = {};
+      void r.controller.inject(AUDIO).then((x) => (box.result = x));
+      const stop = r.controller.stopCheck(AUDIO);
+      first("open chrome");
+      await tick(r);
+      expect(r.opened).toEqual([]); // held while the stop is still being checked
+      second("stop");
+      expect(await stop).toMatchObject({ ok: true, replies: ["Stopped"] });
+      await tick(r);
+      expect(r.opened).toEqual([]);
+      expect(box.result).toMatchObject({ ok: false, replies: ["Stopped"] });
+    });
+
+    it("a stop that got here before its command, and is still being checked, ends that command", async () => {
+      const r = rig();
+      await r.start();
+      let said: (words: string) => void = () => {};
+      r.transcripts.push(new Promise<string>((resolve) => (said = resolve)) as never, "open chrome");
+      const stop = r.controller.stopCheck(AUDIO);
+      const box: { result?: Awaited<ReturnType<VoiceController["inject"]>> } = {};
+      void r.controller.inject(AUDIO).then((x) => (box.result = x));
+      await tick(r);
+      expect(r.opened).toEqual([]);
+      said("stop");
+      expect(await stop).toMatchObject({ ok: true, replies: ["Stopped"], stop: "stopped" });
+      await tick(r);
+      expect(r.opened).toEqual([]);
+      expect(box.result).toMatchObject({ ok: false, replies: ["Stopped"] });
+    });
+
+    it("a tapped stop answers at once while the command is still waiting to start", async () => {
+      const r = rig({ brain: { status: new Promise(() => {}) as never } });
+      r.transcripts.push("open chrome");
+      const box: { result?: Awaited<ReturnType<VoiceController["inject"]>> } = {};
+      void r.controller.inject(AUDIO).then((x) => (box.result = x));
+      await tick(r);
+      expect(box.result).toBeUndefined();
+      r.controller.stopTap();
+      await tick(r);
+      expect(box.result).toMatchObject({ ok: false, replies: ["Stopped"] });
+      expect(r.opened).toEqual([]);
+    });
+
+    /** The agent locks the PC through the real helper, and Windows' lock event arrives. */
+    const locking = (op: "lock" | "sleep") => {
+      const box: { r?: R } = {};
+      const slots = (helper: ControlHelper): RunnerSlots => ({
+        undoable: {
+          tools: ["lock_pc"],
+          run: async () => {
+            void helper.power(op).catch(() => {});
+            box.r!.controller.locked();
+            return { ok: true, text: "Locked the PC." };
+          },
+        },
+      });
+      box.r = rig({
+        brain: { status: { ok: true, model: "qwen3:8b" }, answer: { steps: [] } },
+        agent: { turns: [{ call: { name: "lock_pc", args: {} } }], slots },
+      });
+      return box.r;
+    };
+
+    for (const op of ["lock", "sleep"] as const) {
+      it(`a ${op} the command itself asked for is not a failure`, async () => {
+        const r = locking(op);
+        await r.start();
+        const result = await inject(r, "lock my pc");
+        expect(result).toMatchObject({ ok: true, replies: ["The PC is locked now."] });
+        expect(r.controller.on).toBe(false);
+      });
+    }
+
+    it("a spoken 'cancel' that only says no to the agent's question doesn't claim it stopped", async () => {
+      const slots: RunnerSlots = { permanent: { tools: ["delete_to_recycle_bin"], run: async () => ({ ok: true, text: "moved" }) } };
+      let finish: (turn: BrainTurn) => void = () => {};
+      const r = rig({
+        brain: { status: { ok: true, model: "qwen3:8b" }, answer: { steps: [] } },
+        agent: { turns: [{ call: { name: "delete_to_recycle_bin", args: { path: "C:\\x.exe" } } }, new Promise<BrainTurn>((resolve) => (finish = resolve))], slots },
+      });
+      await r.start();
+      r.transcripts.push("delete the file x dot exe");
+      const box: { result?: Awaited<ReturnType<VoiceController["inject"]>> } = {};
+      void r.controller.inject(AUDIO).then((x) => (box.result = x));
+      // The question is up; the command has not been told yet (it looks every few ms).
+      for (let i = 0; i < 5; i++) await settle();
+      r.transcripts.push("cancel");
+      expect(await r.controller.stopCheck(AUDIO)).toMatchObject({ ok: true, replies: ["Said no to that step. The rest carries on."], stop: "declined" });
+      finish({ call: { name: "answer", args: { text: "Left it." } } });
+      await tick(r);
+      expect(box.result).toMatchObject({ ok: true });
+      expect(box.result!.replies).not.toContain("Stopped");
+    });
+
+    const breaks: [string, (r: R) => void, string][] = [
+      ["the helper exits", (r) => r.procs[0]!.exit(1), "The control helper stopped, so that didn't finish. Try it again."],
+      ["the PC locks", (r) => r.controller.locked(), "The PC locked, so I stopped. Unlock it and try again."],
+    ];
+    for (const [what, breakIt, told] of breaks) {
+      it(`when ${what} mid-command the phone hears that it failed, and why`, async () => {
+        const r = slowRig();
+        const first = await startSlow(r);
+        breakIt(r);
+        await tick(r);
+        expect(first.result).toMatchObject({ ok: false });
+        expect(first.result!.replies).toContain(told);
+      });
+    }
   });
 
   it("is not taken when the launcher bar is showing, or the wake word is missing (the microphone's own rules)", async () => {

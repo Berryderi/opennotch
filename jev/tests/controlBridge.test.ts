@@ -43,7 +43,9 @@ interface Rig {
   texts: string[];
   expects: string[];
   logged: string[];
-  state: { speechReady: boolean; voiceOn: boolean; remote: string | undefined; inject: (s: Float32Array) => Promise<InjectResult> };
+  state: { speechReady: boolean; voiceOn: boolean; remote: string | undefined; inject: (s: Float32Array) => Promise<InjectResult>; stop: InjectResult | null };
+  /** Which stop-only paths were taken, in order. */
+  stops: string[];
   call(path: string, init?: { method?: string; body?: Buffer | string; token?: string | null; type?: string | null }): Promise<{ status: number; json: any; headers: Headers }>;
 }
 
@@ -62,7 +64,9 @@ async function makeRig(over: Partial<BridgeDeps> = {}): Promise<Rig> {
   const texts: string[] = [];
   const expects: string[] = [];
   const logged: string[] = [];
+  const stops: string[] = [];
   const state: Rig["state"] = {
+    stop: null,
     speechReady: true,
     voiceOn: false,
     remote: "127.0.0.1",
@@ -77,6 +81,9 @@ async function makeRig(over: Partial<BridgeDeps> = {}): Promise<Rig> {
     inject: (samples) => state.inject(samples),
     injectText: async (text, expect) => (texts.push(text), expects.push(expect), { heard: text, replies: ["Done: Close “Calculator”"], ok: true }),
     scrub: (t) => t.replaceAll("C:\\Users\\casey", "<profile>"),
+    scrubReply: (t) => t.replaceAll("C:\\Users\\casey", "<profile>"),
+    stopCheck: async () => (stops.push("voice"), state.stop),
+    stopTap: () => (stops.push("tap"), { heard: "stop", replies: ["Stopped"], ok: true }),
     token: () => TOKEN,
     remoteAddress: () => state.remote,
     ...over,
@@ -89,6 +96,7 @@ async function makeRig(over: Partial<BridgeDeps> = {}): Promise<Rig> {
     texts,
     expects,
     logged,
+    stops,
     state,
     async call(p, init = {}) {
       const headers: Record<string, string> = {};
@@ -285,6 +293,40 @@ describe("bridge: POST /v1/utterance", () => {
     expect((await r.call("/v1/utterance", { method: "POST", body: wav() })).json.heard).toBe("two");
   });
 
+  it("while one runs, a second request can only be a stop, and passes the same checks first", async () => {
+    const r = await makeRig();
+    let release: (v: InjectResult) => void = () => {};
+    let started = 0;
+    r.state.inject = () => new Promise<InjectResult>((resolve) => ((started += 1), (release = resolve)));
+    const first = r.call("/v1/utterance", { method: "POST", body: wav() });
+    await waitFor(() => started === 1);
+    for (const token of [null, "wrong"]) {
+      expect((await r.call("/v1/utterance", { method: "POST", body: wav(), token })).status).toBe(401);
+    }
+    r.state.remote = "192.168.1.9";
+    expect((await r.call("/v1/utterance", { method: "POST", body: wav() })).status).toBe(403);
+    r.state.remote = "127.0.0.1";
+    expect(r.stops).toEqual([]);
+    expect((await r.call("/v1/utterance", { method: "POST", body: wav() })).status).toBe(409);
+    r.state.stop = { heard: "stop", replies: ["Stopped"], ok: true, stop: "stopped" };
+    // The page drops what waits only for "stopped", so what the stop did has to get through.
+    expect((await r.call("/v1/utterance", { method: "POST", body: wav() })).json).toEqual({ heard: "stop", replies: ["Stopped"], ok: true, stop: "stopped" });
+    const tap = (text: string) => r.call("/v1/text", { method: "POST", type: "application/json", body: JSON.stringify({ text, expect: "Delete it? Say confirm, or stop" }) });
+    expect((await tap("confirm")).status).toBe(409);
+    expect((await tap("stop")).json.replies).toEqual(["Stopped"]);
+    expect(r.stops).toEqual(["voice", "voice", "tap"]);
+    expect(started).toBe(1);
+    release({ heard: "one", replies: [], ok: true });
+    expect((await first).status).toBe(200);
+  });
+
+  it("a request marked early is only ever checked for stop, never run", async () => {
+    const r = await makeRig();
+    expect((await r.call("/v1/utterance?early=1", { method: "POST", body: wav() })).status).toBe(409);
+    expect(r.injected).toEqual([]);
+    expect(r.stops).toEqual(["voice"]);
+  });
+
   it("answers 200 ok:false when inject throws, without the profile path in the reply or the log", async () => {
     const r = await makeRig();
     r.state.inject = async () => {
@@ -329,6 +371,9 @@ describe("bridge: the token file", () => {
         inject: async () => ({ heard: "", replies: [], ok: true }),
         injectText: async () => ({ heard: "", replies: [], ok: true }),
         scrub: (t) => t,
+        scrubReply: (t) => t,
+        stopCheck: async () => null,
+        stopTap: () => ({ heard: "", replies: [], ok: true }),
       });
       await bridge.start();
       tokens.push((JSON.parse(readFileSync(path.join(dir, BRIDGE_FILE), "utf8")) as { token: string }).token);
@@ -345,7 +390,7 @@ describe("bridge: the token file", () => {
   it("leaves no file when the port is taken", async () => {
     const first = await makeRig();
     const dir = mkdtempSync(path.join(os.tmpdir(), "jev-bridge-"));
-    const second = new Bridge({ log: quietLog, dir, port: first.bridge.port, voiceOn: () => false, speechReady: () => true, inject: async () => ({ heard: "", replies: [], ok: true }), injectText: async () => ({ heard: "", replies: [], ok: true }), scrub: (t) => t });
+    const second = new Bridge({ log: quietLog, dir, port: first.bridge.port, voiceOn: () => false, speechReady: () => true, inject: async () => ({ heard: "", replies: [], ok: true }), injectText: async () => ({ heard: "", replies: [], ok: true }), scrub: (t) => t, scrubReply: (t) => t, stopCheck: async () => null, stopTap: () => ({ heard: "", replies: [], ok: true }) });
     await expect(second.start()).rejects.toThrow();
     expect(existsSync(path.join(dir, BRIDGE_FILE))).toBe(false);
     rmSync(dir, { recursive: true, force: true });
@@ -364,3 +409,87 @@ describe("parseWav", () => {
 async function waitFor(cond: () => boolean): Promise<void> {
   for (let i = 0; i < 200 && !cond(); i++) await new Promise((r) => setTimeout(r, 10));
 }
+
+describe("bridge: an answer that comes after the first reply", () => {
+  /** A command that answers "Still working" at once and the rest when `finish` is called. */
+  async function lateRig() {
+    let finish: (result: InjectResult) => void = () => {};
+    const later = new Promise<InjectResult>((resolve) => (finish = resolve));
+    const timers: { ms: number; fire: () => void; off: boolean }[] = [];
+    const r = await makeRig({
+      after: (ms, fire) => {
+        const t = { ms, fire, off: false };
+        timers.push(t);
+        return () => void (t.off = true);
+      },
+    });
+    r.state.inject = async () => ({ heard: "find it", replies: ["Still working on that."], ok: true, later });
+    const first = await r.call("/v1/utterance", { method: "POST", body: wav() });
+    const fire = (ms: number) => timers.filter((t) => t.ms === ms && !t.off).forEach((t) => ((t.off = true), t.fire()));
+    return { r, first, finish, fire, id: first.json.pending as string };
+  }
+  const done: InjectResult = { heard: "find it", replies: ["Found it."], ok: true };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+  it("is fetched once by its random id, and the command counts as running until it is in", async () => {
+    const { r, first, finish, fire, id } = await lateRig();
+    expect(first.json).toEqual({ heard: "find it", replies: ["Still working on that."], ok: true, pending: id });
+    expect(id).toMatch(/^[0-9a-f]{32}$/);
+    expect((await r.call("/v1/utterance", { method: "POST", body: wav() })).status).toBe(409);
+    const held = r.call(`/v1/late/${id}`);
+    await settle();
+    fire(20_000); // the poll's own limit
+    expect((await held).json).toEqual({ pending: id });
+    finish(done);
+    await settle();
+    expect((await r.call(`/v1/late/${id}`)).json).toEqual({ ...done });
+    expect((await r.call(`/v1/late/${id}`)).status).toBe(404);
+  });
+
+  it("answers a waiting poll the moment it is in", async () => {
+    const { r, finish, id } = await lateRig();
+    const held = r.call(`/v1/late/${id}`);
+    await settle();
+    finish(done);
+    expect((await held).json).toEqual({ ...done });
+  });
+
+  it("gives nothing for any other id, and nothing without the token", async () => {
+    const { r, finish, id } = await lateRig();
+    finish(done);
+    await settle();
+    expect((await r.call(`/v1/late/${"0".repeat(32)}`)).status).toBe(404);
+    expect((await r.call(`/v1/late/${id}`, { token: "wrong" })).status).toBe(401);
+    expect((await r.call(`/v1/late/${id}`)).status).toBe(200);
+  });
+
+  it("is stopped and forgotten when the page stops asking", async () => {
+    const { r, fire, id } = await lateRig();
+    expect(r.stops).toEqual([]);
+    fire(30_000);
+    expect(r.stops).toEqual(["tap"]);
+    expect((await r.call(`/v1/late/${id}`)).status).toBe(404);
+  });
+});
+
+describe("bridge: due reminders", () => {
+  it("go out with every health answer, scrubbed: the page remembers what it posted", async () => {
+    let held = [{ text: "Reminder: open C:\\Users\\casey\\x", at: 5 }];
+    const r = await makeRig({ notices: () => held });
+    expect((await r.call("/v1/health")).json.notices).toEqual([{ text: "Reminder: open <profile>\\x", at: 5 }]);
+    expect((await r.call("/v1/health")).json.notices).toHaveLength(1);
+    held = [];
+    expect((await r.call("/v1/health")).json).not.toHaveProperty("notices");
+  });
+});
+
+describe("bridge: replies are never cut", () => {
+  it("sends a list over 300 characters whole, with only the profile folder hidden", async () => {
+    const list = `Numbers: ${Array.from({ length: 20 }, (_, i) => `${i + 1} C:\\Users\\casey\\report ${i}`).join(", ")}. Say a number`;
+    const r = await makeRig({ scrub: (t) => t.slice(0, 300) });
+    r.state.inject = async () => ({ heard: "show numbers", replies: [list], ok: true });
+    const got = (await r.call("/v1/utterance", { method: "POST", body: wav() })).json.replies[0];
+    expect(got).toBe(list.replaceAll("C:\\Users\\casey", "<profile>"));
+    expect(got.length).toBeGreaterThan(300);
+  });
+});

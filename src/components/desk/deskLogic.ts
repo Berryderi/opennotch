@@ -1,7 +1,18 @@
-// Pure helpers for the /desk phone page. Server data is untrusted: every read tolerates junk.
+// Helpers for the Desk pages. Server data is untrusted: every read tolerates junk.
 import type { DeskStatus } from "@/lib/desk/client";
+import type { ReplyCard } from "@/lib/desk/jev";
 
 export const CODE_LEN = 6;
+export const CAPTURE_GRACE_MS = 15_000;
+/** A capture that failed or ended by itself (PC locked, waking, display reset) is tried again after this long. */
+export const CAPTURE_RETRY_MS = 5_000;
+
+/** A brief disconnect keeps an existing stream alive. Before the first phone there's nothing to keep. */
+export function captureDecision(phoneOnline: boolean | null, sincePhoneMs: number | null, stopped: boolean, sinceFailureMs: number | null = null): "stream" | "pause" | "keep" {
+  if (stopped || phoneOnline == null) return "keep";
+  if (phoneOnline) return sinceFailureMs !== null && sinceFailureMs < CAPTURE_RETRY_MS ? "keep" : "stream";
+  return sincePhoneMs === null || sincePhoneMs >= CAPTURE_GRACE_MS ? "pause" : "keep";
+}
 export const FRESH_MS = 5000; // a frame older than this means the live view is stale
 export const MAX_CLIP_MS = 60_000; // ~250 KB of opus: far under the 3 MB limit
 export const MIN_CLIP_MS = 350; // shorter than this is a slip of the thumb, not speech
@@ -82,6 +93,52 @@ export function silentWav(samples = 800, rate = 8000): Uint8Array {
 
 /** Only answers to clips this phone sent in this session are played (old replies on the server are skipped). */
 export const isOurReply = (sayId: number | null, sent: ReadonlySet<number>): boolean => sayId !== null && sent.has(sayId);
+
+/** What the phone's foot shows: the latest answer, a question's card with its own words, and a due reminder. */
+export type Shown = { caption: string | null; card: { id: number; card: ReplyCard; text: string } | null; reminder: Reminder | null };
+/** `sentBefore`: the newest clip sent when it arrived. `over`: to be removed once it has been said. */
+export type Reminder = { id: number; text: string; sentBefore: number; saying: boolean; over: boolean };
+/** A reminder line is removed after this long at the latest. */
+export const REMINDER_SHOWN_MS = 10 * 60_000;
+
+/** Its time is up: gone, but never while it is being said. */
+export const endReminder = (r: Reminder | null): Reminder | null => (r?.saying ? { ...r, over: true } : null);
+/** Reminder `id` has been said (or will not be). */
+export const reminderSaid = (r: Reminder | null, id: number): Reminder | null => (r?.id !== id ? r : r.over ? null : { ...r, saying: false });
+
+/** A reminder has its own line: nothing that arrives may change the words under a card's buttons. */
+export function showReply(shown: Shown, reply: { id: number; sayId?: number | null; text: string; card?: ReplyCard; reminder?: number }, newestSent = 0): Shown {
+  if (reply.reminder !== undefined) return { ...shown, reminder: { id: reply.id, text: reply.text, sentBefore: newestSent, saying: true, over: false } };
+  const newer = shown.reminder !== null && (reply.sayId ?? 0) > shown.reminder.sentBefore;
+  return { caption: reply.text, card: reply.card ? { id: reply.id, card: reply.card, text: reply.text } : null, reminder: newer ? endReminder(shown.reminder) : shown.reminder };
+}
+
+/** A number kept across reloads, and in memory when storage is off. */
+export function rememberedNumber(key: string, storage: () => Pick<Storage, "getItem" | "setItem">) {
+  let memory = 0;
+  return {
+    get(): number {
+      try {
+        return Math.max(memory, Number(storage().getItem(key)) || 0);
+      } catch {
+        return memory;
+      }
+    },
+    set(value: number): void {
+      memory = value;
+      try {
+        storage().setItem(key, String(value));
+      } catch {}
+    },
+  };
+}
+
+/** The oldest kept reminder that is newer than the last one posted. */
+export const nextReminder = <N extends { at: number }>(kept: readonly N[], posted: number): N | undefined =>
+  kept.filter((n) => n.at > posted).sort((a, b) => a.at - b.at)[0];
+
+/** A due reminder newer than the last one this phone showed (kept across reloads). */
+export const isNewReminder = (at: number | undefined, lastShown: number): boolean => at !== undefined && at > lastShown;
 
 export const BACKOFF_MIN_MS = 2_000;
 export const BACKOFF_MAX_MS = 30_000;

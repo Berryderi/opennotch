@@ -49,6 +49,10 @@ function oneLine(s: string): string {
 const text = (v: unknown): string => (typeof v === "string" ? oneLine(v) : "");
 const quoted = (v: unknown): string => `“${text(v)}”`;
 
+/** "tool.argument" that is only ever text for a person to read: never a command, a path or a name. */
+const FREE_TEXT: ReadonlySet<string> = new Set([
+  "type_text.text", "set_clipboard.text", "write_note.text", "compose_email.subject", "calendar_event.title", "calendar_event.details",
+]);
 const POWER_WORDS: Readonly<Record<string, string>> = { sleep: "Put the PC to sleep", restart: "Restart the PC", shut_down: "Shut down the PC" };
 const MEDIA_WORDS: Readonly<Record<string, string>> = { play_pause: "Press play/pause", next: "Skip to the next track", previous: "Go back a track", mute: "Press mute" };
 const MEDIA_ACTION_WORDS: Readonly<Record<string, string>> = {
@@ -221,14 +225,21 @@ const isWifiOff = (call: ToolCall): boolean => call.name === "set_radio" && call
 
 /**
  * The pill text that asks to confirm `call`: shown in full or not at all. "too_long": it does not fit the long pill.
- * "unshowable": a shown argument holds a line break, an invisible or a direction-changing character, so what the pill
- * shows could differ from what would run. A "confirm" counts only for this exact text.
+ * "unshowable": a shown argument holds a line break, an invisible or a direction-changing character, or spacing the
+ * pill would change, so what it shows could differ from what would run. A "confirm" counts only for this exact text.
  */
 export function confirmText(call: ToolCall): { ok: true; text: string } | { ok: false; reason: "too_long" | "unshowable" } {
-  for (const [key, value] of Object.entries(call.args)) {
-    if (key === "why" || typeof value !== "string") continue; // the model's own "why" is never shown
+  for (const [key, arg] of Object.entries(call.args)) {
+    if (key === "why") continue; // the model's own "why" is never shown
     if (call.name === "compose_email" && key === "body") continue; // never shown either: a draft's text is the owner's to read in the draft
-    if (CONTROL.test(value) || HIDDEN_OR_REORDERING.test(value)) return { ok: false, reason: "unshowable" };
+    for (const value of Array.isArray(arg) ? arg : [arg]) {
+      if (typeof value !== "string") continue;
+      // The pill makes one line with single plain spaces: anything that changes by that would run as other than shown.
+      // Plain spaces at the ends are trimmed by what runs too; doubled ones change nothing in free text.
+      const plain = value.replace(/^ +| +$/g, "");
+      const shownAs = FREE_TEXT.has(`${call.name}.${key}`) ? plain.replace(/ {2,}/g, " ") : plain;
+      if (CONTROL.test(value) || HIDDEN_OR_REORDERING.test(value) || shownAs !== oneLine(value)) return { ok: false, reason: "unshowable" };
+    }
   }
   // power asks as a plain question: "Restart the PC now? Say confirm, or no". Wi-Fi off warns that the phone drops.
   const shown = call.name === "start_claude" ? `${describeCall(call)}. It can change files there${CONFIRM_TAIL}` : call.name === "power" ? `${describeCall(call)} now? Say confirm, or no` : isWifiOff(call) ? `${describeCall(call)}? ${WIFI_OFF_WARNING}${CONFIRM_TAIL}` : `${describeCall(call)}${CONFIRM_TAIL}`;

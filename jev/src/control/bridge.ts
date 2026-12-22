@@ -47,8 +47,18 @@ export interface BridgeDeps {
   /** VoiceController.injectText: a tapped answer from the phone (only TAP_ANSWER words reach it), used only while
    *  `expect` (the question the card showed) is still the open one. */
   injectText(text: string, expect: string): Promise<InjectResult>;
+  /** VoiceController.stopCheck: all a second (or early) spoken command can do. null: it is not a stop. */
+  stopCheck(samples: Float32Array): Promise<InjectResult | null>;
+  /** VoiceController.stopTap: the same for a tapped "stop". */
+  stopTap(): InjectResult;
+  /** The reminders still kept for the phone. */
+  notices?(): { text: string; at: number }[];
+  /** A timer; returns its cancel. A test seam: setTimeout otherwise. */
+  after?(ms: number, fn: () => void): () => void;
   /** Errors shown to the caller never carry the user's profile path. */
   scrub(text: string): string;
+  /** The same for a reply or a reminder, never cut. */
+  scrubReply(text: string): string;
   /** Test seams. */
   token?(): string;
   remoteAddress?(req: IncomingMessage): string | undefined;
@@ -80,6 +90,25 @@ function sendJson(res: ServerResponse, status: number, body: unknown, close = fa
 
 class TooBig extends Error {}
 
+/** How long a poll for a late answer is held, and how long jev keeps going with nobody asking. */
+const LATE_HOLD_MS = 20_000;
+const LATE_IDLE_MS = 30_000;
+
+const timer = (ms: number, fn: () => void): (() => void) => {
+  const handle = setTimeout(fn, ms);
+  return () => clearTimeout(handle);
+};
+
+/** The one command that was answered before it had finished. */
+interface Late {
+  id: string;
+  result: InjectResult | null;
+  /** Answers the poll being held. */
+  reply: (() => void) | null;
+  /** Cancels the idle timer. */
+  idle: () => void;
+}
+
 /** The whole body, or TooBig past `max` (what is left is then discarded, not buffered). */
 function readBody(req: IncomingMessage, max: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
@@ -109,6 +138,7 @@ export class Bridge {
   private server: Server | null = null;
   private token = "";
   private running = false;
+  private late: Late | null = null;
 
   constructor(private readonly deps: BridgeDeps) {}
 
@@ -145,6 +175,8 @@ export class Bridge {
 
   /** Closes the server and deletes bridge.json. Safe when not started. */
   async stop(): Promise<void> {
+    this.late?.idle();
+    this.late = null;
     rmSync(this.file, { force: true });
     const server = this.server;
     this.server = null;
@@ -179,8 +211,11 @@ export class Bridge {
     const pathname = (req.url ?? "").split("?")[0];
     if (req.method === "GET" && pathname === "/v1/health") {
       const failed = this.deps.speechFailed?.() ? { speechFailed: true } : {};
-      return sendJson(res, 200, { ok: true, voiceOn: this.deps.voiceOn(), speechReady: this.deps.speechReady(), ...failed });
+      const notices = (this.deps.notices?.() ?? []).map(({ text, at }) => ({ text: this.deps.scrubReply(text), at }));
+      return sendJson(res, 200, { ok: true, voiceOn: this.deps.voiceOn(), speechReady: this.deps.speechReady(), ...failed, ...(notices.length ? { notices } : {}) });
     }
+    const late = /^\/v1\/late\/([0-9a-f]{32})$/.exec(pathname ?? "");
+    if (req.method === "GET" && late) return this.poll(res, late[1]!);
     if (req.method === "POST" && pathname === "/v1/utterance") return this.utterance(req, res);
     if (req.method === "POST" && pathname === "/v1/text") return this.text(req, res);
     sendJson(res, 404, { error: "not found" }, true);
@@ -200,7 +235,7 @@ export class Bridge {
     if (samples.length === 0) return sendJson(res, 400, { error: "the WAV has no audio" });
     if (samples.length > MAX_CLIP_SECONDS * SAMPLE_RATE) return sendJson(res, 400, { error: `longer than ${MAX_CLIP_SECONDS} s` });
     if (!this.deps.speechReady()) return sendJson(res, 503, { error: this.deps.speechWait?.() ?? "the speech model is not ready" });
-    return this.run(res, () => this.deps.inject(samples));
+    return this.run(req, res, () => this.deps.inject(samples), () => this.deps.stopCheck(samples));
   }
 
   /** {"text": "confirm" | "no" | "stop" | "1".."9", "expect": "<the question>"}: run as if that word was said, while
@@ -222,22 +257,96 @@ export class Bridge {
     if (typeof expect !== "string" || !expect.trim() || expect.length > MAX_EXPECT_CHARS) {
       return sendJson(res, 400, { error: "expect must be the question the answer is for" });
     }
-    return this.run(res, () => this.deps.injectText(text, expect));
+    return this.run(req, res, () => this.deps.injectText(text, expect), async () => (text === "stop" ? this.deps.stopTap() : null));
   }
 
-  /** One command at a time; the answer is {heard, replies, ok}. */
-  private async run(res: ServerResponse, inject: () => Promise<InjectResult>): Promise<void> {
+  /**
+   * One command at a time; the answer is {heard, replies, ok}. While one runs, or for a request the page marked
+   * "?early=1" because it has one running, only `stop` is tried: it never runs a command.
+   */
+  private async run(req: IncomingMessage, res: ServerResponse, inject: () => Promise<InjectResult>, stop: () => Promise<InjectResult | null>): Promise<void> {
+    const early = this.running || new URLSearchParams((req.url ?? "").split("?")[1]).get("early") === "1";
     // Claimed in the same turn as the caller's checks, before the first await: two requests can't both pass.
-    if (this.running) return sendJson(res, 409, { error: "another utterance is still running" });
-    this.running = true;
+    if (!early) this.running = true;
+    let stillRunning = false;
     try {
-      const result = await inject();
-      sendJson(res, 200, { heard: result.heard, replies: result.replies.map((r) => this.deps.scrub(r)), ok: result.ok });
+      const result = early ? await stop() : await inject();
+      if (!result) return sendJson(res, 409, { error: "another utterance is still running" });
+      const pending = result.later ? this.keep(result.later) : null;
+      stillRunning = pending !== null;
+      sendJson(res, 200, { ...this.body(result), ...(pending ? { pending } : {}) });
     } catch (err) {
       this.deps.log.error("bridge_inject_failed", { error: this.deps.scrub(String(err)) });
-      sendJson(res, 200, { heard: "", replies: ["Something went wrong running that."], ok: false });
+      sendJson(res, 200, this.body(this.failed()));
     } finally {
-      this.running = false;
+      if (!early && !stillRunning) this.running = false;
     }
+  }
+
+  private body({ heard, replies, ok, stop }: InjectResult): object {
+    return { heard, replies: replies.map((r) => this.deps.scrubReply(r)), ok, ...(stop ? { stop } : {}) };
+  }
+
+  private failed(): InjectResult {
+    return { heard: "", replies: ["Something went wrong running that."], ok: false };
+  }
+
+  /** Holds a late answer for the page to fetch; returns its id. The command counts as running until it is in. */
+  private keep(later: Promise<InjectResult>): string {
+    this.late?.idle();
+    const late: Late = { id: randomBytes(16).toString("hex"), result: null, reply: null, idle: () => {} };
+    this.late = late;
+    this.watch(late);
+    void later
+      .catch((err: unknown) => {
+        this.deps.log.error("bridge_inject_failed", { error: this.deps.scrub(String(err)) });
+        return this.failed();
+      })
+      .then((result) => {
+        this.running = false;
+        late.result = result;
+        late.reply?.();
+      });
+    return late.id;
+  }
+
+  /** With no poll held: if none comes in time, the page is gone, so the command is stopped and its answer dropped. */
+  private watch(late: Late): void {
+    late.idle();
+    late.idle = (this.deps.after ?? timer)(LATE_IDLE_MS, () => {
+      if (this.late !== late) return;
+      this.late = null;
+      if (!late.result) this.deps.stopTap();
+      this.deps.log.info("bridge_late_dropped", { finished: late.result !== null });
+    });
+  }
+
+  /** GET /v1/late/<id>: the answer, once, or {pending} after a while. Any other id gets nothing. */
+  private poll(res: ServerResponse, id: string): void {
+    const late = this.late;
+    if (!late || !sameSecret(id, late.id)) return sendJson(res, 404, { error: "nothing" });
+    late.reply?.(); // a poll the page has given up on is let go: the newest one is answered
+    late.idle();
+    let limit: () => void = () => {};
+    const send = (): void => {
+      limit();
+      late.reply = null;
+      if (!late.result) {
+        sendJson(res, 200, { pending: late.id });
+        return this.watch(late);
+      }
+      if (this.late === late) this.late = null;
+      sendJson(res, 200, this.body(late.result));
+    };
+    if (late.result) return send();
+    late.reply = send;
+    limit = (this.deps.after ?? timer)(LATE_HOLD_MS, send);
+    // The page went away mid-poll (closed, reloaded).
+    res.once("close", () => {
+      if (res.writableEnded || late.reply !== send) return;
+      limit();
+      late.reply = null;
+      if (this.late === late) this.watch(late);
+    });
   }
 }

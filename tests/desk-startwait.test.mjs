@@ -23,6 +23,16 @@ test("while it waits, the window says OpenNotch is starting; the PC page only lo
   assert.ok(hostPage(app)[0].at >= 20 * SECOND, "not before the server answered");
 });
 
+test("a failed server spawn closes the window and quits once even if exit follows", async () => {
+  const app = await startApp({ clock: true, serverAnswersAt: Infinity, spawnError: new Error("spawn EACCES"), exitAt: 0 });
+  assert.match(app.log(), /spawn EACCES/);
+  assert.equal(app.errors.length, 1);
+  assert.match(app.errors[0].text, /server didn't start/);
+  assert.equal(app.errors[0].destroyedBefore, 1);
+  assert.equal(app.quit, 1);
+  assert.deepEqual(hostPage(app), []);
+});
+
 test("a server that exits during the wait is reported at once, not after the wait", async () => {
   const app = await startApp({ clock: true, serverAnswersAt: Infinity, exitAt: 5 * SECOND });
   assert.equal(app.errors.length, 1);

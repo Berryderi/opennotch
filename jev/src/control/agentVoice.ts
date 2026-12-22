@@ -16,6 +16,7 @@ import { ROUTED_ONLY_TOOLS, routeTools } from "../core/agent/router";
 import { type FrontWindow, sendNeedsConfirm, TEXT_READS } from "../core/agent/sends";
 import { TOOLS } from "../core/agent/tools";
 import { ANSWER_WAIT_MS, type Executor, MOUSE_MOVED_PX } from "../core/control/executor";
+import { MAX_LONG_PILL_CHARS } from "../core/control/pageProtocol";
 import type { ControlHelper, ControlHelperPort } from "../core/control/helper";
 import type { PillTone } from "../core/control/pageProtocol";
 import { REFUSALS } from "../core/control/safety";
@@ -33,12 +34,16 @@ const READ_TOOLS: ReadonlySet<string> = new Set(TOOLS.filter((t) => t.risk === "
 const THINKING = "Thinking…";
 const NOT_CONFIRMED = "that was not confirmed.";
 const STOPPED = "stopped.";
+/** Said with the reply when a picture of the screen went to the model for this request. */
+const LOOKED = "I looked at your screen.";
 /** What the model hears when a call could not even be shown for "confirm" (the loop's `{ refused }` answer). */
 const CANT_SHOW: Readonly<Record<"too_long" | "unshowable", string>> = {
   too_long: "too long to show: use a shorter command or a named tool",
-  unshowable: "it can't be shown exactly (line breaks or hidden characters): use plain words",
+  unshowable: "it can't be shown exactly (line breaks, hidden characters, or doubled or unusual spaces): write it without them, or tell the owner you can't",
 };
 const callKey = (call: ToolCall): string => JSON.stringify([call.name, call.args]);
+/** This request, or an earlier one whose question it answers, sent a picture of the screen. */
+const sawScreen = (req: Request): boolean => req.carriedLook || req.ran.some((s) => s.call?.name === "look_at_screen");
 /** press_keys' chord as the act runner reads it (actSteps.ts): lower case, no spaces. */
 const keysOf = (args: unknown): string => String((args as { keys?: unknown }).keys).toLowerCase().replace(/\s+/g, "");
 /** What the model hears when Enter in a terminal has no line this request can show. */
@@ -116,6 +121,8 @@ interface Request {
   trail: FollowUpStep[];
   /** An earlier request in this chain of follow-ups brought text in (TEXT_READS): carried through every question. */
   carriedRead: boolean;
+  /** An earlier request in this chain looked at the screen and only asked: still to be said. */
+  carriedLook: boolean;
   /** The phrase that started it. */
   say: string;
   asked: number;
@@ -165,7 +172,7 @@ export class AgentDriver {
   private shownClose: { key: string; hwnd: number; title: string } | null = null;
   private current: AgentStatus | null = null;
   /** The last request, when it ended asking the owner something, and when (issue #27). Used once, within FOLLOW_UP_MS. */
-  private question: { exchange: Exchange; at: number; read: boolean } | null = null;
+  private question: { exchange: Exchange; at: number; read: boolean; looked: boolean } | null = null;
 
   constructor(private readonly ports: AgentDriverPorts) {
     const gate = ports.slots.permanent ? gatePermanent(this.closeOnlyWhatWasShown(ports.slots.permanent)) : null;
@@ -220,6 +227,7 @@ export class AgentDriver {
   start(say: string): void {
     const earlier = this.asking !== null ? this.question!.exchange : null;
     const carriedRead = this.asking !== null ? this.question!.read : false;
+    const carriedLook = this.asking !== null ? this.question!.looked : false;
     this.stop("off");
     const req: Request = {
       abort: new AbortController(),
@@ -228,6 +236,7 @@ export class AgentDriver {
       ran: [],
       trail: [],
       carriedRead,
+      carriedLook,
       say,
       asked: 0,
       approved: 0,
@@ -276,8 +285,7 @@ export class AgentDriver {
     req.abort.abort();
     this.ports.log.info("voice_agent", { outcome: "stopped", by, ran: req.ran.length, asked: req.asked, approved: req.approved, ms: this.ports.now() - req.started });
     if (by === "off") return;
-    const pill = resultPill({ outcome: "stopped", steps: req.ran }, { stoppedBy: by });
-    this.ports.finished({ ...pill, ms: readingMs(pill.text) });
+    this.tell(req, resultPill({ outcome: "stopped", steps: req.ran }, { stoppedBy: by }));
   }
 
   private async go(req: Request, say: string, earlier: Exchange | null): Promise<void> {
@@ -344,10 +352,17 @@ export class AgentDriver {
       // A question: the next phrase, within FOLLOW_UP_MS, is shown to the model with this exchange (issue #27).
       // The taint of a read survives any number of questions: a later question may quote what an earlier one read.
       const read = req.carriedRead || req.trail.some((t) => TEXT_READS.has(t.name));
-      this.question = { exchange: { say: req.say, steps: req.trail, question: answer }, at: this.ports.now(), read };
+      this.question = { exchange: { say: req.say, steps: req.trail, question: answer }, at: this.ports.now(), read, looked: sawScreen(req) };
       // When the pill is the question itself (nothing ran, no note), it says Jev is waiting for an answer.
       if (pill.text === resultPill({ outcome: "answered", answer, steps: [] }).text) pill = { text: askedText(answer), tone: "info", long: true };
     }
+    this.tell(req, pill, asksOwner(answer));
+  }
+
+  /** `asking`: the pill is a question, which stays exactly as asked (a tap names it); the note waits for the answer. */
+  private tell(req: Request, result: ResultPill, asking = false): void {
+    const looked = !asking && sawScreen(req);
+    const pill = looked ? { ...result, text: `${LOOKED} ${result.text}`.slice(0, MAX_LONG_PILL_CHARS), long: true } : result;
     this.ports.finished({ ...pill, ms: readingMs(pill.text) });
   }
 
