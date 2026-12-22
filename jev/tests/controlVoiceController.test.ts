@@ -636,6 +636,23 @@ describe("the AI planner", () => {
     expect(r.overlays[0]!.pill()).toBe(told);
   });
 
+  it("starting Ollama is enough: the next phrase looks again, once, and reaches the AI", async () => {
+    const r = rig({ brain: { status: { ok: false, reason: "unreachable" }, answer: { steps: [] } } });
+    const brain = (r.controller as unknown as { deps: VoiceControllerDeps }).deps.brain!;
+    let looks = 0;
+    let up = false;
+    brain.status = async () => (looks++, up ? { ok: true, model: "qwen3:8b" } : { ok: false, reason: "unreachable" });
+    await r.start();
+    await r.say(PHRASE);
+    expect(looks).toBe(1);
+    expect(r.brainCalls.ask).toEqual([]);
+    up = true;
+    await r.say(PHRASE);
+    await settle();
+    expect(looks).toBe(2);
+    expect(r.brainCalls.ask).toEqual([`Request: ${PHRASE}`]);
+  });
+
   it("an empty plan from the AI is 'I didn't understand that' and nothing runs", async () => {
     const r = rig({ brain: { status: { ok: true, model: "qwen3:8b" }, answer: { steps: [] } } });
     await r.start();
