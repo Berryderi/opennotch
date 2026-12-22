@@ -371,6 +371,7 @@ describe("bridge: the token file", () => {
         inject: async () => ({ heard: "", replies: [], ok: true }),
         injectText: async () => ({ heard: "", replies: [], ok: true }),
         scrub: (t) => t,
+        scrubReply: (t) => t,
         stopCheck: async () => null,
         stopTap: () => ({ heard: "", replies: [], ok: true }),
       });
@@ -389,7 +390,7 @@ describe("bridge: the token file", () => {
   it("leaves no file when the port is taken", async () => {
     const first = await makeRig();
     const dir = mkdtempSync(path.join(os.tmpdir(), "jev-bridge-"));
-    const second = new Bridge({ log: quietLog, dir, port: first.bridge.port, voiceOn: () => false, speechReady: () => true, inject: async () => ({ heard: "", replies: [], ok: true }), injectText: async () => ({ heard: "", replies: [], ok: true }), scrub: (t) => t, stopCheck: async () => null, stopTap: () => ({ heard: "", replies: [], ok: true }) });
+    const second = new Bridge({ log: quietLog, dir, port: first.bridge.port, voiceOn: () => false, speechReady: () => true, inject: async () => ({ heard: "", replies: [], ok: true }), injectText: async () => ({ heard: "", replies: [], ok: true }), scrub: (t) => t, scrubReply: (t) => t, stopCheck: async () => null, stopTap: () => ({ heard: "", replies: [], ok: true }) });
     await expect(second.start()).rejects.toThrow();
     expect(existsSync(path.join(dir, BRIDGE_FILE))).toBe(false);
     rmSync(dir, { recursive: true, force: true });
