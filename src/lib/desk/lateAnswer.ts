@@ -11,7 +11,7 @@ export interface LatePorts<A> {
   interim(answer: A): Promise<void>;
   /** Held by jev until the answer is in, or a while: then it has `pending` again. */
   poll(id: string): Promise<A>;
-  wait(ms: number): Promise<void>;
+  wait(ms: number): Promise<unknown>;
   /** Stops the running command. */
   stop(): Promise<void>;
   /** The page still listens, with the pairing code that sent the command. */
