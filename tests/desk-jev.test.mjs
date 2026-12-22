@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { JEV_RATE, encodeWavPcm16, mixToMono } from "../src/lib/desk/wav.ts";
 import { JEV_WORKING_TEXT, fitReplyText, jevFailureText, jevReplyText, jevStatusText, MAX_REPLY_TEXT_BYTES, replacesSpeech } from "../src/lib/desk/jev.ts";
+import { confirmTitle } from "../src/lib/desk/jev.ts";
 import { defaultBridgeFile, readBridge } from "../src/lib/desk/jevBridge.ts";
 
 const ascii = (b, from, len) => String.fromCharCode(...b.slice(from, from + len));
@@ -117,4 +118,11 @@ test("phone: a 503 is already a whole sentence; any other failure keeps the pref
   assert.equal(jevFailureText(503, "I'm still downloading my speech model."), "I'm still downloading my speech model.");
   assert.equal(jevFailureText(504, "jev took too long to answer."), "jev could not run that: jev took too long to answer.");
   assert.equal(jevFailureText(undefined, "boom"), "jev could not run that: boom");
+});
+
+test("the card of a click or key question shows the thing's name, never the app's", () => {
+  assert.equal(confirmTitle("Click “Delete account” in Chrome. Say confirm to click it, or stop"), "Click Delete account?");
+  assert.equal(confirmTitle("Click something with no name in the Store app “Pay now”. Say confirm to click it, or stop"), "Click it?");
+  assert.equal(confirmTitle("Press Delete on “Re: invoice” in Outlook: this may delete it. Say confirm, or stop"), "Press Delete on Re: invoice?");
+  assert.equal(confirmTitle("Press Enter on something with no readable name in the Store app “X”. Say confirm, or stop"), "Press Enter?");
 });

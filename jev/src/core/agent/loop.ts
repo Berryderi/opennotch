@@ -46,6 +46,8 @@ export interface AgentPorts {
    * this request tried before (ran or failed: a failed type_text may still have typed), oldest first.
    */
   callNeedsConfirm?(call: ToolCall, earlier: readonly ToolCall[]): boolean | Promise<boolean>;
+  /** A running total of the time the runners spent on their own questions to the owner; not the agent's time either. */
+  askedMs?(): number;
   log: Logger;
   now(): number;
 }
@@ -355,6 +357,7 @@ export async function runAgent(
     let shown: string;
     let status: StepStatus;
     let image: ToolImage | undefined;
+    const askedBefore = ports.askedMs?.() ?? 0;
     try {
       const result = await ports.run(c.name, c.args);
       status = result.ok ? "ran" : "failed";
@@ -365,6 +368,7 @@ export async function runAgent(
       status = "failed";
       shown = "error: that tool failed.";
     }
+    waited += (ports.askedMs?.() ?? 0) - askedBefore;
     steps.push({ call: c, status, brainMs });
     log.info("agent_step", { tool: c.name, status, ms: brainMs });
     tell(c.name, shown, image);

@@ -83,8 +83,17 @@ const cut = (s: string, max: number): string => (s.length <= max ? s : `${s.slic
 /** "Close the window of the Store app “Calculator”. Say confirm, or no" -> "Close Calculator?". */
 export function confirmTitle(question: string): string {
   const m = CONFIRM_TAIL.exec(question);
-  if (m?.[1]) return "Click it?";
   const action = (m ? question.slice(0, m.index) : question).replace(/\s+now$/, "").trim();
+  // A click or a key names its thing right after the verb. A quoted name later on is the app's, never the thing's.
+  if (m?.[1] || action.startsWith("Click ")) {
+    const thing = /^Click “([^”]+)”/.exec(action)?.[1]?.trim();
+    return thing ? `${cut(`Click ${thing}`, MAX_TITLE_CHARS - 1)}?` : "Click it?";
+  }
+  const key = /^Press (\S+) on /.exec(action)?.[1];
+  if (key) {
+    const thing = /^Press \S+ on “([^”]+)”/.exec(action)?.[1]?.trim();
+    return `${cut(thing ? `Press ${key} on ${thing}` : `Press ${key}`, MAX_TITLE_CHARS - 1)}?`;
+  }
   const verb = action.split(/\s+/)[0] ?? "";
   const named = /“([^”]+)”/.exec(action)?.[1]?.trim();
   if (verb && named) return cut(`${verb} ${named}`, MAX_TITLE_CHARS - 1) + "?";

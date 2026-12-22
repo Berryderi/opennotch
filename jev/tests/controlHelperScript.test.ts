@@ -164,7 +164,7 @@ describe.skipIf(process.platform !== "win32")("resources/control-helper.ps1 on t
     expect(await raw(900_013, `type ${Buffer.from("a".repeat(501)).toString("base64")} 1`)).toBe('{"id":900013,"ok":false,"reason":"bad"}');
     expect(await raw(900_014, `type ${Buffer.from("a\nb").toString("base64")} 1`)).toBe('{"id":900014,"ok":false,"reason":"bad"}');
     expect(await raw(900_015, "dance")).toBe('{"id":900015,"ok":false,"reason":"bad"}');
-    expect(await raw(900_016, "clickhere middle")).toBe('{"id":900016,"ok":false,"reason":"bad"}');
+    expect(await raw(900_016, "click 1 1 middle 1")).toBe('{"id":900016,"ok":false,"reason":"bad"}');
     expect(await raw(900_017, "scroll - 0")).toBe('{"id":900017,"ok":false,"reason":"bad"}');
     expect(await raw(900_018, "movewin 1 0 0 0 100")).toBe('{"id":900018,"ok":false,"reason":"bad"}');
     expect(await raw(900_019, "scan 99999999999")).toBe('{"id":900019,"ok":false,"reason":"bad"}');

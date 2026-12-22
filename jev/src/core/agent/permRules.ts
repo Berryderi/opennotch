@@ -17,7 +17,7 @@ export const MAX_COMMAND_CHARS = 1000;
  * (direction overrides, zero-width marks, soft hyphens): each could make the confirm show something other than what runs.
  */
 // eslint-disable-next-line no-control-regex
-const UNSHOWABLE = /[\u0000-\u0008\u000a-\u001f\u007f-\u009f\u2028\u2029\p{Cf}]/u;
+const UNSHOWABLE = /[\u0000-\u0008\u000a-\u001f\u007f-\u009f\u2028\u2029\p{Cf}\u115f\u1160\u3164\uffa0\u2800]/u;
 /** A long run of base64 handed to a nested shell is an encoded command whatever switch carries it. */
 const BASE64_BLOB = /[A-Za-z0-9+/]{40,}={0,2}/;
 /** The call operator (&) or dot-sourcing (.) on a name built at run time: `& (…)`, `& $x`. */

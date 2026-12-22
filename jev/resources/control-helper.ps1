@@ -10,7 +10,6 @@
 #                                      battery, adapter names and whether each is up, the speaker volume. No serial
 #                                      numbers, volume labels, account names, MAC or IP addresses.
 #   <id> click <x> <y> left|right|double <hwnd>   move the pointer there, then press, only while <hwnd> is at the point
-#   <id> clickhere left|right|double   press where the pointer is
 #   <id> scroll <x> <y> <notches>      or "scroll - <notches>": turn the wheel (+ is up), at (x, y) or where it is
 #   <id> type <base64-utf8> <hwnd>     type text into the window, only while <hwnd> is in front (a classic console
 #                                      gets real keys on its own layout, every other window Unicode characters)
@@ -316,6 +315,7 @@ public static class ControlHelper {
     switch (a[1]) {
       case "wins":
       case "hit":
+      case "focused":
       case "find":
       case "sysinfo":
       case "setvolume":
@@ -341,7 +341,6 @@ public static class ControlHelper {
       switch (a[1]) {
         case "pos": return Pos(ids);
         case "click": return Click(ids, a);
-        case "clickhere": return ClickHere(ids, a);
         case "scroll": return Scroll(ids, a);
         case "winop": return WinOp(ids, a);
         case "movewin": return MoveWin(ids, a);
@@ -383,6 +382,7 @@ public static class ControlHelper {
         switch (a[1]) {
           case "wins": return Windows(ids);
           case "hit": return Hit(ids, a);
+          case "focused": return Focused(ids);
           case "find": return Find(ids, a);
           case "sysinfo": return SysInfo(ids, a);
           case "setvolume": return SetVolume(ids, a);
@@ -1092,6 +1092,30 @@ public static class ControlHelper {
     return "{\"id\":" + id + ",\"ok\":true,\"hwnd\":" + root.ToInt64().ToString(CultureInfo.InvariantCulture) + ",\"names\":[" + names + "],\"cut\":" + Bool(cut) + "}";
   }
 
+  // What has the keyboard in the front window. Reads only; not read (or outside that window) is "blocked", and the
+  // launcher then asks before it presses a key that could activate something.
+  static string Focused(string id) {
+    IntPtr front = GetAncestor(GetForegroundWindow(), GA_ROOT);
+    if (front == IntPtr.Zero) return Fail(id, "blocked");
+    try {
+      AutomationElement e = AutomationElement.FocusedElement;
+      if (e == null || !InRoot(e, front)) return Fail(id, "blocked");
+      AutomationElement.AutomationElementInformation info = e.Current;
+      if (info.ProcessId == (int)ownerPid || info.ProcessId == (int)ownPid) return Fail(id, "blocked");
+      bool textKind = info.ControlType == ControlType.Edit || info.ControlType == ControlType.Document || info.ControlType == ControlType.ComboBox;
+      bool editable = false;
+      if (textKind) {
+        object value;
+        editable = e.TryGetCurrentPattern(ValuePattern.Pattern, out value) ? !((ValuePattern)value).Current.IsReadOnly : info.ControlType == ControlType.Edit;
+      }
+      bool page = info.ControlType == ControlType.Document && !editable;
+      string name = info.Name ?? "";
+      return "{\"id\":" + id + ",\"ok\":true,\"name\":" + Quote(name, MAX_NAME) + ",\"cut\":" + Bool(name.Length > MAX_NAME) + ",\"editable\":" + Bool(editable) + ",\"page\":" + Bool(page) + "}";
+    } catch (Exception) {
+      return Fail(id, "blocked");
+    }
+  }
+
   // Whether an element sits in the top-level window `root`: its own window handle, or else its nearest ancestor's,
   // has `root` as its top-level window. Reads only. No handle within MAX_HIT_DEPTH steps is not tied (fail closed).
   static bool InRoot(AutomationElement e, IntPtr root) {
@@ -1130,16 +1154,6 @@ public static class ControlHelper {
   }
 
   static bool ClickThrough(IntPtr w) { return (GetWindowLong(w, GWL_EXSTYLE) & WS_EX_TRANSPARENT) != 0; }
-
-  static string ClickHere(string id, string[] a) {
-    INPUT[] inputs = ButtonInputs(a[2]);
-    if (inputs == null) return Fail(id, "bad");
-    POINT at;
-    if (!GetCursorPos(out at)) return Fail(id, "blocked");
-    string refused = PointRefuse(at);
-    if (refused != null) return Fail(id, refused);
-    return Send(id, inputs);
-  }
 
   // "scroll <x> <y> <notches>" or "scroll - <notches>".
   static string Scroll(string id, string[] a) {

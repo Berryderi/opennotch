@@ -2,7 +2,7 @@
 // is permanent). No tool sends by name, but Enter or a click on Send in a chat or mail window does, and opening a web
 // address can carry text in any part of it. Pure: the app passes the front window's process and title, and what the
 // owner said. A second layer: the click runner also checks the element it actually found (isRiskyName).
-import { isRiskyName } from "../control/safety";
+import { HIDDEN_CHARS, isRiskyName } from "../control/safety";
 import type { ToolCall } from "./loop";
 import { webNeedsConfirm } from "./web";
 import { typedPlaceholder, typedTextFromUtterance } from "../control/text";
@@ -42,7 +42,7 @@ const ENTER_KEYS = new Set(["enter", "ctrl+enter"]);
  * notepad, notepad++: a new line in a text file; winword, excel, powerpnt, onenote: a new paragraph, cell or line;
  * calculatorapp: equals.
  */
-const ENTER_FREE = new Set([...BROWSER_PROCESSES, "notepad", "notepad++", "winword", "excel", "powerpnt", "onenote", "calculatorapp"]);
+export const ENTER_FREE = new Set([...BROWSER_PROCESSES, "notepad", "notepad++", "winword", "excel", "powerpnt", "onenote", "calculatorapp"]);
 
 const processOf = (front: FrontWindow): string => front.process.trim().toLowerCase().replace(/\.exe$/, "");
 
@@ -93,7 +93,7 @@ export function chatPlace(front: FrontWindow | null): string | null {
   const app = CHAT_PROCESSES.get(process);
   if (app !== undefined) return app;
   if (!BROWSER_PROCESSES.has(process)) return null;
-  const site = CHAT_SITES.exec(front.title)?.[1]?.toLowerCase();
+  const site = CHAT_SITES.exec(front.title.replace(HIDDEN_CHARS, ""))?.[1]?.toLowerCase();
   return site !== undefined ? SITE_NAMES[site] ?? null : null;
 }
 

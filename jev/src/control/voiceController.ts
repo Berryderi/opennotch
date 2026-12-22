@@ -521,6 +521,7 @@ export class VoiceController {
       slots: agent.slots(s.helper, s.executor),
       helper: s.helper,
       screens: () => s.screens,
+      askedMs: () => s.executor.askedMs,
       every: (ms, fn) => this.deps.every(ms, fn),
       after: (ms, fn) => this.deps.after(ms, fn),
       now: () => this.deps.now(),

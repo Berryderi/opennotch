@@ -13,7 +13,8 @@ import {
   type Outcome,
 } from "../src/core/control/executor";
 import type { GroundResult } from "../src/core/control/ground";
-import type { ControlHelperPort, FindReply, HitReply, InputReply, ScanReply, UiElement, WindowInfo } from "../src/core/control/helper";
+import type { ControlHelperPort, FindReply, FocusReply, HitReply, InputReply, ScanReply, UiElement, WindowInfo } from "../src/core/control/helper";
+import { ANSWER_MAX_MS } from "../src/core/agent/describe";
 import { REFUSALS } from "../src/core/control/safety";
 import type { ScreenInfo } from "../src/core/control/screens";
 import type { KeyChord, Step } from "../src/core/control/steps";
@@ -23,6 +24,8 @@ import type { Point } from "../src/core/screen/point";
 import type { Logger } from "../src/core/log";
 
 const OK: InputReply = { ok: true };
+/** Longer than any question waits: the reading time on top of the answer time is capped. */
+const UNANSWERED_MS = ANSWER_WAIT_MS + ANSWER_MAX_MS;
 const SCREEN_1: ScreenInfo = { number: 1, id: 1, primary: true, bounds: { x: 0, y: 0, w: 1920, h: 1080 }, work: { x: 0, y: 0, w: 1920, h: 1040 } };
 const SCREEN_2: ScreenInfo = { number: 2, id: 2, primary: false, bounds: { x: -1920, y: 0, w: 1920, h: 1080 }, work: { x: -1920, y: 0, w: 1920, h: 1040 } };
 
@@ -83,15 +86,16 @@ class FakeHelper implements ControlHelperPort {
     if (!w) return { ok: false, reason: "gone" };
     return { ok: true, hwnd: w.hwnd, names: (this.elements.get(w.hwnd) ?? []).filter((e) => holds(e.rect)).map((e) => e.name), cut: false };
   }
+  /** What has the keyboard; a function to change it between the question and the key. */
+  focusReply: FocusReply | (() => FocusReply) = { ok: true, name: "OK", cut: false, editable: false, page: false };
+  async focused(): Promise<FocusReply> {
+    return typeof this.focusReply === "function" ? this.focusReply() : this.focusReply;
+  }
   async click(at: Point, button: string, hwnd: number): Promise<InputReply> {
     this.clicks.push({ at, button });
     this.clickedIn.push(hwnd);
     this.pointerAt = at;
     return this.replies.click ?? OK;
-  }
-  async clickHere(button: string): Promise<InputReply> {
-    this.calls.push(`clickHere ${button}`);
-    return this.replies.clickHere ?? OK;
   }
   async scroll(at: Point | null, notches: number): Promise<InputReply> {
     this.scrolls.push({ at, notches });
@@ -450,7 +454,7 @@ describe("open", () => {
     const r = rig();
     r.state.open = { status: "unsure", choices: ["Notepad", "Notepad++"] };
     const late = r.start([{ op: "open", what: "no pad" }]);
-    await r.tick(ANSWER_WAIT_MS + 100);
+    await r.tick(UNANSWERED_MS + 100);
     expect(await late.promise).toEqual({ ok: false, reason: "timeout" });
 
     const wrong = r.start([{ op: "open", what: "no pad" }]);
@@ -666,7 +670,7 @@ describe("click", () => {
     const r = rig();
     withButtons(r, ["Send"]);
     const { promise } = r.start([{ op: "click", what: "send", button: "left" }]);
-    await r.tick(ANSWER_WAIT_MS + 1);
+    await r.tick(UNANSWERED_MS + 1);
     expect(await promise).toEqual({ ok: false, reason: "timeout" });
     expect(r.helper.clicks).toEqual([]);
     expect(r.exec.confirm()).toBe(false);
@@ -734,7 +738,7 @@ describe("click", () => {
     withButtons(again, ["Next"]);
     again.helper.hitReply = () => ({ ok: true, hwnd: 1, names: ["Next", "Delete everything"], cut: false });
     const unanswered = again.start([{ op: "click", what: "next", button: "left" }]);
-    await again.tick(CUE_MS + ANSWER_WAIT_MS + 100);
+    await again.tick(CUE_MS + UNANSWERED_MS + 100);
     expect(await unanswered.promise).toEqual({ ok: false, reason: "timeout" });
     expect(again.helper.clicks).toEqual([]);
   });
@@ -838,7 +842,7 @@ describe("click", () => {
     withButtons(r, ["a", "b"]);
     r.state.ground = () => ({ kind: "many", indexes: [0, 1] });
     const { promise } = r.start([{ op: "click", what: "x", button: "left" }]);
-    await r.tick(ANSWER_WAIT_MS + 1);
+    await r.tick(UNANSWERED_MS + 1);
     expect(await promise).toEqual({ ok: false, reason: "timeout" });
     expect(r.badges.at(-1)).toBeNull();
   });
@@ -1078,7 +1082,8 @@ describe("click here", () => {
     await r.tick(CUE_MS + 1);
     expect(await promise).toEqual({ ok: true });
     expect(r.cues[0]!.rect).toMatchObject({ x: 472, y: 472 });
-    expect(r.helper.calls).toContain("clickHere right");
+    expect(r.helper.clicks).toEqual([{ at: { x: 500, y: 500 }, button: "right" }]);
+    expect(r.helper.clickedIn).toEqual([1]);
   });
 
   it("in head mode goes to the head pointer with the time it was heard", async () => {
@@ -1139,7 +1144,7 @@ describe("Delete into File Explorer waits for confirm, from a plan (follow-up 5.
     const late = rig();
     explorer(late);
     const timed = late.start([{ op: "press", keys: "delete" }], "ai");
-    await late.tick(PLAN_PREVIEW_MS + ANSWER_WAIT_MS + 100);
+    await late.tick(PLAN_PREVIEW_MS + UNANSWERED_MS + 100);
     expect(await timed.promise).toEqual({ ok: false, reason: "timeout" });
     const stopped = rig();
     explorer(stopped);
@@ -1177,7 +1182,7 @@ describe("Delete into File Explorer waits for confirm, from a plan (follow-up 5.
     const late = rig();
     explorer(late);
     const timed = late.start([{ op: "press", keys: "delete" }]);
-    await late.tick(PLAN_PREVIEW_MS + ANSWER_WAIT_MS + 100);
+    await late.tick(PLAN_PREVIEW_MS + UNANSWERED_MS + 100);
     expect(await timed.promise).toEqual({ ok: false, reason: "timeout" });
     const stopped = rig();
     explorer(stopped);
@@ -1199,13 +1204,16 @@ describe("Delete into File Explorer waits for confirm, from a plan (follow-up 5.
     expect(await promise).toEqual({ ok: true });
   });
 
-  it("Delete in other apps, and other keys in File Explorer, do not ask", async () => {
+  it("Delete in a text field, and other keys in File Explorer, do not ask", async () => {
+    const inText: FocusReply = { ok: true, name: "Text Editor", cut: false, editable: true, page: false };
     const notepad = rig();
+    notepad.helper.focusReply = inText;
     const inNotepad = notepad.start([{ op: "press", keys: "delete" }]);
     await notepad.tick(PLAN_PREVIEW_MS + 100);
     expect(await inNotepad.promise).toEqual({ ok: true });
     expect(notepad.helper.keyed).toEqual([{ chord: "delete", hwnd: 1 }]);
     const aiNotepad = rig();
+    aiNotepad.helper.focusReply = inText;
     const aiRun = aiNotepad.start([{ op: "press", keys: "delete" }], "ai");
     await aiNotepad.tick(PLAN_PREVIEW_MS + 100);
     expect(await aiRun.promise).toEqual({ ok: true });
@@ -1224,23 +1232,19 @@ describe("Delete paths that stay as they were (review of PR #54)", () => {
   const explorerWin = (process: string) => [win(1, { x: 0, y: 0, w: 800, h: 600 }, { process, title: "Documents", foreground: true })];
   const asked = (r: ReturnType<typeof rig>) => r.said.some((m) => m.text.startsWith("Press Delete"));
 
-  it("the agent's own Delete asks nothing here, in File Explorer or with no window: its driver confirms and refuses it", async () => {
-    const inExplorer = rig();
-    inExplorer.helper.wins = explorerWin("explorer");
-    const a = inExplorer.start([{ op: "press", keys: "delete" }], "agent");
-    await inExplorer.tick(PLAN_PREVIEW_MS + 100);
-    expect(await a.promise).toEqual({ ok: true });
-    expect(inExplorer.exec.awaitingConfirm).toBe(false);
-    expect(asked(inExplorer)).toBe(false);
-    expect(inExplorer.helper.keyed).toEqual([{ chord: "delete", hwnd: 1 }]);
-    const noWindow = rig();
-    noWindow.helper.wins = [win(1, { x: 0, y: 0, w: 800, h: 600 })];
-    const b = noWindow.start([{ op: "press", keys: "delete" }], "agent");
-    await noWindow.tick(PLAN_PREVIEW_MS + 100);
-    expect(await b.promise).toEqual({ ok: true });
-    expect(noWindow.exec.awaitingConfirm).toBe(false);
-    expect(asked(noWindow)).toBe(false);
-    expect(noWindow.helper.keyed).toHaveLength(1);
+  it("the agent's own Delete asks too, unless a text field or editor has it", async () => {
+    for (const wins of [explorerWin("explorer"), [win(1, { x: 0, y: 0, w: 800, h: 600 })]]) {
+      const r = rig();
+      r.helper.wins = wins;
+      const run = r.start([{ op: "press", keys: "delete" }], "agent");
+      await r.tick(10);
+      expect(r.exec.awaitingConfirm).toBe(true);
+      expect(r.helper.keyed).toEqual([]);
+      r.exec.confirm();
+      await r.tick(10);
+      expect(await run.promise).toEqual({ ok: true });
+      expect(r.helper.keyed).toHaveLength(1);
+    }
   });
 
   it("Delete in a PowerShell window, spoken or from a plan, takes the terminal path: no File Explorer ask", async () => {
@@ -1577,7 +1581,7 @@ describe("Enter in a command window waits for confirm, showing the exact line (f
       const { promise } = r.start([{ op: "type", text: "dir" }, { op: "press", keys: "enter" }], "ai");
       await r.tick(PLAN_PREVIEW_MS + STEP_SETTLE_MS + 10);
       expect(r.said.at(-1)).toEqual({ text: `Run this in ${name}: dir? Say confirm, or no`, tone: "warn" });
-      await r.tick(ANSWER_WAIT_MS + 10);
+      await r.tick(UNANSWERED_MS + 10);
       expect(await promise).toEqual({ ok: false, reason: "timeout" });
       expect(r.helper.keyed).toEqual([{ chord: "escape", hwnd: 3 }]);
     });
@@ -1806,7 +1810,7 @@ describe("clicks in a terminal (follow-up 2, item 4)", () => {
     const right = r.start([{ op: "click", what: "text area", button: "right" }]);
     await r.tick(10);
     expect(r.said.at(-1)).toEqual({ text: "Right-click in Command Prompt: it may paste, and a pasted line break runs at once. Say confirm, or no", tone: "warn" });
-    await r.tick(ANSWER_WAIT_MS + 10);
+    await r.tick(UNANSWERED_MS + 10);
     expect(await right.promise).toEqual({ ok: false, reason: "timeout" });
     expect(r.helper.clicks).toEqual([]);
 
@@ -1814,5 +1818,116 @@ describe("clicks in a terminal (follow-up 2, item 4)", () => {
     await r.tick(PLAN_PREVIEW_MS + 4 * STEP_SETTLE_MS + 2000);
     expect(await left.promise).toEqual({ ok: false, reason: "terminal_line" });
     expect(r.helper.keyed).toEqual([{ chord: "escape", hwnd: 3 }]);
+  });
+});
+
+describe("no risky thing is pressed without a question that names it", () => {
+  const focus = (name: string, editable = false): FocusReply => ({ ok: true, name, cut: false, editable, page: false });
+  const question = (r: ReturnType<typeof rig>) => r.said.find((x) => x.tone === "warn")?.text ?? "";
+
+  it("a risky click is asked about by name and app, and waits long enough to be read on a phone", async () => {
+    const r = rig();
+    r.helper.elements.set(1, [el("Delete account")]);
+    const { promise } = r.start([{ op: "click", what: "delete", button: "left" }]);
+    await r.tick(ANSWER_WAIT_MS + 1);
+    expect(question(r)).toBe("Click “Delete account” in app1. Say confirm to click it, or stop");
+    expect(r.exec.awaitingConfirm).toBe(true);
+    r.exec.confirm();
+    await r.tick(CUE_MS + 10);
+    expect(await promise).toEqual({ ok: true });
+  });
+
+  it("'click it' on a risky thing under the pointer asks and names it", async () => {
+    const r = rig();
+    r.helper.elements.set(1, [el("Send", 480, 490)]);
+    const { promise } = r.start([{ op: "clickHere", button: "left" }]);
+    await r.tick(CUE_MS + 10);
+    expect(question(r)).toBe("Click “Send” in app1. Say confirm to click it, or stop");
+    expect(r.helper.clicks).toEqual([]);
+    r.exec.confirm();
+    await r.tick(CUE_MS + 10);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.helper.clicks).toEqual([{ at: { x: 500, y: 500 }, button: "left" }]);
+  });
+
+  it("'click it' clicks where and in the window that was asked about, though the pointer moved during the question", async () => {
+    const r = rig();
+    r.helper.elements.set(1, [el("Send", 480, 490)]);
+    const { promise } = r.start([{ op: "clickHere", button: "left" }]);
+    await r.tick(CUE_MS + 10);
+    r.helper.pointerAt = { x: 20, y: 30 };
+    r.exec.confirm();
+    await r.tick(CUE_MS + 10);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.helper.clicks).toEqual([{ at: { x: 500, y: 500 }, button: "left" }]);
+    expect(r.helper.clickedIn).toEqual([1]);
+  });
+
+  for (const step of [{ op: "clickHere", button: "right" }, { op: "clickNumber", n: 1, button: "right" }] as const) {
+    it(`a right-click in a terminal asks first (${step.op})`, async () => {
+      const r = rig();
+      r.helper.wins = [win(3, { x: 0, y: 0, w: 800, h: 600 }, { process: "cmd", title: "cmd", foreground: true })];
+      r.helper.elements.set(3, [el("Text area", 100, 100)]);
+      if (step.op === "clickNumber") await r.start([{ op: "showNumbers" }]).promise;
+      const { promise } = r.start([step]);
+      await r.tick(CUE_MS + 10);
+      expect(question(r)).toContain("Right-click in Command Prompt: it may paste");
+      expect(r.helper.clicks).toEqual([]);
+      r.exec.confirm();
+      await r.tick(2 * CUE_MS + 10);
+      expect(await promise).toEqual({ ok: true });
+      expect(r.helper.clicks).toHaveLength(1);
+    });
+  }
+
+  it("counts the time it waited on its own question", async () => {
+    const r = rig();
+    r.helper.focusReply = focus("Delete file");
+    const { promise } = r.start([{ op: "press", keys: "enter" }], "agent");
+    await r.tick(5000);
+    r.exec.confirm();
+    await r.tick(10);
+    await promise;
+    expect(r.exec.askedMs).toBeGreaterThanOrEqual(5000);
+  });
+
+  for (const source of ["grammar", "ai", "agent"] as const) {
+    it(`Space on a focused risky button asks first (${source})`, async () => {
+      const r = rig();
+      r.helper.focusReply = focus("Pay now");
+      const { promise } = r.start([{ op: "press", keys: "space" }], source);
+      await r.tick(PLAN_PREVIEW_MS + 10);
+      expect(question(r)).toBe("Press Space on “Pay now” in app1. Say confirm, or stop");
+      expect(r.helper.keyed).toEqual([]);
+      r.exec.confirm();
+      await r.tick(10);
+      expect(await promise).toEqual({ ok: true });
+      expect(r.helper.keyed).toEqual([{ chord: "space", hwnd: 1 }]);
+    });
+  }
+
+  it("the key is not pressed when something else has the keyboard after the yes", async () => {
+    const r = rig();
+    r.helper.focusReply = focus("Delete file");
+    const { promise } = r.start([{ op: "press", keys: "enter" }], "agent");
+    await r.tick(10);
+    r.helper.focusReply = focus("Delete account");
+    r.exec.confirm();
+    await r.tick(10);
+    expect(await promise).toEqual({ ok: false, reason: "focus_moved" });
+    expect(r.helper.keyed).toEqual([]);
+  });
+
+  it("the agent's Delete asks outside a text field, and not inside one", async () => {
+    const r = rig();
+    r.helper.focusReply = focus("Re: invoice");
+    const asked = r.start([{ op: "press", keys: "delete" }], "agent");
+    await r.tick(10);
+    expect(question(r)).toContain("Press Delete on “Re: invoice” in app1");
+    r.exec.cancel("voice");
+    await asked.promise;
+    const typing = rig();
+    typing.helper.focusReply = focus("Body", true);
+    expect(await typing.start([{ op: "press", keys: "delete" }], "agent").promise).toEqual({ ok: true });
   });
 });

@@ -90,6 +90,7 @@ class FakeProc implements HelperProcess {
       const names = this.elements.filter((e) => x >= e.rect.x && x < e.rect.x + e.rect.w && y >= e.rect.y && y < e.rect.y + e.rect.h).map((e) => e.name);
       reply(`,"hwnd":${WINDOW_HWND},"names":${JSON.stringify(names)},"cut":false`);
     }
+    else if (cmd === "focused") reply(',"name":"OK","cut":false,"editable":false,"page":false');
     else if (cmd === "pos") reply(',"x":10,"y":10');
     else reply("");
   }
@@ -182,6 +183,8 @@ interface RigOptions {
   /** Claude takes every command first (a key saved, under the daily cap, reachable). */
   agentFirst?: () => boolean;
 }
+
+const DELETE_ASK = /^Click “Delete account” in .+\. Say confirm to click it, or stop$/;
 
 function rig(options: RigOptions = {}) {
   const timers = new Timers();
@@ -1128,7 +1131,7 @@ describe("the PC agent (setting on)", () => {
       const r = await asking();
       expect(r.written().some((l) => / scan 100$/.test(l))).toBe(true);
       expect(clicks(r)).toEqual([]);
-      expect(r.overlays[0]!.pill()).toBe("Say confirm to click it, or stop");
+      expect(r.overlays[0]!.pill()).toMatch(DELETE_ASK);
       expect(r.agentCalls.next).toBe(1);
     });
 
@@ -1378,11 +1381,11 @@ describe("a waiting question stays (follow-up 2, item 1)", () => {
     await r.start();
     await r.say("click delete account");
     await settle();
-    expect(r.overlays[0]!.pill()).toBe("Say confirm to click it, or stop");
+    expect(r.overlays[0]!.pill()).toMatch(DELETE_ASK);
     await r.say("open spotify");
     await settle();
     expect(r.opened).toEqual([]);
-    expect(r.overlays[0]!.pill()).toBe("Say confirm, or no · Say confirm to click it, or stop");
+    expect(r.overlays[0]!.pill()).toMatch(/^Say confirm, or no · Click “Delete account” in .+\. Say confirm to click it, or stop$/);
     await r.say("confirm");
     for (let i = 0; i < 3; i++) {
       r.timers.advance(1000);
