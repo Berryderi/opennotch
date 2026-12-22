@@ -49,6 +49,10 @@ function oneLine(s: string): string {
 const text = (v: unknown): string => (typeof v === "string" ? oneLine(v) : "");
 const quoted = (v: unknown): string => `“${text(v)}”`;
 
+/** "tool.argument" that is only ever text for a person to read: never a command, a path or a name. */
+const FREE_TEXT: ReadonlySet<string> = new Set([
+  "type_text.text", "set_clipboard.text", "write_note.text", "compose_email.subject", "calendar_event.title", "calendar_event.details",
+]);
 const POWER_WORDS: Readonly<Record<string, string>> = { sleep: "Put the PC to sleep", restart: "Restart the PC", shut_down: "Shut down the PC" };
 const MEDIA_WORDS: Readonly<Record<string, string>> = { play_pause: "Press play/pause", next: "Skip to the next track", previous: "Go back a track", mute: "Press mute" };
 const MEDIA_ACTION_WORDS: Readonly<Record<string, string>> = {
@@ -231,7 +235,10 @@ export function confirmText(call: ToolCall): { ok: true; text: string } | { ok: 
     for (const value of Array.isArray(arg) ? arg : [arg]) {
       if (typeof value !== "string") continue;
       // The pill makes one line with single plain spaces: anything that changes by that would run as other than shown.
-      if (CONTROL.test(value) || HIDDEN_OR_REORDERING.test(value) || value.trim() !== oneLine(value)) return { ok: false, reason: "unshowable" };
+      // Plain spaces at the ends are trimmed by what runs too; doubled ones change nothing in free text.
+      const plain = value.replace(/^ +| +$/g, "");
+      const shownAs = FREE_TEXT.has(`${call.name}.${key}`) ? plain.replace(/ {2,}/g, " ") : plain;
+      if (CONTROL.test(value) || HIDDEN_OR_REORDERING.test(value) || shownAs !== oneLine(value)) return { ok: false, reason: "unshowable" };
     }
   }
   // power asks as a plain question: "Restart the PC now? Say confirm, or no". Wi-Fi off warns that the phone drops.

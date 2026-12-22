@@ -857,6 +857,26 @@ describe("the PC agent (setting on)", () => {
     expect(r.events).toContainEqual({ level: "info", event: "voice_agent_follow_up", data: { steps: 0 } });
   });
 
+  it("after a look at the screen, a tap on the choices card still answers it, and the note comes with the answer", async () => {
+    const ASK = "Which one? 1 Calendar, 2 Mail. Say a number";
+    const look: BrainTurn = { call: { name: "look_at_screen", args: {} } };
+    const slots: RunnerSlots = { read: { tools: ["look_at_screen"], run: async () => ({ ok: true, text: "a picture", image: { mediaType: "image/jpeg", base64: "x" } }) } };
+    const r = rig({ brain: refuses, agent: { turns: [look, answer(ASK), answer("It is the calendar.")], slots } });
+    await r.start();
+    await r.say("what is on my screen");
+    await settle();
+    let result: Awaited<ReturnType<VoiceController["injectText"]>> | undefined;
+    const done = r.controller.injectText("1", `Jev asked: ${ASK}`).then((x) => (result = x));
+    await settle();
+    for (let waited = 0; result === undefined && waited < 30_000; waited += BATCH_MS) {
+      r.timers.advance(BATCH_MS);
+      await settle();
+    }
+    await done;
+    expect(result!.heard).toBe("the first one");
+    expect(result!.replies).toContain("I looked at your screen. It is the calendar.");
+  });
+
   it("the question goes away when its time is up: the next phrase takes the usual path", async () => {
     const ASK = "Which file did you mean?";
     const r = rig({ brain: refuses, agent: { turns: [answer(ASK)] } });

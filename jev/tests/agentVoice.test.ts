@@ -1163,6 +1163,18 @@ describe("a picture of the screen", () => {
     expect(r.finished.map((f) => f.text)).toEqual(["I looked at your screen. It is a calendar."]);
   });
 
+  it("is left off a question, which stays exactly as asked, and said with the answer that follows", async () => {
+    const look: Turn = { call: { name: "look_at_screen", args: {} } };
+    const ask = "Which one? 1 Calendar, 2 Mail. Say a number";
+    const r = rig([look, { text: ask }, { text: "It is the calendar." }], { slots: () => looking() });
+    r.driver.start("what is on my screen");
+    await settle();
+    expect(r.finished[0]!.text).toBe(`Jev asked: ${ask}`);
+    r.driver.start("the first one");
+    await settle();
+    expect(r.finished[1]!.text).toBe("I looked at your screen. It is the calendar.");
+  });
+
   it("is not mentioned when none was", async () => {
     const r = rig([{ text: "C: has 120 GB free." }]);
     r.driver.start("how much space is left");

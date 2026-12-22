@@ -11,13 +11,17 @@ test("confirm question -> a card with a short title; the text stays the exact fu
   assert.deepEqual(r.card, { kind: "confirm", title: "Close Calculator?", no: "no" });
 });
 
+test("\"it ran\" keeps its done card behind the note about the screen", () => {
+  assert.deepEqual(jevReply({ replies: ["I looked at your screen. Done: Open “Calculator”"] }), { text: "I looked at your screen. Opened Calculator", card: { kind: "done" } });
+});
+
 test("confirm titles for jev's other confirm lines", () => {
   assert.equal(confirmTitle("Restart the PC now? Say confirm, or no"), "Restart the PC?");
   assert.equal(confirmTitle("Run this in PowerShell: dir? Say confirm, or no"), "Run this in PowerShell?");
   assert.equal(confirmTitle("Say confirm to click it, or stop"), "Click it?");
   assert.equal(confirmTitle("Press Delete in File Explorer: this deletes what is selected. Say confirm, or stop"), "Press Delete in File Explorer?");
   assert.equal(confirmTitle("Delete to the Recycle Bin: C:\\Users\\a\\Downloads\\setup.exe. Say confirm, or no"), "Delete to the Recycle Bin?");
-  assert.equal(confirmTitle("Type “hello there” into “Notepad”. Say confirm, or no"), "Type hello there?");
+  assert.equal(confirmTitle("Type “hello there” into “Notepad”. Say confirm, or no"), "Type this?");
   assert.ok(confirmTitle(`Open “${"x".repeat(200)}”. Say confirm, or no`).length <= 48);
 });
 
