@@ -47,6 +47,10 @@ export interface BridgeDeps {
   /** VoiceController.injectText: a tapped answer from the phone (only TAP_ANSWER words reach it), used only while
    *  `expect` (the question the card showed) is still the open one. */
   injectText(text: string, expect: string): Promise<InjectResult>;
+  /** VoiceController.stopCheck: all a second (or early) spoken command can do. null: it is not a stop. */
+  stopCheck(samples: Float32Array): Promise<InjectResult | null>;
+  /** VoiceController.stopTap: the same for a tapped "stop". */
+  stopTap(): InjectResult;
   /** Errors shown to the caller never carry the user's profile path. */
   scrub(text: string): string;
   /** Test seams. */
@@ -200,7 +204,7 @@ export class Bridge {
     if (samples.length === 0) return sendJson(res, 400, { error: "the WAV has no audio" });
     if (samples.length > MAX_CLIP_SECONDS * SAMPLE_RATE) return sendJson(res, 400, { error: `longer than ${MAX_CLIP_SECONDS} s` });
     if (!this.deps.speechReady()) return sendJson(res, 503, { error: this.deps.speechWait?.() ?? "the speech model is not ready" });
-    return this.run(res, () => this.deps.inject(samples));
+    return this.run(req, res, () => this.deps.inject(samples), () => this.deps.stopCheck(samples));
   }
 
   /** {"text": "confirm" | "no" | "stop" | "1".."9", "expect": "<the question>"}: run as if that word was said, while
@@ -222,22 +226,26 @@ export class Bridge {
     if (typeof expect !== "string" || !expect.trim() || expect.length > MAX_EXPECT_CHARS) {
       return sendJson(res, 400, { error: "expect must be the question the answer is for" });
     }
-    return this.run(res, () => this.deps.injectText(text, expect));
+    return this.run(req, res, () => this.deps.injectText(text, expect), async () => (text === "stop" ? this.deps.stopTap() : null));
   }
 
-  /** One command at a time; the answer is {heard, replies, ok}. */
-  private async run(res: ServerResponse, inject: () => Promise<InjectResult>): Promise<void> {
+  /**
+   * One command at a time; the answer is {heard, replies, ok}. While one runs, or for a request the page marked
+   * "?early=1" because it has one running, only `stop` is tried: it never runs a command.
+   */
+  private async run(req: IncomingMessage, res: ServerResponse, inject: () => Promise<InjectResult>, stop: () => Promise<InjectResult | null>): Promise<void> {
+    const early = this.running || new URLSearchParams((req.url ?? "").split("?")[1]).get("early") === "1";
     // Claimed in the same turn as the caller's checks, before the first await: two requests can't both pass.
-    if (this.running) return sendJson(res, 409, { error: "another utterance is still running" });
-    this.running = true;
+    if (!early) this.running = true;
     try {
-      const result = await inject();
+      const result = early ? await stop() : await inject();
+      if (!result) return sendJson(res, 409, { error: "another utterance is still running" });
       sendJson(res, 200, { heard: result.heard, replies: result.replies.map((r) => this.deps.scrub(r)), ok: result.ok });
     } catch (err) {
       this.deps.log.error("bridge_inject_failed", { error: this.deps.scrub(String(err)) });
       sendJson(res, 200, { heard: "", replies: ["Something went wrong running that."], ok: false });
     } finally {
-      this.running = false;
+      if (!early) this.running = false;
     }
   }
 }

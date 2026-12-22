@@ -492,6 +492,8 @@ export async function startJevEngine(options: EngineOptions): Promise<JevEngine>
     speechFailed: () => speech.status().state === "failed",
     inject: (samples) => voiceForBridge().inject(samples),
     injectText: (text, expect) => voiceForBridge().injectText(text, expect),
+    stopCheck: (samples) => voiceForBridge().stopCheck(samples),
+    stopTap: () => voiceForBridge().stopTap(),
     scrub: (text) => scrubError(text, "", profileDir),
   });
   await bridge.start();

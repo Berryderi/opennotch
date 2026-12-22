@@ -11,6 +11,7 @@ import { Button, Stage } from "@/components/ui";
 import { DESK_CODE_HEADER, DeskError, createSession, devices as getDevices, jevHealth, markPlayed, nextSay, postFrame, postJev, postJevText, postReply, postReplyText, postScreens, removeAllDevices, removeDevice, status as getStatus } from "@/lib/desk/client";
 import type { DeskClip, DeskDevice, DeskStatus } from "@/lib/desk/client";
 import { JEV_WORKING_TEXT, jevFailureText, jevReply, jevStatusText, replyBody, type JevHealth, type ReplyCard } from "@/lib/desk/jev";
+import { ClipQueue } from "@/lib/desk/clipQueue";
 import { clipToWav16k } from "@/lib/desk/jevAudio";
 import { clampScreen } from "@/lib/desk/screens";
 import { newPhones } from "./deskLogic";
@@ -471,6 +472,48 @@ export default function DeskHost() {
     listenAbort.current?.abort();
     const ctrl = new AbortController();
     listenAbort.current = ctrl;
+    type Heard = DeskClip & { code: string; rowId: number };
+    // A tapped card answer (#29) goes in as the word itself; a voice clip is converted and transcribed by jev.
+    const send = async (clip: Heard, early: boolean) =>
+      clip.text !== undefined ? postJevText(clip.text, clip.expect ?? "", early) : postJev(await clipToWav16k(clip.blob), early);
+    const queue = new ClipQueue<Heard, Awaited<ReturnType<typeof send>>>({
+      run: async (clip) => {
+        // First answer right away, so the phone says something while jev works (the result follows with the same x-say-id).
+        try {
+          await postReplyText(clip.code, JEV_WORKING_TEXT, clip.id);
+        } catch (err) {
+          console.warn(JSON.stringify({ event: "desk.jev_ack_failed", error: message(err) }));
+        }
+        return send(clip, false);
+      },
+      early: (clip) => send(clip, true),
+      isBusy: (err) => err instanceof DeskError && err.status === 409,
+      done: async (clip, outcome) => {
+        let text: string;
+        let card: ReplyCard | undefined;
+        let error: string | undefined;
+        if (outcome.dropped) {
+          text = outcome.dropped === "stopped" ? "Stopped" : "Skipped: too many commands were waiting.";
+        } else if (outcome.error !== undefined) {
+          error = message(outcome.error);
+          setAudioError(error);
+          text = jevFailureText(outcome.error instanceof DeskError ? outcome.error.status : undefined, error);
+        } else {
+          ({ text, card } = jevReply(outcome.answer ?? null));
+          setAudioError(null);
+        }
+        try {
+          const body = replyBody(text, card);
+          await postReplyText(clip.code, body.text, clip.id, body.card);
+          await markPlayed(clip.code, clip.id);
+        } catch (err) {
+          error ??= message(err);
+          setAudioError(error);
+        }
+        setClips((cs) => cs.map((r) => (r.id === clip.rowId ? { ...r, playedAt: error ? undefined : Date.now(), error } : r)));
+      },
+    });
+    ctrl.signal.addEventListener("abort", () => queue.clear());
     let after = 0;
     let forCode = codeRef.current;
     const startedAt = Date.now() - STALE_GRACE_MS; // same rule as listen(): never replay clips from before the loop
@@ -483,6 +526,7 @@ export default function DeskHost() {
       if (c !== forCode) {
         after = 0;
         forCode = c;
+        queue.clear();
       }
       let clip: DeskClip | null = null;
       try {
@@ -498,33 +542,7 @@ export default function DeskHost() {
       if (clip.at != null && clip.at < startedAt) continue;
       const row: ClipRow = { id: clip.id, type: clip.type, size: clip.blob.size, at: Date.now() };
       setClips((cs) => [row, ...cs].slice(0, CLIPS_SHOWN));
-      // First answer right away, so the phone says something while jev works (the result follows with the same x-say-id).
-      try {
-        await postReplyText(c, JEV_WORKING_TEXT, clip.id);
-      } catch (err) {
-        console.warn(JSON.stringify({ event: "desk.jev_ack_failed", error: message(err) }));
-      }
-      let text: string;
-      let card: ReplyCard | undefined;
-      let error: string | undefined;
-      try {
-        // A tapped card answer (#29) goes in as the word itself; a voice clip is converted and transcribed by jev.
-        ({ text, card } = jevReply(clip.text !== undefined ? await postJevText(clip.text, clip.expect ?? "") : await postJev(await clipToWav16k(clip.blob))));
-        setAudioError(null);
-      } catch (err) {
-        error = message(err);
-        setAudioError(error);
-        text = jevFailureText(err instanceof DeskError ? err.status : undefined, error);
-      }
-      try {
-        const body = replyBody(text, card);
-        await postReplyText(c, body.text, clip.id, body.card);
-        await markPlayed(c, clip.id);
-      } catch (err) {
-        error ??= message(err);
-        setAudioError(error);
-      }
-      setClips((cs) => cs.map((r) => (r.id === row.id ? { ...r, playedAt: error ? undefined : Date.now(), error } : r)));
+      await queue.add({ ...clip, code: c, rowId: row.id });
     }
   }, []);
 

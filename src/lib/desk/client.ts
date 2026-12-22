@@ -178,8 +178,8 @@ export async function jevHealth(): Promise<{ ok: boolean; voiceOn?: boolean; spe
 export type JevResult = { heard?: string; replies?: string[]; ok?: boolean };
 
 /** Host (jev engine): send one 16 kHz mono PCM16 WAV to jev and get what it heard and said back. */
-export async function postJev(wav: Blob): Promise<JevResult> {
-  return (await call("/api/desk/jev", null, { method: "POST", headers: { "content-type": "audio/wav" }, body: wav })).json();
+export async function postJev(wav: Blob, early = false): Promise<JevResult> {
+  return (await call(`/api/desk/jev${early ? "?early=1" : ""}`, null, { method: "POST", headers: { "content-type": "audio/wav" }, body: wav })).json();
 }
 
 /** Phone: trade the code for a pairing. The server sets the HttpOnly cookie; the body never has the token.
@@ -212,6 +212,6 @@ export async function removeAllDevices(): Promise<{ ok: true; removed: number }>
 
 /** Host (jev engine): a tapped answer from the phone ("confirm", "no", "stop", "1".."9"), run as if it was said, but
  *  only while `expect` (the card's exact question) is still the question jev has open. */
-export async function postJevText(text: string, expect: string): Promise<JevResult> {
-  return (await call("/api/desk/jev", null, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, expect }) })).json();
+export async function postJevText(text: string, expect: string, early = false): Promise<JevResult> {
+  return (await call(`/api/desk/jev${early ? "?early=1" : ""}`, null, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, expect }) })).json();
 }

@@ -1,0 +1,103 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { ClipQueue, KEEP_WAITING } from "../src/lib/desk/clipQueue.ts";
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+const BUSY = new Error("busy");
+
+/** Commands the test finishes by hand. `stops`: clips the PC would take as a stop when asked early. */
+function rig(stops = ["stop"]) {
+  const log = [];
+  const running = new Map();
+  const queue = new ClipQueue({
+    run: (clip) => new Promise((resolve, reject) => (log.push(`run ${clip}`), running.set(clip, { resolve, reject }))),
+    early: async (clip) => {
+      log.push(`early ${clip}`);
+      if (stops.includes(clip)) return "Stopped";
+      throw BUSY;
+    },
+    isBusy: (err) => err === BUSY,
+    done: async (clip, outcome) => void log.push(`done ${clip} ${outcome.dropped ?? (outcome.error ? "error" : outcome.answer)}`),
+  });
+  const finish = async (clip) => {
+    running.get(clip).resolve(`ran ${clip}`);
+    await settle();
+  };
+  return { queue, log, finish, running };
+}
+
+test("commands run one after another, in the order said", async () => {
+  const r = rig();
+  await r.queue.add("a");
+  await r.queue.add("b");
+  await r.queue.add("c");
+  assert.deepEqual(r.log, ["run a", "early b", "early c"]);
+  await r.finish("a");
+  await r.finish("b");
+  await r.finish("c");
+  assert.deepEqual(r.log.slice(3), ["done a ran a", "run b", "done b ran b", "run c", "done c ran c"]);
+});
+
+test("stop is answered while a command runs, and drops what had not started", async () => {
+  const r = rig();
+  await r.queue.add("a");
+  await r.queue.add("b");
+  await r.queue.add("stop");
+  assert.deepEqual(r.log, ["run a", "early b", "early stop", "done b stopped", "done stop Stopped"]);
+  await r.finish("a");
+  assert.deepEqual(r.log.slice(5), ["done a ran a"]);
+  await r.queue.add("d");
+  assert.equal(r.log.at(-1), "run d");
+});
+
+test("with nothing running, a stop is an ordinary command", async () => {
+  const r = rig();
+  await r.queue.add("stop");
+  assert.deepEqual(r.log, ["run stop"]);
+});
+
+test("nothing starts while a clip is still being checked", async () => {
+  const log = [];
+  let finishA, answer;
+  const queue = new ClipQueue({
+    run: (clip) => new Promise((resolve) => (log.push(`run ${clip}`), (finishA = resolve))),
+    early: (clip) => (clip === "b" ? Promise.reject(BUSY) : new Promise((_resolve, reject) => (answer = reject))),
+    isBusy: () => true,
+    done: async (clip) => void log.push(`done ${clip}`),
+  });
+  await queue.add("a");
+  await queue.add("b");
+  const added = queue.add("c");
+  finishA("ok");
+  await settle();
+  assert.equal(log.filter((l) => l.startsWith("run")).length, 1);
+  answer(BUSY);
+  await added;
+  await settle();
+  assert.deepEqual(log, ["run a", "done a", "run b"]);
+});
+
+test("a failed command does not hold up the next", async () => {
+  const r = rig();
+  await r.queue.add("a");
+  await r.queue.add("b");
+  r.running.get("a").reject(new Error("off"));
+  await settle();
+  assert.deepEqual(r.log.slice(2), ["done a error", "run b"]);
+});
+
+test("only so many wait; the oldest gives way", async () => {
+  const r = rig();
+  await r.queue.add("a");
+  for (let i = 0; i <= KEEP_WAITING; i++) await r.queue.add(`w${i}`);
+  assert.equal(r.log.filter((l) => l.endsWith(" full")).join(), "done w0 full");
+});
+
+test("a new pairing code or a closed loop starts nothing that was waiting", async () => {
+  const r = rig();
+  await r.queue.add("a");
+  await r.queue.add("b");
+  r.queue.clear();
+  await r.finish("a");
+  assert.deepEqual(r.log.slice(2), ["done a ran a"]);
+});

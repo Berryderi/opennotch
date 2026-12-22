@@ -1,0 +1,84 @@
+// The PC page's turn-taking for the phone's clips (no imports, erasable TypeScript, so node --test runs it). Commands
+// run one after another. A clip that arrives while one runs is sent at once, marked early, so that "stop" never waits:
+// jev acts on it only when it is a stop, and otherwise says it is busy and the clip waits its turn.
+
+/** As many as the server keeps of a phone's clips. */
+export const KEEP_WAITING = 10;
+
+export type ClipOutcome<A> = { answer: A; error?: never; dropped?: never } | { error: unknown; answer?: never; dropped?: never } | { dropped: "stopped" | "full"; answer?: never; error?: never };
+
+export interface ClipQueuePorts<C, A> {
+  /** A command's turn. */
+  run(clip: C): Promise<A>;
+  /** Sent while another runs: resolves only when jev took it as a stop. */
+  early(clip: C): Promise<A>;
+  isBusy(err: unknown): boolean;
+  /** Tells the phone how one clip ended. */
+  done(clip: C, outcome: ClipOutcome<A>): Promise<void>;
+}
+
+export class ClipQueue<C, A> {
+  private waiting: C[] = [];
+  private running = false;
+  private checking = false;
+
+  private readonly ports: ClipQueuePorts<C, A>;
+
+  constructor(ports: ClipQueuePorts<C, A>) {
+    this.ports = ports;
+  }
+
+  /** Resolves once the clip has a place: running, waiting, or answered. Call for one clip at a time. */
+  async add(clip: C): Promise<void> {
+    if (!this.running && this.waiting.length === 0) {
+      void this.take(clip);
+      return;
+    }
+    this.checking = true;
+    let stopped: A;
+    try {
+      stopped = await this.ports.early(clip);
+    } catch (error) {
+      if (!this.ports.isBusy(error)) await this.ports.done(clip, { error });
+      else {
+        this.waiting.push(clip);
+        if (this.waiting.length > KEEP_WAITING) await this.ports.done(this.waiting.shift()!, { dropped: "full" });
+      }
+      this.checking = false;
+      this.next();
+      return;
+    }
+    // What was said before the stop and has not started is not wanted any more.
+    for (const dropped of this.waiting.splice(0)) await this.ports.done(dropped, { dropped: "stopped" });
+    await this.ports.done(clip, { answer: stopped });
+    this.checking = false;
+    this.next();
+  }
+
+  /** Forgets what waits, without answering: a new pairing code, or the page stopped listening. */
+  clear(): void {
+    this.waiting = [];
+  }
+
+  private async take(clip: C): Promise<void> {
+    this.running = true;
+    let outcome: ClipOutcome<A>;
+    try {
+      outcome = { answer: await this.ports.run(clip) };
+    } catch (error) {
+      outcome = { error };
+    }
+    try {
+      await this.ports.done(clip, outcome);
+    } finally {
+      this.running = false;
+      this.next();
+    }
+  }
+
+  private next(): void {
+    if (this.running || this.checking) return;
+    const clip = this.waiting.shift();
+    if (clip !== undefined) void this.take(clip);
+  }
+}

@@ -43,7 +43,9 @@ interface Rig {
   texts: string[];
   expects: string[];
   logged: string[];
-  state: { speechReady: boolean; voiceOn: boolean; remote: string | undefined; inject: (s: Float32Array) => Promise<InjectResult> };
+  state: { speechReady: boolean; voiceOn: boolean; remote: string | undefined; inject: (s: Float32Array) => Promise<InjectResult>; stop: InjectResult | null };
+  /** Which stop-only paths were taken, in order. */
+  stops: string[];
   call(path: string, init?: { method?: string; body?: Buffer | string; token?: string | null; type?: string | null }): Promise<{ status: number; json: any; headers: Headers }>;
 }
 
@@ -62,7 +64,9 @@ async function makeRig(over: Partial<BridgeDeps> = {}): Promise<Rig> {
   const texts: string[] = [];
   const expects: string[] = [];
   const logged: string[] = [];
+  const stops: string[] = [];
   const state: Rig["state"] = {
+    stop: null,
     speechReady: true,
     voiceOn: false,
     remote: "127.0.0.1",
@@ -77,6 +81,8 @@ async function makeRig(over: Partial<BridgeDeps> = {}): Promise<Rig> {
     inject: (samples) => state.inject(samples),
     injectText: async (text, expect) => (texts.push(text), expects.push(expect), { heard: text, replies: ["Done: Close “Calculator”"], ok: true }),
     scrub: (t) => t.replaceAll("C:\\Users\\casey", "<profile>"),
+    stopCheck: async () => (stops.push("voice"), state.stop),
+    stopTap: () => (stops.push("tap"), { heard: "stop", replies: ["Stopped"], ok: true }),
     token: () => TOKEN,
     remoteAddress: () => state.remote,
     ...over,
@@ -89,6 +95,7 @@ async function makeRig(over: Partial<BridgeDeps> = {}): Promise<Rig> {
     texts,
     expects,
     logged,
+    stops,
     state,
     async call(p, init = {}) {
       const headers: Record<string, string> = {};
@@ -285,6 +292,39 @@ describe("bridge: POST /v1/utterance", () => {
     expect((await r.call("/v1/utterance", { method: "POST", body: wav() })).json.heard).toBe("two");
   });
 
+  it("while one runs, a second request can only be a stop, and passes the same checks first", async () => {
+    const r = await makeRig();
+    let release: (v: InjectResult) => void = () => {};
+    let started = 0;
+    r.state.inject = () => new Promise<InjectResult>((resolve) => ((started += 1), (release = resolve)));
+    const first = r.call("/v1/utterance", { method: "POST", body: wav() });
+    await waitFor(() => started === 1);
+    for (const token of [null, "wrong"]) {
+      expect((await r.call("/v1/utterance", { method: "POST", body: wav(), token })).status).toBe(401);
+    }
+    r.state.remote = "192.168.1.9";
+    expect((await r.call("/v1/utterance", { method: "POST", body: wav() })).status).toBe(403);
+    r.state.remote = "127.0.0.1";
+    expect(r.stops).toEqual([]);
+    expect((await r.call("/v1/utterance", { method: "POST", body: wav() })).status).toBe(409);
+    r.state.stop = { heard: "stop", replies: ["Stopped"], ok: true };
+    expect((await r.call("/v1/utterance", { method: "POST", body: wav() })).json.replies).toEqual(["Stopped"]);
+    const tap = (text: string) => r.call("/v1/text", { method: "POST", type: "application/json", body: JSON.stringify({ text, expect: "Delete it? Say confirm, or stop" }) });
+    expect((await tap("confirm")).status).toBe(409);
+    expect((await tap("stop")).json.replies).toEqual(["Stopped"]);
+    expect(r.stops).toEqual(["voice", "voice", "tap"]);
+    expect(started).toBe(1);
+    release({ heard: "one", replies: [], ok: true });
+    expect((await first).status).toBe(200);
+  });
+
+  it("a request marked early is only ever checked for stop, never run", async () => {
+    const r = await makeRig();
+    expect((await r.call("/v1/utterance?early=1", { method: "POST", body: wav() })).status).toBe(409);
+    expect(r.injected).toEqual([]);
+    expect(r.stops).toEqual(["voice"]);
+  });
+
   it("answers 200 ok:false when inject throws, without the profile path in the reply or the log", async () => {
     const r = await makeRig();
     r.state.inject = async () => {
@@ -329,6 +369,8 @@ describe("bridge: the token file", () => {
         inject: async () => ({ heard: "", replies: [], ok: true }),
         injectText: async () => ({ heard: "", replies: [], ok: true }),
         scrub: (t) => t,
+        stopCheck: async () => null,
+        stopTap: () => ({ heard: "", replies: [], ok: true }),
       });
       await bridge.start();
       tokens.push((JSON.parse(readFileSync(path.join(dir, BRIDGE_FILE), "utf8")) as { token: string }).token);
@@ -345,7 +387,7 @@ describe("bridge: the token file", () => {
   it("leaves no file when the port is taken", async () => {
     const first = await makeRig();
     const dir = mkdtempSync(path.join(os.tmpdir(), "jev-bridge-"));
-    const second = new Bridge({ log: quietLog, dir, port: first.bridge.port, voiceOn: () => false, speechReady: () => true, inject: async () => ({ heard: "", replies: [], ok: true }), injectText: async () => ({ heard: "", replies: [], ok: true }), scrub: (t) => t });
+    const second = new Bridge({ log: quietLog, dir, port: first.bridge.port, voiceOn: () => false, speechReady: () => true, inject: async () => ({ heard: "", replies: [], ok: true }), injectText: async () => ({ heard: "", replies: [], ok: true }), scrub: (t) => t, stopCheck: async () => null, stopTap: () => ({ heard: "", replies: [], ok: true }) });
     await expect(second.start()).rejects.toThrow();
     expect(existsSync(path.join(dir, BRIDGE_FILE))).toBe(false);
     rmSync(dir, { recursive: true, force: true });

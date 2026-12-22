@@ -1581,6 +1581,118 @@ describe("inject: a command that arrives as audio from outside (the OpenNotch br
     expect(result?.ok).toBe(true);
   });
 
+  describe("stop from the phone while a command runs, and a run that breaks", () => {
+    /** The AI never answers: the command stays in flight until something ends it. */
+    const slowRig = () => rig({ brain: { status: { ok: true } as BrainStatus, answer: new Promise(() => {}) as never } });
+    type R = ReturnType<typeof rig>;
+    async function tick(r: R, times = 3): Promise<void> {
+      for (let i = 0; i < times; i++) {
+        await settle();
+        r.timers.advance(BATCH_MS);
+      }
+      await settle();
+    }
+    async function startSlow(r: R) {
+      r.transcripts.push("frobnicate the quux");
+      const box: { result?: Awaited<ReturnType<VoiceController["inject"]>> } = {};
+      void r.controller.inject(AUDIO).then((x) => (box.result = x));
+      await tick(r);
+      expect(box.result).toBeUndefined();
+      return box;
+    }
+
+    for (const phrase of ["stop", "Stop.", "cancel", "never mind"]) {
+      it(`"${phrase}" ends it before it would have ended by itself`, async () => {
+        const r = slowRig();
+        const first = await startSlow(r);
+        r.transcripts.push(phrase);
+        expect(await r.controller.stopCheck(AUDIO)).toMatchObject({ ok: true, replies: ["Stopped"] });
+        await tick(r);
+        expect(first.result).toMatchObject({ ok: false });
+        expect(first.result!.replies).toContain("Stopped");
+      });
+    }
+
+    it("a tapped stop needs no transcription", async () => {
+      const r = slowRig();
+      const first = await startSlow(r);
+      expect(r.controller.stopTap()).toMatchObject({ ok: true, replies: ["Stopped"] });
+      await tick(r);
+      expect(first.result).toMatchObject({ ok: false });
+    });
+
+    it("anything but a whole stop phrase leaves it running", async () => {
+      const r = slowRig();
+      const first = await startSlow(r);
+      for (const phrase of ["open chrome", "stop the music", "don't stop", ""]) {
+        r.transcripts.push(phrase);
+        expect(await r.controller.stopCheck(AUDIO), phrase).toBeNull();
+      }
+      await tick(r);
+      expect(first.result).toBeUndefined();
+    });
+
+    it("a clip too long to be a stop is not even transcribed", async () => {
+      const r = slowRig();
+      await startSlow(r);
+      r.transcripts.push("stop");
+      expect(await r.controller.stopCheck(new Float32Array(4 * SAMPLE_RATE))).toBeNull();
+      expect(r.transcripts).toEqual(["stop"]);
+    });
+
+    it("checks one clip at a time", async () => {
+      const r = slowRig();
+      await startSlow(r);
+      let say: (words: string) => void = () => {};
+      r.transcripts.push(new Promise<string>((resolve) => (say = resolve)) as never, "stop");
+      const one = r.controller.stopCheck(AUDIO);
+      expect(await r.controller.stopCheck(AUDIO)).toBeNull();
+      expect(r.transcripts).toEqual(["stop"]);
+      say("hello");
+      expect(await one).toBeNull();
+    });
+
+    it("a stop sent during one command never ends the next", async () => {
+      const r = slowRig();
+      await startSlow(r);
+      let say: (words: string) => void = () => {};
+      r.transcripts.push(new Promise<string>((resolve) => (say = resolve)) as never);
+      const late = r.controller.stopCheck(AUDIO);
+      r.controller.stopTap(); // the first one ends some other way
+      await tick(r);
+      const second = await startSlow(r);
+      say("stop");
+      expect(await late).toMatchObject({ replies: ["That had already finished."] });
+      await tick(r);
+      expect(second.result).toBeUndefined();
+    });
+
+    it("with nothing running it does no harm", async () => {
+      const r = rig();
+      await r.start();
+      r.transcripts.push("stop");
+      expect(await r.controller.stopCheck(AUDIO)).toMatchObject({ ok: true });
+      expect(r.controller.stopTap()).toMatchObject({ ok: true });
+      expect(r.controller.on).toBe(true);
+      expect(r.opened).toEqual([]);
+    });
+
+    const breaks: [string, (r: R) => void, string][] = [
+      ["the helper exits", (r) => r.procs[0]!.exit(1), "The control helper stopped, so that didn't finish. Try it again."],
+      ["the PC locks", (r) => r.controller.locked(), "The PC locked, so I stopped. Unlock it and try again."],
+    ];
+    for (const [what, breakIt, told] of breaks) {
+      it(`when ${what} mid-command the phone hears that it failed, and why`, async () => {
+        const r = slowRig();
+        const first = await startSlow(r);
+        breakIt(r);
+        await tick(r);
+        expect(first.result).toMatchObject({ ok: false });
+        expect(first.result!.replies).toContain(told);
+      });
+    }
+  });
+
   it("is not taken when the launcher bar is showing, or the wake word is missing (the microphone's own rules)", async () => {
     const barred = rig({ barVisible: () => true });
     expect(await inject(barred, "open chrome")).toMatchObject({ ok: false, replies: ["That wasn't taken as a command."] });
