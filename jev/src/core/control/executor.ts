@@ -826,7 +826,7 @@ export class Executor {
 
   /** Enter, Space and Delete can press or remove what has the keyboard: asked about by name (askText.ts). */
   private async askAboutKey(s: Session, win: WindowInfo | null, keys: KeyChord, source: RunOptions["source"]): Promise<void> {
-    if (keys !== "enter" && keys !== "ctrl+enter" && keys !== "space" && keys !== "delete") return;
+    if (keys !== "enter" && keys !== "space" && keys !== "delete") return;
     const focus = await this.call(s, () => this.ports.helper.focused());
     const ask = keyAsk(keys, focus, win, source === "grammar");
     if (ask === null) return;

@@ -1819,7 +1819,7 @@ describe("clicks in a terminal (follow-up 2, item 4)", () => {
 });
 
 describe("no risky thing is pressed without a question that names it", () => {
-  const focus = (name: string): FocusReply => ({ ok: true, name, cut: false, editable: false, page: false });
+  const focus = (name: string, editable = false): FocusReply => ({ ok: true, name, cut: false, editable, page: false });
   const question = (r: ReturnType<typeof rig>) => r.said.find((x) => x.tone === "warn")?.text ?? "";
 
   it("a risky click is asked about by name and app, and waits long enough to be read on a phone", async () => {
@@ -1924,7 +1924,7 @@ describe("no risky thing is pressed without a question that names it", () => {
     r.exec.cancel("voice");
     await asked.promise;
     const typing = rig();
-    typing.helper.focusReply = { ...focus("Body"), editable: true };
+    typing.helper.focusReply = focus("Body", true);
     expect(await typing.start([{ op: "press", keys: "delete" }], "agent").promise).toEqual({ ok: true });
   });
 });

@@ -39,7 +39,7 @@ describe("a click question", () => {
     for (const name of [LONG, "\u{1F5D1}".repeat(80), `${"Read all of the terms before going on. ".repeat(3)}Then check out`]) {
       const asks = [
         clickAsk(name, store, { nameCut: true, unread: true }),
-        keyAsk("ctrl+enter", focus(name, { cut: true }), store, true)!,
+        keyAsk("enter", focus(name, { cut: true }), store, true)!,
         keyAsk("delete", focus(name, { cut: true }), store, true)!,
       ];
       for (const ask of asks) {
@@ -64,7 +64,7 @@ describe("a click question", () => {
 
 describe("the question before a key", () => {
   it("Space and Enter on something risky or cut ask and name it, in any app", () => {
-    for (const keys of ["enter", "ctrl+enter", "space"] as const) {
+    for (const keys of ["enter", "space"] as const) {
       expect(keyAsk(keys, focus("Delete account"), win("chrome"), true), keys).toContain("on “Delete account” in Chrome");
     }
     expect(keyAsk("space", focus("Pay now"), win("notepad"), true)).toBe("Press Space on “Pay now” in notepad. Say confirm, or stop");
@@ -95,7 +95,7 @@ describe("the question before a key", () => {
 
   it("with a whole page in a browser, a plan's or the agent's key asks and the owner's own goes ahead", () => {
     const page = focus("A page", { page: true });
-    for (const keys of ["enter", "ctrl+enter", "space"] as const) {
+    for (const keys of ["enter", "space"] as const) {
       expect(keyAsk(keys, page, win("chrome"), false), keys).toContain("no readable name in Chrome");
       expect(keyAsk(keys, page, win("chrome"), true), keys).toBeNull();
     }

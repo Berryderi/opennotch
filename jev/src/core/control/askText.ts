@@ -12,7 +12,7 @@ export const MAX_ASK_NAME = 60;
 
 const CLICK_TAIL = ". Say confirm to click it, or stop";
 const KEY_TAIL = ". Say confirm, or stop";
-const KEY_NAMES: Partial<Record<KeyChord, string>> = { enter: "Enter", "ctrl+enter": "Ctrl+Enter", space: "Space", delete: "Delete" };
+const KEY_NAMES: Partial<Record<KeyChord, string>> = { enter: "Enter", space: "Space", delete: "Delete" };
 
 /** `cut`: the name was shortened, here or already by the helper. A risky word left out of what shows is named. */
 function shownName(name: string, alreadyCut: boolean, max: number): { quoted: string; cut: boolean } {
