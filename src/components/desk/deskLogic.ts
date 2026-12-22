@@ -1,7 +1,15 @@
-// Pure helpers for the /desk phone page. Server data is untrusted: every read tolerates junk.
+// Helpers for the Desk pages. Server data is untrusted: every read tolerates junk.
 import type { DeskStatus } from "@/lib/desk/client";
 
 export const CODE_LEN = 6;
+export const CAPTURE_GRACE_MS = 15_000;
+
+/** A brief disconnect keeps an existing stream alive. Before the first phone there's nothing to keep. */
+export function captureDecision(phoneOnline: boolean | null, sincePhoneMs: number | null, stopped: boolean): "stream" | "pause" | "keep" {
+  if (stopped || phoneOnline == null) return "keep";
+  if (phoneOnline) return "stream";
+  return sincePhoneMs === null || sincePhoneMs >= CAPTURE_GRACE_MS ? "pause" : "keep";
+}
 export const FRESH_MS = 5000; // a frame older than this means the live view is stale
 export const MAX_CLIP_MS = 60_000; // ~250 KB of opus: far under the 3 MB limit
 export const MIN_CLIP_MS = 350; // shorter than this is a slip of the thumb, not speech

@@ -39,6 +39,17 @@ assert(none.status === 204 && waited >= 4500 && waited < 7000, `no newer frame -
 assert((await req("/api/desk/frame", { code, method: "POST", headers: { "content-type": "image/jpeg" }, body: jpeg(600 * 1024 + 1) })).status === 413, "frame over 600 KB -> 413");
 assert((await req("/api/desk/frame", { code, method: "POST", headers: { "content-type": "image/png" }, body: jpeg(10) })).status === 415, "frame that is not image/jpeg -> 415");
 
+// Desktop capture may have paused immediately after the cached frame.
+const screens = [{ label: "Monitor 1", width: 1920, height: 1080 }];
+await req("/api/desk/screens", { code, method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ screens }) });
+const joining = req("/api/desk/frame?after=0", { code });
+const watching = req(`/api/desk/frame?after=${seq}`, { code });
+await new Promise((r) => setTimeout(r, 300));
+const resumed = await req("/api/desk/frame", { code, method: "POST", headers: { "content-type": "image/jpeg" }, body: jpeg(1000) });
+const nextSeq = String((await resumed.json()).seq);
+assert((await joining).headers.get("x-seq") === nextSeq, "new phone skips the cached desktop frame");
+assert((await watching).headers.get("x-seq") === nextSeq, "existing long-poll receives the same fresh frame");
+
 // Say: a waiting host gets the phone's clip with its original type; played -> status.
 const hostWait = req("/api/desk/say?after=0", { code });
 await new Promise((r) => setTimeout(r, 300));

@@ -14,7 +14,7 @@ import { JEV_WORKING_TEXT, jevFailureText, jevReply, jevStatusText, replyBody, t
 import { ClipQueue, NOT_SENT } from "@/lib/desk/clipQueue";
 import { clipToWav16k } from "@/lib/desk/jevAudio";
 import { clampScreen } from "@/lib/desk/screens";
-import { newPhones } from "./deskLogic";
+import { captureDecision, newPhones } from "./deskLogic";
 import { captureAppScreen, desktopApi, type DesktopApi } from "./desktopCapture";
 import { ClaudeKeyRow } from "./ClaudeKeyRow";
 import { autoOutput, parseHostParams, parsePredelay, playsAudio, showsScreen } from "./hostParams";
@@ -69,7 +69,7 @@ const REPLY_TEXT: Record<ReplyView["state"], string> = {
   error: "The reply could not be sent",
 };
 
-type Share = "off" | "starting" | "on" | "stopped";
+type Share = "ready" | "off" | "starting" | "on" | "stopped";
 type ClipRow = { id: number; type: string; size: number; at: number; playedAt?: number; error?: string; reply?: ReplyOutcome };
 type Output = { id: string; label: string };
 type SinkAudio = HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> };
@@ -112,6 +112,13 @@ function beepWav(): Blob {
   return new Blob([buf], { type: "audio/wav" });
 }
 
+async function listScreens(app: DesktopApi, code: string) {
+  const list = await app.screens();
+  if (!list.length) throw new Error("The app found no monitors.");
+  await postScreens(code, list.map(({ label, width, height }) => ({ label, width, height })));
+  return list;
+}
+
 export default function DeskHost() {
   const [code, setCode] = useState<string | null>(null);
   // The code to type on the next phone. It changes after each pairing, while this page keeps its own `code`.
@@ -142,10 +149,10 @@ export default function DeskHost() {
   const sharingRef = useRef(false);
   // Each stream gets a turn: an older stream's frame loop and 'ended' event then do nothing (switching monitors).
   const genRef = useRef(0);
-  // Desktop app: the monitor streamed now, the one the phone wants, and whether a switch is under way.
-  const screenRef = useRef(0);
-  const wantRef = useRef(0);
-  const switchingRef = useRef(false);
+  // The request itself identifies a switch: even a pause and resume on the same monitor invalidates it.
+  const targetRef = useRef<{ index: number } | null>(null);
+  const stoppedRef = useRef(false);
+  const lastPhoneRef = useRef<number | null>(null);
   const autoStarted = useRef(false);
   const [monitor, setMonitor] = useState<{ index: number; count: number } | null>(null);
   const listenAbort = useRef<AbortController | null>(null);
@@ -181,17 +188,38 @@ export default function DeskHost() {
 
   // ?engine=jev: the PC runs jev-launcher instead of Mac + VoiceOS. Clips go to jev's bridge, not to a speaker.
   const jev = searchParams.get("engine") === "jev";
+  const releaseScreen = useCallback((state: "ready" | "stopped") => {
+    targetRef.current = null;
+    genRef.current++;
+    sharingRef.current = false;
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+    frameTimes.current = [];
+    setShare(state);
+    setFps(0);
+  }, []);
+
+  function stopSharing() {
+    stoppedRef.current = true;
+    releaseScreen("stopped");
+  }
+
   const newSession = useCallback(async () => {
     setCodeError(null);
     try {
       const { code: c } = await createSession(jev ? "jev" : undefined);
+      if (desktopApi() && showsScreen(host.role)) {
+        lastPhoneRef.current = null;
+        if (!stoppedRef.current) releaseScreen("ready");
+      }
       codeRef.current = c;
       setCode(c);
       setServerPhoneUrl(await getConfig(c));
     } catch (err) {
       setCodeError(message(err));
     }
-  }, [jev]);
+  }, [jev, host.role, releaseScreen]);
 
   // One session per page load (the ref keeps React's dev double-mount from making two). A bad ?join= creates nothing.
   useEffect(() => {
@@ -211,26 +239,6 @@ export default function DeskHost() {
     }
     setTypedPhoneUrl(window.localStorage.getItem(PHONE_URL_KEY) ?? "");
   }, [newSession, host.join, host.joinError]);
-
-  // Status dots + server fps, and a re-render for the "x s ago" labels. A 401 means the code has no session.
-  useEffect(() => {
-    if (!code) return;
-    const timer = setInterval(() => {
-      getStatus(code).then(
-        (s) => {
-          setStat(s);
-          setRotated(s.pairCode ? { session: code, pairCode: s.pairCode } : null);
-          setWrongCode(false);
-        },
-        (err: unknown) => {
-          setStat(null);
-          setWrongCode(err instanceof DeskError && err.status === 401);
-        },
-      );
-      tick((n) => n + 1);
-    }, STATUS_EVERY_MS);
-    return () => clearInterval(timer);
-  }, [code]);
 
   // jev engine: "jev ready" comes from the bridge's /v1/health, through the server (the token never gets here).
   useEffect(() => {
@@ -570,6 +578,8 @@ export default function DeskHost() {
       noiseRef.current?.pause();
       if (noiseUrlRef.current) URL.revokeObjectURL(noiseUrlRef.current);
       void audioCtxRef.current?.close().catch(() => undefined);
+      targetRef.current = null;
+      genRef.current++;
       sharingRef.current = false;
       streamRef.current?.getTracks().forEach((t) => t.stop());
     },
@@ -699,7 +709,9 @@ export default function DeskHost() {
         let jpeg = await encode(FRAME_WIDTH, JPEG_QUALITY);
         if (jpeg && jpeg.size > SHRINK_ABOVE_BYTES) jpeg = await encode(FRAME_WIDTH_SMALL, JPEG_QUALITY_SMALL); // busy screen: downscale
         if (!jpeg || jpeg.size > MAX_FRAME_BYTES) throw new Error("A frame is too large to send");
+        if (genRef.current !== gen) break;
         await postFrame(c, jpeg); // the next frame waits for this upload
+        if (genRef.current !== gen) break;
         const now = Date.now();
         frameTimes.current = [...frameTimes.current.filter((t) => now - t < FPS_WINDOW_MS), now];
         const ft = frameTimes.current; // frames per second between the first and last upload in the window
@@ -716,62 +728,63 @@ export default function DeskHost() {
     }
     // The track can end without an 'ended' event (stopped from code): show it as stopped either way.
     if (track.readyState !== "live" && sharingRef.current && genRef.current === gen) {
-      sharingRef.current = false;
-      setShare("stopped");
-      setFps(0);
+      stoppedRef.current = true;
+      releaseScreen("stopped");
     }
-  }, []);
+  }, [releaseScreen]);
 
   // A new stream (from the picker or the app): preview it and send its frames.
   const showStream = useCallback(
     async (stream: MediaStream) => {
       const gen = ++genRef.current;
-      streamRef.current = stream;
-      const [track] = stream.getVideoTracks();
-      track.addEventListener("ended", () => {
-        if (genRef.current !== gen) return;
-        sharingRef.current = false;
-        streamRef.current = null;
-        setShare("stopped");
-        setFps(0);
-      });
       const video = videoRef.current;
-      if (!video) return;
+      const [track] = stream.getVideoTracks();
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      streamRef.current = stream;
+      const ended = () => {
+        if (genRef.current !== gen) return;
+        stoppedRef.current = true;
+        releaseScreen("stopped");
+      };
+      if (!video || !track || track.readyState !== "live") return ended();
+      track.addEventListener("ended", ended);
       video.srcObject = stream;
       await video.play().catch(() => undefined);
+      if (genRef.current !== gen) return;
+      if (track.readyState !== "live") return ended();
       sharingRef.current = true;
       setShare("on");
       void frameLoop(video, track, gen);
     },
-    [frameLoop],
+    [frameLoop, releaseScreen],
   );
 
-  // Desktop app: list the monitors (they may have changed), tell the server, stream monitor `want` without the picker.
-  // The old stream stops only once the new one runs, so the phone never sees a gap. A choice made meanwhile is next.
   const shareAppScreen = useCallback(
-    async (app: DesktopApi, want: number) => {
-      if (switchingRef.current) return;
-      switchingRef.current = true;
+    async (app: DesktopApi, code: string, index: number) => {
+      const target = { index };
+      targetRef.current = target;
       try {
-        const list = await app.screens();
-        if (!list.length) throw new Error("The app found no monitors.");
-        const index = clampScreen(want, list.length);
-        const c = codeRef.current;
-        if (c) await postScreens(c, list.map(({ label, width, height }) => ({ label, width, height }))).catch(() => undefined);
-        const stream = await captureAppScreen(list[index].id, MAX_FPS);
-        const old = streamRef.current;
-        screenRef.current = index;
-        setMonitor({ index, count: list.length });
-        await showStream(stream);
-        old?.getTracks().forEach((t) => t.stop());
+        const list = await listScreens(app, code);
+        if (targetRef.current !== target) return;
+        const selected = clampScreen(index, list.length);
+        const stream = await captureAppScreen(list[selected].id, MAX_FPS);
+        if (targetRef.current !== target) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        target.index = selected;
+        setMonitor({ index: selected, count: list.length });
         setShareError(null);
+        await showStream(stream);
       } catch (err) {
-        setShare((s) => (s === "on" ? s : "off"));
+        if (targetRef.current !== target) return;
+        targetRef.current = null;
+        if (!streamRef.current) {
+          stoppedRef.current = true;
+          setShare("off");
+        }
         setShareError(message(err));
-      } finally {
-        switchingRef.current = false;
       }
-      if (sharingRef.current && wantRef.current !== screenRef.current) void shareAppScreen(app, wantRef.current);
     },
     [showStream],
   );
@@ -780,8 +793,8 @@ export default function DeskHost() {
     setShareError(null);
     const app = desktopApi();
     if (app) {
-      setShare("starting");
-      void shareAppScreen(app, wantRef.current);
+      stoppedRef.current = false;
+      setShare("ready");
       return;
     }
     if (!navigator.mediaDevices?.getDisplayMedia) {
@@ -799,24 +812,60 @@ export default function DeskHost() {
     );
   }
 
-  // Desktop app: the phone picked another monitor (status.screen): stream that one.
-  const wantScreen = stat?.screen;
+  // The phone needs the monitor buttons before it can ask for its first frame.
   useEffect(() => {
     const app = desktopApi();
-    if (wantScreen === undefined) return;
-    wantRef.current = wantScreen;
-    if (!app || share !== "on" || wantScreen === screenRef.current) return;
-    void shareAppScreen(app, wantScreen);
-  }, [wantScreen, share, shareAppScreen]);
+    if (!app || !code || !showsScreen(host.role)) return;
+    let active = true;
+    void listScreens(app, code).catch((err) => {
+      if (active) setShareError(message(err));
+    });
+    return () => { active = false; };
+  }, [code, host.role]);
 
-  function stopSharing() {
-    sharingRef.current = false;
-    streamRef.current?.getTracks().forEach((t) => t.stop());
-    streamRef.current = null;
-    if (videoRef.current) videoRef.current.srcObject = null;
-    setShare("stopped");
-    setFps(0);
-  }
+  // Status dots + server fps, and a re-render for the "x s ago" labels. A 401 means the code has no session.
+  useEffect(() => {
+    if (!code) return;
+    const app = showsScreen(host.role) ? desktopApi() : null;
+    let active = true;
+    let poll = 0;
+    let applied = 0;
+    const timer = setInterval(() => {
+      const id = ++poll;
+      getStatus(code).then(
+        (s) => {
+          if (!active || codeRef.current !== code || id < applied) return;
+          applied = id;
+          if (app) {
+            const now = Date.now();
+            const elapsed = lastPhoneRef.current === null ? null : now - lastPhoneRef.current;
+            const decision = captureDecision(s.phoneOnline, elapsed, stoppedRef.current);
+            if (decision === "stream") {
+              lastPhoneRef.current = now;
+              const index = s.screen ?? 0;
+              if (index !== targetRef.current?.index) void shareAppScreen(app, code, index);
+            } else if (decision === "pause" && (targetRef.current || streamRef.current)) {
+              releaseScreen("ready");
+            }
+          }
+          setStat(s);
+          setRotated(s.pairCode ? { session: code, pairCode: s.pairCode } : null);
+          setWrongCode(false);
+        },
+        (err: unknown) => {
+          if (!active || codeRef.current !== code || id < applied) return;
+          applied = id;
+          setStat(null);
+          setWrongCode(err instanceof DeskError && err.status === 401);
+        },
+      );
+      tick((n) => n + 1);
+    }, STATUS_EVERY_MS);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [code, host.role, releaseScreen, shareAppScreen]);
 
   function savePhoneUrl(value: string) {
     setTypedPhoneUrl(value);
@@ -885,7 +934,7 @@ export default function DeskHost() {
               <li data-on={share === "on"}>
                 <span className="desk-dot" aria-hidden="true" />
                 <span className="desk-share__state" data-state={share}>
-                  {share === "on" ? `Screen: shared${monitor && monitor.count > 1 ? ` · monitor ${monitor.index + 1} of ${monitor.count}` : ""} · ${Math.round(fps)} fps` : share === "starting" ? "Screen: pick the screen to share" : share === "stopped" ? "Screen: sharing stopped" : "Screen: not shared"}
+                  {share === "on" ? `Screen: shared${monitor && monitor.count > 1 ? ` · monitor ${monitor.index + 1} of ${monitor.count}` : ""} · ${Math.round(fps)} fps` : share === "ready" ? "Screen: ready, shared when a phone connects" : share === "starting" ? "Screen: pick the screen to share" : share === "stopped" ? "Screen: sharing stopped" : "Screen: not shared"}
                 </span>
                 {share === "stopped" || share === "off" ? (
                   <Button variant="secondary" onClick={startSharing}>{share === "stopped" ? "Share again" : "Start sharing the screen"}</Button>
@@ -956,7 +1005,7 @@ export default function DeskHost() {
                   <input value={typedPhoneUrl} onChange={(e) => savePhoneUrl(e.target.value.trim())} placeholder="https://your-tunnel-url" spellCheck={false} inputMode="url" />
                 </label>
               )}
-              {screenRole && share === "on" ? <Button variant="ghost" onClick={stopSharing}>Stop sharing</Button> : null}
+              {screenRole && (share === "on" || share === "ready") ? <Button variant="ghost" onClick={stopSharing}>Stop sharing</Button> : null}
             </div>
 
             <div className="desk-details__group">

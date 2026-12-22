@@ -1,6 +1,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cleanCode, fmtTimer, fpsFrom, level, linkState, macHeard, NEW_PHONE_MS, newPhones, pickMime } from "../src/components/desk/deskLogic.ts";
+import { captureDecision, cleanCode, fmtTimer, fpsFrom, level, linkState, macHeard, NEW_PHONE_MS, newPhones, pickMime } from "../src/components/desk/deskLogic.ts";
+
+test("desktop waits at startup and resumes on the first connected poll", () => {
+  assert.equal(captureDecision(false, null, false), "pause");
+  assert.equal(captureDecision(true, null, false), "stream");
+  assert.equal(captureDecision(true, 60_000, false), "stream");
+});
+test("desktop gives the phone 15 seconds to reconnect", () => {
+  assert.equal(captureDecision(false, 14_999, false), "keep");
+  assert.equal(captureDecision(false, 15_000, false), "pause");
+});
+test("unknown status and an owner stop leave capture alone", () => {
+  assert.equal(captureDecision(null, 30_000, false), "keep");
+  assert.equal(captureDecision(null, null, false), "keep");
+  assert.equal(captureDecision(true, 0, true), "keep");
+  assert.equal(captureDecision(false, 30_000, true), "keep");
+});
 
 test("pairing code keeps only 6 digits", () => {
   assert.equal(cleanCode("123 456"), "123456");

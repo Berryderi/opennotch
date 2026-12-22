@@ -23,7 +23,9 @@ export async function GET(request: Request) {
   const auth = requireAuth(request);
   if (auth instanceof Response) return auth;
   seen("phone");
-  const after = afterParam(request);
+  const requested = afterParam(request);
+  // A desktop may have paused just after its last upload. Snapshot once so the next upload wakes this poll.
+  const after = requested === 0 && desk.screens.length ? desk.frame?.seq ?? 0 : requested;
   const frame = await waitFor(desk.frameWaiters, () => frameAfter(after), FRAME_WAIT_MS, "phone", request.signal, auth.allowed, auth.device?.id ?? null);
   if (!auth.allowed()) return auth.gone(); // removed on the PC while waiting: refused at once
   if (!frame) return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
