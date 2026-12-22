@@ -15,7 +15,7 @@ import { ClipQueue, NOT_SENT } from "@/lib/desk/clipQueue";
 import { followLate } from "@/lib/desk/lateAnswer";
 import { clipToWav16k } from "@/lib/desk/jevAudio";
 import { clampScreen } from "@/lib/desk/screens";
-import { captureDecision, newPhones, nextReminder } from "./deskLogic";
+import { captureDecision, newPhones, nextReminder, rememberedNumber } from "./deskLogic";
 import { captureAppScreen, desktopApi, type DesktopApi } from "./desktopCapture";
 import { ClaudeKeyRow } from "./ClaudeKeyRow";
 import { autoOutput, parseHostParams, parsePredelay, playsAudio, showsScreen } from "./hostParams";
@@ -48,19 +48,7 @@ const DROPPED_TEXT = {
 } as const;
 const STOP_EXPECT = "stop"; // a tapped "stop" answers no particular question, but the route wants one named
 /** The last due reminder posted to the phone (or cleared by a removal), so a reload of this page does not post it again. */
-const POSTED_KEY = "opennotch-posted-reminder";
-const postedReminder = (): number => {
-  try {
-    return Number(localStorage.getItem(POSTED_KEY)) || 0;
-  } catch {
-    return 0; // storage off: the phone drops repeats
-  }
-};
-const keepPostedReminder = (at: number) => {
-  try {
-    localStorage.setItem(POSTED_KEY, String(at));
-  } catch {}
-};
+const postedReminder = rememberedNumber("opennotch-posted-reminder", () => localStorage);
 // "both" keeps the original subtitle word for word.
 const ROLE_SUBTITLE: Record<HostRole, string> = {
   both: "Keep this tab open on the Mac. It shares the screen and plays the phone's voice for VoiceOS.",
@@ -295,10 +283,10 @@ export default function DeskHost() {
       if (sending) return;
       sending = true;
       try {
-        let next = nextReminder(kept, postedReminder());
+        let next = nextReminder(kept, postedReminder.get());
         while (!stop && next && phoneOnlineRef.current && codeRef.current) {
           await postReminder(codeRef.current, next.text, next.at);
-          keepPostedReminder(next.at);
+          postedReminder.set(next.at);
           next = nextReminder(kept, next.at);
         }
       } catch (err) {
@@ -1078,7 +1066,7 @@ export default function DeskHost() {
         <PairedPhones
           onRemoved={() => {
             dropCommandsRef.current();
-            keepPostedReminder(Date.now()); // what came due before now is not for a phone paired later
+            postedReminder.set(Date.now()); // what came due before now is not for a phone paired later
           }}
         />
 

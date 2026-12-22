@@ -95,12 +95,42 @@ export function silentWav(samples = 800, rate = 8000): Uint8Array {
 export const isOurReply = (sayId: number | null, sent: ReadonlySet<number>): boolean => sayId !== null && sent.has(sayId);
 
 /** What the phone's foot shows: the latest answer, a question's card with its own words, and a due reminder. */
-export type Shown = { caption: string | null; card: { id: number; card: ReplyCard; text: string } | null; reminder: string | null };
+export type Shown = { caption: string | null; card: { id: number; card: ReplyCard; text: string } | null; reminder: Reminder | null };
+/** `sentBefore`: the newest clip sent when it arrived. `over`: to be removed once it has been said. */
+export type Reminder = { id: number; text: string; sentBefore: number; saying: boolean; over: boolean };
+/** A reminder line is removed after this long at the latest. */
+export const REMINDER_SHOWN_MS = 10 * 60_000;
+
+/** Its time is up: gone, but never while it is being said. */
+export const endReminder = (r: Reminder | null): Reminder | null => (r?.saying ? { ...r, over: true } : null);
+/** Reminder `id` has been said (or will not be). */
+export const reminderSaid = (r: Reminder | null, id: number): Reminder | null => (r?.id !== id ? r : r.over ? null : { ...r, saying: false });
 
 /** A reminder has its own line: nothing that arrives may change the words under a card's buttons. */
-export function showReply(shown: Shown, reply: { id: number; text: string; card?: ReplyCard; reminder?: number }): Shown {
-  if (reply.reminder !== undefined) return { ...shown, reminder: reply.text };
-  return { ...shown, caption: reply.text, card: reply.card ? { id: reply.id, card: reply.card, text: reply.text } : null };
+export function showReply(shown: Shown, reply: { id: number; sayId?: number | null; text: string; card?: ReplyCard; reminder?: number }, newestSent = 0): Shown {
+  if (reply.reminder !== undefined) return { ...shown, reminder: { id: reply.id, text: reply.text, sentBefore: newestSent, saying: true, over: false } };
+  const newer = shown.reminder !== null && (reply.sayId ?? 0) > shown.reminder.sentBefore;
+  return { caption: reply.text, card: reply.card ? { id: reply.id, card: reply.card, text: reply.text } : null, reminder: newer ? endReminder(shown.reminder) : shown.reminder };
+}
+
+/** A number kept across reloads, and in memory when storage is off. */
+export function rememberedNumber(key: string, storage: () => Pick<Storage, "getItem" | "setItem">) {
+  let memory = 0;
+  return {
+    get(): number {
+      try {
+        return Math.max(memory, Number(storage().getItem(key)) || 0);
+      } catch {
+        return memory;
+      }
+    },
+    set(value: number): void {
+      memory = value;
+      try {
+        storage().setItem(key, String(value));
+      } catch {}
+    },
+  };
 }
 
 /** The oldest kept reminder that is newer than the last one posted. */

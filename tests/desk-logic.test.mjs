@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { CAPTURE_RETRY_MS, captureDecision, cleanCode, fmtTimer, fpsFrom, isNewReminder, level, linkState, macHeard, NEW_PHONE_MS, newPhones, nextReminder, pickMime, showReply } from "../src/components/desk/deskLogic.ts";
+import { CAPTURE_RETRY_MS, captureDecision, cleanCode, fmtTimer, fpsFrom, isNewReminder, level, linkState, macHeard, NEW_PHONE_MS, newPhones, nextReminder, pickMime, rememberedNumber, reminderSaid, showReply } from "../src/components/desk/deskLogic.ts";
 
 test("desktop waits at startup and resumes on the first connected poll", () => {
   assert.equal(captureDecision(false, null, false), "pause");
@@ -119,9 +119,36 @@ test("a reminder has its own line: an open card and its words stay as they were"
   assert.equal(after.card, open.card);
   assert.equal(after.card.text, "Restart the PC now? Say confirm, or no");
   assert.equal(after.caption, open.caption);
-  assert.equal(after.reminder, "Reminder: something else");
-  // The next answer replaces caption and card, not the reminder.
-  assert.deepEqual(showReply(after, { id: 6, text: "Opened Notepad" }), { caption: "Opened Notepad", card: null, reminder: "Reminder: something else" });
+  assert.equal(after.reminder.text, "Reminder: something else");
+});
+
+test("the reminder line goes with the answer to a newer command, but never while it is being said", () => {
+  const empty = { caption: null, card: null, reminder: null };
+  const arrived = showReply(empty, { id: 5, text: "Reminder: x", reminder: 10 }, 3);
+  const said = { ...arrived, reminder: reminderSaid(arrived.reminder, 5) };
+  // More from a command sent before the reminder leaves it alone.
+  assert.equal(showReply(said, { id: 6, sayId: 3, text: "Still working on that." }).reminder.text, "Reminder: x");
+  assert.equal(showReply(said, { id: 7, sayId: 4, text: "Opened Notepad" }).reminder, null);
+  // While it is being said it stays, and goes once said.
+  const meanwhile = showReply(arrived, { id: 7, sayId: 4, text: "Opened Notepad" });
+  assert.equal(meanwhile.reminder.text, "Reminder: x");
+  assert.equal(reminderSaid(meanwhile.reminder, 5), null);
+  // The end of an earlier reminder's speech says nothing about this one.
+  assert.equal(reminderSaid(arrived.reminder, 4), arrived.reminder);
+});
+
+test("the last posted reminder is remembered when storage is off", () => {
+  const off = rememberedNumber("k", () => {
+    throw new Error("off");
+  });
+  assert.equal(off.get(), 0);
+  off.set(10);
+  assert.equal(off.get(), 10);
+  const kept = new Map([["k", "20"]]);
+  const on = rememberedNumber("k", () => ({ getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => void kept.set(k, v) }));
+  assert.equal(on.get(), 20);
+  on.set(30);
+  assert.equal(kept.get("k"), "30");
 });
 
 test("the PC page posts each kept reminder once, oldest first", () => {

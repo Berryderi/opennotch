@@ -5,24 +5,14 @@ import { DeskError, PAIRED, chooseScreen, fetchSpeech, forgetThisPc, nextFrame, 
 import { swipeTo } from "@/lib/desk/screens";
 import type { DeskStatus } from "@/lib/desk/client";
 import { choicesQuestion, replacesSpeech } from "@/lib/desk/jev";
-import { clipFate, CODE_LEN, cleanCode, fmtTimer, fpsFrom, goesQuiet, isNewReminder, isOurReply, showReply, type Shown, level as levelOf, linkState, macHeard, MAX_CLIP_MS, MIC_KEY, micAllowed, micKeeper, nextBackoff, pickMime, refusedNotice, silentWav, startOrRelease, tapOutcome, type TapOutcome } from "./deskLogic";
+import { clipFate, CODE_LEN, cleanCode, fmtTimer, fpsFrom, goesQuiet, endReminder, isNewReminder, isOurReply, REMINDER_SHOWN_MS, rememberedNumber, reminderSaid, showReply, type Shown, level as levelOf, linkState, macHeard, MAX_CLIP_MS, MIC_KEY, micAllowed, micKeeper, nextBackoff, pickMime, refusedNotice, silentWav, startOrRelease, tapOutcome, type TapOutcome } from "./deskLogic";
 import "./desk.css";
 
 const STATUS_MS = 1500;
 /** When the last due reminder shown here came due, so a reload does not show it again. */
-const REMINDER_KEY = "opennotch-last-reminder";
-const lastReminder = (): number => {
-  try {
-    return Number(localStorage.getItem(REMINDER_KEY)) || 0;
-  } catch {
-    return 0; // storage off: a reload may show it once more
-  }
-};
-const keepLastReminder = (at: number) => {
-  try {
-    localStorage.setItem(REMINDER_KEY, String(at));
-  } catch {}
-};
+const lastReminder = rememberedNumber("opennotch-last-reminder", () => localStorage);
+/** Speech that never reports its end does not hold the reminder line for ever. */
+const SPEECH_WAIT_MS = 30_000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** 401: the code is wrong, or this phone's pairing was removed (or expired) on the PC. */
 const isAuth = (e: unknown) => e instanceof DeskError && e.status === 401;
@@ -199,16 +189,24 @@ function unlockAudio(ctx: AudioContext, audioRef: React.RefObject<HTMLAudioEleme
 }
 
 /** Speaks a text reply (jev). Only on a visible tab: a hidden tab would speak over whatever the person is doing. */
-function speak(text: string, replace: boolean) {
-  if (typeof window === "undefined" || !("speechSynthesis" in window) || document.visibilityState !== "visible") return;
-  try {
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.onerror = (e) => console.warn(JSON.stringify({ event: "desk.speech_failed", error: e.error }));
-    if (replace) window.speechSynthesis.cancel(); // a newer clip's answer replaces one still being spoken; the same clip's queues
-    window.speechSynthesis.speak(utterance);
-  } catch (error) {
-    console.warn(JSON.stringify({ event: "desk.speech_failed", error: error instanceof Error ? error.message : String(error) }));
-  }
+function speak(text: string, replace: boolean): Promise<void> {
+  if (typeof window === "undefined" || !("speechSynthesis" in window) || document.visibilityState !== "visible") return Promise.resolve();
+  return new Promise((done) => {
+    try {
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.onend = () => done();
+      utterance.onerror = (e) => {
+        console.warn(JSON.stringify({ event: "desk.speech_failed", error: e.error }));
+        done();
+      };
+      if (replace) window.speechSynthesis.cancel(); // a newer clip's answer replaces one still being spoken; the same clip's queues
+      window.speechSynthesis.speak(utterance);
+      setTimeout(done, SPEECH_WAIT_MS);
+    } catch (error) {
+      console.warn(JSON.stringify({ event: "desk.speech_failed", error: error instanceof Error ? error.message : String(error) }));
+      done();
+    }
+  });
 }
 
 /** Plays one answer and resolves when it ends, fails or is paused (the user started talking). */
@@ -531,6 +529,12 @@ function LiveScreen({ pcName, onUnpair, onDisconnect }: { pcName: string; onUnpa
   const [{ caption, card, reminder }, setShown] = useState<Shown>({ caption: null, card: null, reminder: null });
   const [answeredId, setAnsweredId] = useState<number | null>(null); // the card already answered with a tap
   const { micReady, audioRef, sentIds } = talk;
+  const reminderId = reminder?.id;
+  useEffect(() => {
+    if (reminderId === undefined) return;
+    const timer = setTimeout(() => setShown((now) => ({ ...now, reminder: endReminder(now.reminder) })), REMINDER_SHOWN_MS);
+    return () => clearTimeout(timer);
+  }, [reminderId]);
 
   // VoiceOS answers: long-poll replies, play each one (in order) that answers a clip this phone sent.
   useEffect(() => {
@@ -553,19 +557,21 @@ function LiveScreen({ pcName, onUnpair, onDisconnect }: { pcName: string; onUnpa
           if (!audio) continue;
           if (r.reminder !== undefined) {
             const text = r.text;
-            if (text === undefined || !isNewReminder(r.reminder, lastReminder())) continue;
-            keepLastReminder(r.reminder);
-            setShown((now) => showReply(now, { id: r.id, text, reminder: r.reminder })); // said after what is being said
+            if (text === undefined || !isNewReminder(r.reminder, lastReminder.get())) continue;
+            lastReminder.set(r.reminder);
+            const newestSent = Math.max(0, ...sentIds.current);
+            setShown((now) => showReply(now, { id: r.id, text, reminder: r.reminder }, newestSent)); // said after what is being said
             const turn = voiceTurn;
             queue = queue.then(async () => {
-              if (!ac.signal.aborted && turn === voiceTurn && document.visibilityState === "visible") speak(text, false);
+              if (!ac.signal.aborted && turn === voiceTurn && document.visibilityState === "visible") await speak(text, false);
+              setShown((now) => ({ ...now, reminder: reminderSaid(now.reminder, r.id) }));
             });
             continue;
           }
           if (!isOurReply(r.sayId, sentIds.current)) continue;
           if (r.text !== undefined) {
             const text = r.text;
-            setShown((now) => showReply(now, { id: r.id, text, card: r.card }));
+            setShown((now) => showReply(now, { id: r.id, sayId: r.sayId, text, card: r.card }));
             if (replacesSpeech(spokenSayId, r.sayId)) {
               // A newer clip's answer: drop what is still playing or waiting from the older one.
               voiceTurn++;
@@ -735,7 +741,7 @@ function LiveScreen({ pcName, onUnpair, onDisconnect }: { pcName: string; onUnpa
       <footer className="desk-talk">
         {reminder ? (
           <p className="desk-talk__caption" role="status">
-            {reminder}
+            {reminder.text}
           </p>
         ) : null}
         {/* Always in the layout (2 lines reserved): a caption appearing would otherwise shrink the screen area and move the picture. */}
