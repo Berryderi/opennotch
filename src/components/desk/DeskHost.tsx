@@ -11,7 +11,7 @@ import { Button, Stage } from "@/components/ui";
 import { DESK_CODE_HEADER, DeskError, createSession, devices as getDevices, jevHealth, markPlayed, nextSay, postFrame, postJev, postJevText, postReply, postReplyText, postScreens, removeAllDevices, removeDevice, status as getStatus } from "@/lib/desk/client";
 import type { DeskClip, DeskDevice, DeskStatus } from "@/lib/desk/client";
 import { JEV_WORKING_TEXT, jevFailureText, jevReply, jevStatusText, replyBody, type JevHealth, type ReplyCard } from "@/lib/desk/jev";
-import { ClipQueue } from "@/lib/desk/clipQueue";
+import { ClipQueue, NOT_SENT } from "@/lib/desk/clipQueue";
 import { clipToWav16k } from "@/lib/desk/jevAudio";
 import { clampScreen } from "@/lib/desk/screens";
 import { newPhones } from "./deskLogic";
@@ -474,17 +474,26 @@ export default function DeskHost() {
     listenAbort.current = ctrl;
     type Heard = DeskClip & { code: string; rowId: number };
     // A tapped card answer (#29) goes in as the word itself; a voice clip is converted and transcribed by jev.
-    const send = async (clip: Heard, early: boolean) =>
-      clip.text !== undefined ? postJevText(clip.text, clip.expect ?? "", early) : postJev(await clipToWav16k(clip.blob), early);
+    // Converting a voice clip takes a moment: what returns is the sending, so a stop can be checked in between.
+    const ready = async (clip: Heard, early: boolean) => {
+      if (clip.text !== undefined) {
+        const { text, expect = "" } = clip;
+        return () => postJevText(text, expect, early);
+      }
+      const wav = await clipToWav16k(clip.blob);
+      return () => postJev(wav, early);
+    };
+    const send = async (clip: Heard, early: boolean) => (await ready(clip, early))();
     const queue = new ClipQueue<Heard, Awaited<ReturnType<typeof send>>>({
-      run: async (clip) => {
+      run: async (clip, stopped) => {
         // First answer right away, so the phone says something while jev works (the result follows with the same x-say-id).
         try {
           await postReplyText(clip.code, JEV_WORKING_TEXT, clip.id);
         } catch (err) {
           console.warn(JSON.stringify({ event: "desk.jev_ack_failed", error: message(err) }));
         }
-        return send(clip, false);
+        const post = await ready(clip, false);
+        return stopped() ? NOT_SENT : post();
       },
       early: (clip) => send(clip, true),
       isBusy: (err) => err instanceof DeskError && err.status === 409,

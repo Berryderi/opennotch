@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ClipQueue, KEEP_WAITING } from "../src/lib/desk/clipQueue.ts";
+import { ClipQueue, KEEP_WAITING, NOT_SENT } from "../src/lib/desk/clipQueue.ts";
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 const BUSY = new Error("busy");
@@ -75,6 +75,48 @@ test("nothing starts while a clip is still being checked", async () => {
   await added;
   await settle();
   assert.deepEqual(log, ["run a", "done a", "run b"]);
+});
+
+test("a stop that comes while the running clip is still being prepared keeps it from being sent", async () => {
+  const sent = [];
+  const told = [];
+  let prepared;
+  const queue = new ClipQueue({
+    run: async (clip, stopped) => {
+      await new Promise((resolve) => (prepared = resolve));
+      if (stopped()) return NOT_SENT;
+      sent.push(clip);
+      return "ran";
+    },
+    early: async () => "Stopped",
+    isBusy: () => false,
+    done: async (clip, outcome) => void told.push(`${clip} ${outcome.dropped ?? outcome.answer}`),
+  });
+  await queue.add("a");
+  await queue.add("stop");
+  prepared();
+  await settle();
+  assert.deepEqual(sent, []);
+  assert.deepEqual(told, ["stop Stopped", "a stopped"]);
+});
+
+test("a stop for one clip never holds back the next", async () => {
+  const asked = [];
+  let answer, finish;
+  const queue = new ClipQueue({
+    run: (clip, stopped) => new Promise((resolve) => (asked.push(stopped), (finish = resolve))),
+    early: () => new Promise((resolve) => (answer = resolve)),
+    isBusy: () => false,
+    done: async () => {},
+  });
+  await queue.add("a");
+  const added = queue.add("stop");
+  finish("ran"); // "a" ends while the stop is still being checked
+  await settle();
+  answer("Stopped");
+  await added;
+  await queue.add("b");
+  assert.equal(asked.at(-1)(), false);
 });
 
 test("a failed command does not hold up the next", async () => {

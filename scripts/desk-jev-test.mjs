@@ -39,7 +39,7 @@ const fake = createServer((request, response) => {
     const reply = (status, body) => { response.writeHead(status, { "content-type": "application/json" }); response.end(JSON.stringify(body)); };
     if (request.headers.authorization !== `Bearer ${token}`) return reply(401, { error: "bad token" });
     if (request.method === "GET" && request.url === "/v1/health") return reply(200, { ok: true, voiceOn: true, speechReady: true });
-    if (request.method === "POST" && request.url === "/v1/utterance") return reply(200, fakeAnswer);
+    if (request.method === "POST" && (request.url === "/v1/utterance" || request.url === "/v1/utterance?early=1")) return reply(200, fakeAnswer);
     return reply(404, { error: "nope" });
   });
 });
@@ -93,6 +93,14 @@ try {
   const health = await req("/api/desk/jev");
   const healthText = await health.text();
   assert(health.status === 200 && JSON.parse(healthText).ok === true && !healthText.includes(token), "host GET /api/desk/jev -> health passthrough, no token");
+
+  // "?early=1" is passed on, and nothing else in the address is
+  const early = async (query) => {
+    await req(`/api/desk/jev${query}`, { method: "POST", headers: { "content-type": "audio/wav" }, body: clip });
+    return seen.at(-1).url;
+  };
+  assert((await early("?early=1&extra=2")) === "/v1/utterance?early=1", "?early=1 reaches jev, other parameters don't");
+  assert((await early("?early=yes&extra=2")) === "/v1/utterance", "anything but early=1 is dropped");
 
   // not the host
   const before = seen.length;

@@ -1677,6 +1677,89 @@ describe("inject: a command that arrives as audio from outside (the OpenNotch br
       expect(r.opened).toEqual([]);
     });
 
+    it("a stop said before the first command was understood ends it: nothing is opened", async () => {
+      const r = rig();
+      await r.start();
+      let first: (words: string) => void = () => {};
+      let second: (words: string) => void = () => {};
+      r.transcripts.push(new Promise<string>((resolve) => (first = resolve)) as never, new Promise<string>((resolve) => (second = resolve)) as never);
+      const box: { result?: Awaited<ReturnType<VoiceController["inject"]>> } = {};
+      void r.controller.inject(AUDIO).then((x) => (box.result = x));
+      const stop = r.controller.stopCheck(AUDIO);
+      first("open chrome");
+      await tick(r);
+      expect(r.opened).toEqual([]); // held while the stop is still being checked
+      second("stop");
+      expect(await stop).toMatchObject({ ok: true, replies: ["Stopped"] });
+      await tick(r);
+      expect(r.opened).toEqual([]);
+      expect(box.result).toMatchObject({ ok: false, replies: ["Stopped"] });
+    });
+
+    it("a tapped stop answers at once while the command is still waiting to start", async () => {
+      const r = rig({ brain: { status: new Promise(() => {}) as never } });
+      r.transcripts.push("open chrome");
+      const box: { result?: Awaited<ReturnType<VoiceController["inject"]>> } = {};
+      void r.controller.inject(AUDIO).then((x) => (box.result = x));
+      await tick(r);
+      expect(box.result).toBeUndefined();
+      r.controller.stopTap();
+      await tick(r);
+      expect(box.result).toMatchObject({ ok: false, replies: ["Stopped"] });
+      expect(r.opened).toEqual([]);
+    });
+
+    /** The agent locks the PC through the real helper, and Windows' lock event arrives. */
+    const locking = (op: "lock" | "sleep") => {
+      const box: { r?: R } = {};
+      const slots = (helper: ControlHelper): RunnerSlots => ({
+        undoable: {
+          tools: ["lock_pc"],
+          run: async () => {
+            void helper.power(op).catch(() => {});
+            box.r!.controller.locked();
+            return { ok: true, text: "Locked the PC." };
+          },
+        },
+      });
+      box.r = rig({
+        brain: { status: { ok: true, model: "qwen3:8b" }, answer: { steps: [] } },
+        agent: { turns: [{ call: { name: "lock_pc", args: {} } }], slots },
+      });
+      return box.r;
+    };
+
+    for (const op of ["lock", "sleep"] as const) {
+      it(`a ${op} the command itself asked for is not a failure`, async () => {
+        const r = locking(op);
+        await r.start();
+        const result = await inject(r, "lock my pc");
+        expect(result).toMatchObject({ ok: true, replies: ["The PC is locked now."] });
+        expect(r.controller.on).toBe(false);
+      });
+    }
+
+    it("a spoken 'cancel' that only says no to the agent's question doesn't claim it stopped", async () => {
+      const slots: RunnerSlots = { permanent: { tools: ["delete_to_recycle_bin"], run: async () => ({ ok: true, text: "moved" }) } };
+      let finish: (turn: BrainTurn) => void = () => {};
+      const r = rig({
+        brain: { status: { ok: true, model: "qwen3:8b" }, answer: { steps: [] } },
+        agent: { turns: [{ call: { name: "delete_to_recycle_bin", args: { path: "C:\\x.exe" } } }, new Promise<BrainTurn>((resolve) => (finish = resolve))], slots },
+      });
+      await r.start();
+      r.transcripts.push("delete the file x dot exe");
+      const box: { result?: Awaited<ReturnType<VoiceController["inject"]>> } = {};
+      void r.controller.inject(AUDIO).then((x) => (box.result = x));
+      // The question is up; the command has not been told yet (it looks every few ms).
+      for (let i = 0; i < 5; i++) await settle();
+      r.transcripts.push("cancel");
+      expect(await r.controller.stopCheck(AUDIO)).toMatchObject({ ok: true, replies: ["Said no to that step. The rest carries on."] });
+      finish({ call: { name: "answer", args: { text: "Left it." } } });
+      await tick(r);
+      expect(box.result).toMatchObject({ ok: true });
+      expect(box.result!.replies).not.toContain("Stopped");
+    });
+
     const breaks: [string, (r: R) => void, string][] = [
       ["the helper exits", (r) => r.procs[0]!.exit(1), "The control helper stopped, so that didn't finish. Try it again."],
       ["the PC locks", (r) => r.controller.locked(), "The PC locked, so I stopped. Unlock it and try again."],

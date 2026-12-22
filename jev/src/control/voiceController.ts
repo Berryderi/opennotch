@@ -72,6 +72,8 @@ const INJECT_NOT_OPEN = "That question isn't open any more.";
 /** Only a clip this short can be a stop: the longest stop phrase ("never mind") takes about a second to say. */
 const MAX_STOP_SECONDS = 3;
 const STOP_TOO_LATE = "That had already finished.";
+const DECLINED_ONE = "Said no to that step. The rest carries on.";
+const LOCKED_AS_ASKED = "The PC is locked now.";
 /** What the phone is told when voice control went off by itself under its command, by turnOff's reason. */
 const BROKE_OFF: Readonly<Record<string, string>> = {
   helper_exit: "The control helper stopped, so that didn't finish. Try it again.",
@@ -364,8 +366,13 @@ export class VoiceController {
 
   private stopRunning(running: Capture | null, heard: string): InjectResult {
     if (this.capture !== running) return { heard, replies: [STOP_TOO_LATE], ok: true };
-    if (running) running.stopped = true;
     const s = this.session;
+    // "cancel" to the agent's question says no to that one step: the command goes on, so don't say it stopped.
+    if (s && this.declinesStep(s, heard)) {
+      this.onMeta(s, "cancel", heard);
+      return { heard, replies: [DECLINED_ONE], ok: true };
+    }
+    if (running) running.stopped = true;
     if (s) this.onMeta(s, "cancel", heard);
     return { heard, replies: [REFUSALS.cancelled], ok: true };
   }
@@ -388,6 +395,7 @@ export class VoiceController {
     if (!this.session) this.turnOn(false); // phone only: the PC microphone stays off (Andrei, 2026-11-29)
     const s = this.session;
     if (!s) return refused("", INJECT_NOT_ON);
+    const powerBefore = s.helper.powerAsked;
     let heard: string;
     try {
       heard = (await words()).trim();
@@ -398,7 +406,12 @@ export class VoiceController {
     if (heard === "") return refused("", INJECT_NO_WORDS);
     // Everything but the head pointer's commands needs the helper, and a phrase the grammar can't read needs the AI's
     // status: both start in the background at turn-on, and a microphone user takes seconds to speak, so they're ready.
-    await this.waitUntil(() => this.session !== s || (s.helperReady && (this.deps.brain === null || s.brainChecked)), left());
+    // A clip being checked for "stop" holds the command too: decodes run one at a time, so the stop's words come after
+    // the command's, and a quick command would otherwise be done before the stop landed. A tapped stop ends the wait.
+    await this.waitUntil(
+      () => this.session !== s || capture.stopped || (!this.checkingStop && s.helperReady && (this.deps.brain === null || s.brainChecked)),
+      left(),
+    );
     if (this.session !== s) return refused(heard, BROKE_OFF[s.ended ?? ""] ?? INJECT_TURNED_OFF);
     if (capture.stopped) return refused(heard, REFUSALS.cancelled);
     if (still && !still()) return refused(heard, INJECT_NOT_OPEN); // the question changed while this waited
@@ -420,7 +433,10 @@ export class VoiceController {
     if (!acted && replies.length === 0) replies.push(INJECT_NOT_TAKEN);
     if (!finished) replies.push(INJECT_STILL_WORKING);
     // It broke off under the command (not by the command's own words): that is a failure, and the phone hears why.
-    const broke = this.session !== s ? BROKE_OFF[s.ended ?? ""] : undefined;
+    // A lock this command asked for is what was wanted, not a break.
+    const lockedAsAsked = this.session !== s && s.ended === "locked" && s.helper.powerAsked > powerBefore;
+    if (lockedAsAsked) replies.push(LOCKED_AS_ASKED);
+    const broke = this.session !== s && !lockedAsAsked ? BROKE_OFF[s.ended ?? ""] : undefined;
     if (broke !== undefined) replies.push(broke);
     if (capture.stopped && !replies.includes(REFUSALS.cancelled)) replies.push(REFUSALS.cancelled);
     const ok = acted && !capture.warned && !capture.stopped && broke === undefined;
@@ -942,6 +958,10 @@ export class VoiceController {
     }
   }
 
+  private declinesStep(s: Session, text: string): boolean {
+    return s.agent?.awaitingConfirm === true && AGENT_DECLINE.has(normalise(text));
+  }
+
   private onMeta(s: Session, meta: Meta, text: string): void {
     this.touch(s);
     this.deps.log.info("control_understood", { via: "grammar", meta });
@@ -950,8 +970,8 @@ export class VoiceController {
         this.turnOff("voice");
         return;
       case "cancel": {
-        if (s.agent?.awaitingConfirm && AGENT_DECLINE.has(normalise(text))) {
-          s.agent.decline();
+        if (this.declinesStep(s, text)) {
+          s.agent?.decline();
           return;
         }
         s.seq++;

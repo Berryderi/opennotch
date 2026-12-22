@@ -7,9 +7,12 @@ export const KEEP_WAITING = 10;
 
 export type ClipOutcome<A> = { answer: A; error?: never; dropped?: never } | { error: unknown; answer?: never; dropped?: never } | { dropped: "stopped" | "full"; answer?: never; error?: never };
 
+/** run()'s answer when a stop arrived before the clip was sent. */
+export const NOT_SENT: unique symbol = Symbol("not sent");
+
 export interface ClipQueuePorts<C, A> {
-  /** A command's turn. */
-  run(clip: C): Promise<A>;
+  /** A command's turn. `stopped` is asked right before sending: the PC can't stop what has not reached it yet. */
+  run(clip: C, stopped: () => boolean): Promise<A | typeof NOT_SENT>;
   /** Sent while another runs: resolves only when jev took it as a stop. */
   early(clip: C): Promise<A>;
   isBusy(err: unknown): boolean;
@@ -21,6 +24,9 @@ export class ClipQueue<C, A> {
   private waiting: C[] = [];
   private running = false;
   private checking = false;
+  /** Which command's turn it is, and the last one a stop was for. */
+  private turn = 0;
+  private stoppedTurn = 0;
 
   private readonly ports: ClipQueuePorts<C, A>;
 
@@ -35,6 +41,7 @@ export class ClipQueue<C, A> {
       return;
     }
     this.checking = true;
+    const during = this.running ? this.turn : 0;
     let stopped: A;
     try {
       stopped = await this.ports.early(clip);
@@ -48,6 +55,8 @@ export class ClipQueue<C, A> {
       this.next();
       return;
     }
+    // The one running may still be on its way to the PC. Never a later one: `during` names the turn the stop came in.
+    if (during) this.stoppedTurn = during;
     // What was said before the stop and has not started is not wanted any more.
     for (const dropped of this.waiting.splice(0)) await this.ports.done(dropped, { dropped: "stopped" });
     await this.ports.done(clip, { answer: stopped });
@@ -62,9 +71,11 @@ export class ClipQueue<C, A> {
 
   private async take(clip: C): Promise<void> {
     this.running = true;
+    const turn = ++this.turn;
     let outcome: ClipOutcome<A>;
     try {
-      outcome = { answer: await this.ports.run(clip) };
+      const answer = await this.ports.run(clip, () => this.stoppedTurn === turn);
+      outcome = answer === NOT_SENT ? { dropped: "stopped" } : { answer };
     } catch (error) {
       outcome = { error };
     }
