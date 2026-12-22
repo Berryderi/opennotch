@@ -1204,13 +1204,16 @@ describe("Delete into File Explorer waits for confirm, from a plan (follow-up 5.
     expect(await promise).toEqual({ ok: true });
   });
 
-  it("Delete in other apps, and other keys in File Explorer, do not ask", async () => {
+  it("Delete in a text field, and other keys in File Explorer, do not ask", async () => {
+    const inText: FocusReply = { ok: true, name: "Text Editor", cut: false, editable: true, page: false };
     const notepad = rig();
+    notepad.helper.focusReply = inText;
     const inNotepad = notepad.start([{ op: "press", keys: "delete" }]);
     await notepad.tick(PLAN_PREVIEW_MS + 100);
     expect(await inNotepad.promise).toEqual({ ok: true });
     expect(notepad.helper.keyed).toEqual([{ chord: "delete", hwnd: 1 }]);
     const aiNotepad = rig();
+    aiNotepad.helper.focusReply = inText;
     const aiRun = aiNotepad.start([{ op: "press", keys: "delete" }], "ai");
     await aiNotepad.tick(PLAN_PREVIEW_MS + 100);
     expect(await aiRun.promise).toEqual({ ok: true });
