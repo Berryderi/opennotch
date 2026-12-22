@@ -117,7 +117,7 @@ npm run app
 
 After each update, run `npm ci`, `node node_modules/electron/install.js` and `npm run app:build` again.
 
-On the first start it asks **Start OpenNotch when Windows starts?** (No unless you say Yes; you can change it later from the tray icon). The window then shows **Code to pair a phone** with a 6-digit code, and a line that starts **Jev ready**. Closing the window keeps OpenNotch in the tray. Quit is in the tray menu.
+On the first start it asks **Start OpenNotch when Windows starts?** (No unless you say Yes; you can change it later from the tray icon). The window then shows **Code to pair a phone** with a 6-digit code. On a first start the line about Jev reads **Jev: downloading its speech model (first start only)…** (about 660 MB). Voice commands work once it reads **Jev ready: it acts on phone commands only (this PC's mic stays off)**. If it says it couldn't download the speech model, check the internet connection and free disk space; it keeps trying. Closing the window keeps OpenNotch in the tray. Quit is in the tray menu.
 
 ### 3. Choose the model
 
