@@ -17,6 +17,7 @@ function rig(polls, live = () => true) {
       return next;
     },
     wait: async () => {},
+    stop: async () => void asked.push("stop"),
     live,
   };
   return { ports, said, asked };
@@ -53,5 +54,14 @@ test("stops asking once the pairing code is new or the page stops listening", as
   const poll = r.ports.poll;
   r.ports.poll = async (id) => ((live = false), poll(id));
   assert.equal(await followLate(first, r.ports), null);
-  assert.equal(r.asked.length, 1);
+  // The command is stopped, and seen to be over, so the next one is not refused as "still running".
+  assert.deepEqual(r.asked, ["abc", "stop", "abc"]);
+});
+
+test("a stop that fails does not keep the page from moving on", async () => {
+  const r = rig([], () => false);
+  r.ports.stop = async () => {
+    throw new Error("net");
+  };
+  assert.equal(await followLate(first, r.ports), null);
 });

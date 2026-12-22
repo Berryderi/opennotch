@@ -39,6 +39,14 @@ const FPS_WINDOW_MS = 3000;
 const CLIPS_SHOWN = 6;
 const PHONE_URL_KEY = "desk.phoneUrl";
 const JEV_HEALTH_EVERY_MS = 3000;
+const MAX_CLIP_WAIT_MS = 60_000; // a command that waited longer behind others is not run
+/** What the phone is told about a clip that was not run. */
+const DROPPED_TEXT = {
+  stopped: "Stopped",
+  full: "Skipped: too many commands were waiting.",
+  late: "Skipped: that waited too long. Say it again.",
+} as const;
+const STOP_EXPECT = "stop"; // a tapped "stop" answers no particular question, but the route wants one named
 // "both" keeps the original subtitle word for word.
 const ROLE_SUBTITLE: Record<HostRole, string> = {
   both: "Keep this tab open on the Mac. It shares the screen and plays the phone's voice for VoiceOS.",
@@ -158,6 +166,7 @@ export default function DeskHost() {
   const autoStarted = useRef(false);
   const [monitor, setMonitor] = useState<{ index: number; count: number } | null>(null);
   const listenAbort = useRef<AbortController | null>(null);
+  const dropCommandsRef = useRef<() => void>(() => {}); // set by the jev loop: a phone was removed
   const retryRef = useRef<((choice: RetryChoice) => void) | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<SinkAudio | null>(null);
@@ -497,7 +506,10 @@ export default function DeskHost() {
     listenAbort.current?.abort();
     const ctrl = new AbortController();
     listenAbort.current = ctrl;
-    type Heard = DeskClip & { code: string; rowId: number };
+    type Heard = DeskClip & { code: string; rowId: number; epoch: number };
+    let epoch = 0; // goes up when a phone is removed: what was said before that is nobody's any more
+    const stopRunning = async () => void (await postJevText("stop", STOP_EXPECT, true));
+    const gone = (clip: Heard) => ctrl.signal.aborted || clip.code !== codeRef.current || clip.epoch !== epoch;
     // A tapped card answer (#29) goes in as the word itself; a voice clip is converted and transcribed by jev.
     // Converting a voice clip takes a moment: what returns is the sending, so a stop can be checked in between.
     const ready = async (clip: Heard, early: boolean) => {
@@ -518,7 +530,7 @@ export default function DeskHost() {
           console.warn(JSON.stringify({ event: "desk.jev_ack_failed", error: message(err) }));
         }
         const post = await ready(clip, false);
-        if (stopped()) return NOT_SENT;
+        if (stopped() || clip.epoch !== epoch) return NOT_SENT;
         const first = await post();
         const whole = await followLate(first, {
           interim: async (answer) => {
@@ -530,21 +542,23 @@ export default function DeskHost() {
           },
           poll: getLateJev,
           wait: sleep,
-          live: () => !ctrl.signal.aborted && clip.code === codeRef.current,
+          stop: stopRunning,
+          live: () => !gone(clip),
         });
         return whole ?? first;
       },
       early: (clip) => send(clip, true),
       stops: (answer) => answer.stop === "stopped",
+      expired: (clip) => clip.at != null && Date.now() - clip.at > MAX_CLIP_WAIT_MS,
       isBusy: (err) => err instanceof DeskError && err.status === 409,
       done: async (clip, outcome) => {
         // A new pairing code, or the page stopped listening: the answer belongs to nobody who is here now.
-        if (ctrl.signal.aborted || clip.code !== codeRef.current) return;
+        if (gone(clip)) return;
         let text: string;
         let card: ReplyCard | undefined;
         let error: string | undefined;
         if (outcome.dropped) {
-          text = outcome.dropped === "stopped" ? "Stopped" : "Skipped: too many commands were waiting.";
+          text = DROPPED_TEXT[outcome.dropped];
         } else if (outcome.error !== undefined) {
           error = message(outcome.error);
           setAudioError(error);
@@ -565,6 +579,12 @@ export default function DeskHost() {
       },
     });
     ctrl.signal.addEventListener("abort", () => queue.clear());
+    // A phone was removed. Which clip was whose is not worked out: what runs and what waits is ended for every phone.
+    dropCommandsRef.current = () => {
+      epoch++;
+      queue.clear();
+      stopRunning().catch((err) => console.warn(JSON.stringify({ event: "desk.jev_stop_failed", error: message(err) })));
+    };
     let after = 0;
     let forCode = codeRef.current;
     const startedAt = Date.now() - STALE_GRACE_MS; // same rule as listen(): never replay clips from before the loop
@@ -593,7 +613,7 @@ export default function DeskHost() {
       if (clip.at != null && clip.at < startedAt) continue;
       const row: ClipRow = { id: clip.id, type: clip.type, size: clip.blob.size, at: Date.now() };
       setClips((cs) => [row, ...cs].slice(0, CLIPS_SHOWN));
-      await queue.add({ ...clip, code: c, rowId: row.id });
+      await queue.add({ ...clip, code: c, rowId: row.id, epoch });
     }
   }, []);
 
@@ -1013,7 +1033,7 @@ export default function DeskHost() {
           </div>
         ) : null}
 
-        <PairedPhones />
+        <PairedPhones onRemoved={() => dropCommandsRef.current()} />
 
         <details className="desk-details">
           <summary>Details</summary>
@@ -1123,7 +1143,7 @@ function DesktopKeyRow() {
  * "Paired phones": every phone that paired once and reconnects without a code.
  * Remove / Remove all take effect at once. Only the PC itself can see this list (the server refuses anyone else).
  */
-function PairedPhones() {
+function PairedPhones({ onRemoved }: { onRemoved: () => void }) {
   const [list, setList] = useState<{ devices: DeskDevice[]; persistent: boolean; unsaved?: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [fresh, setFresh] = useState<DeskDevice[]>([]); // paired in the last few minutes
@@ -1147,6 +1167,7 @@ function PairedPhones() {
   const remove = async (run: () => Promise<unknown>) => {
     try {
       await run();
+      onRemoved();
     } catch (err) {
       setError(message(err));
     }

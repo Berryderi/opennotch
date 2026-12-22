@@ -12,6 +12,8 @@ export interface LatePorts<A> {
   /** Held by jev until the answer is in, or a while: then it has `pending` again. */
   poll(id: string): Promise<A>;
   wait(ms: number): Promise<void>;
+  /** Stops the running command. */
+  stop(): Promise<void>;
   /** The page still listens, with the pairing code that sent the command. */
   live(): boolean;
 }
@@ -31,6 +33,13 @@ export async function followLate<A extends { pending?: string }>(first: A, ports
       if ((error as { status?: number }).status === 404 || ++failed > RETRIES) throw new Error(GAVE_UP);
       await ports.wait(RETRY_WAIT_MS);
     }
+  }
+  // Given up on: stop it, and wait until jev says it is over, so the next command is not refused as "still running".
+  try {
+    await ports.stop();
+    await ports.poll(id);
+  } catch {
+    // jev ends it by itself 30 s after the last poll.
   }
   return null;
 }

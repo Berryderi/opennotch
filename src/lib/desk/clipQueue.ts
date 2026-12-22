@@ -5,7 +5,7 @@
 /** As many as the server keeps of a phone's clips. */
 export const KEEP_WAITING = 10;
 
-export type ClipOutcome<A> = { answer: A; error?: never; dropped?: never } | { error: unknown; answer?: never; dropped?: never } | { dropped: "stopped" | "full"; answer?: never; error?: never };
+export type ClipOutcome<A> = { answer: A; error?: never; dropped?: never } | { error: unknown; answer?: never; dropped?: never } | { dropped: "stopped" | "full" | "late"; answer?: never; error?: never };
 
 /** run()'s answer when a stop arrived before the clip was sent. */
 export const NOT_SENT: unique symbol = Symbol("not sent");
@@ -17,6 +17,8 @@ export interface ClipQueuePorts<C, A> {
   early(clip: C): Promise<A>;
   /** Did that stop something? Not when it only said no to one step, or came too late. */
   stops(answer: A): boolean;
+  /** Said too long ago to be run now. */
+  expired?(clip: C): boolean;
   isBusy(err: unknown): boolean;
   /** Tells the phone how one clip ended. */
   done(clip: C, outcome: ClipOutcome<A>): Promise<void>;
@@ -78,8 +80,11 @@ export class ClipQueue<C, A> {
     const turn = ++this.turn;
     let outcome: ClipOutcome<A>;
     try {
-      const answer = await this.ports.run(clip, () => this.stoppedTurn === turn);
-      outcome = answer === NOT_SENT ? { dropped: "stopped" } : { answer };
+      if (this.ports.expired?.(clip)) outcome = { dropped: "late" };
+      else {
+        const answer = await this.ports.run(clip, () => this.stoppedTurn === turn);
+        outcome = answer === NOT_SENT ? { dropped: "stopped" } : { answer };
+      }
     } catch (error) {
       outcome = { error };
     }

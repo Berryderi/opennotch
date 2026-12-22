@@ -151,6 +151,28 @@ test("an answer that stopped nothing leaves the running and the waiting clips al
   }
 });
 
+test("a clip that waited too long is not run", async () => {
+  const log = [];
+  let finish;
+  const queue = new ClipQueue({
+    run: (clip) => new Promise((resolve) => (log.push(`run ${clip}`), (finish = resolve))),
+    early: async () => {
+      throw BUSY;
+    },
+    stops: () => false,
+    expired: (clip) => clip === "old",
+    isBusy: (err) => err === BUSY,
+    done: async (clip, outcome) => void log.push(`done ${clip} ${outcome.dropped ?? outcome.answer}`),
+  });
+  await queue.add("a");
+  await queue.add("old");
+  await queue.add("new");
+  finish("ran");
+  await settle();
+  await settle();
+  assert.deepEqual(log, ["run a", "done a ran", "done old late", "run new"]);
+});
+
 test("a failed command does not hold up the next", async () => {
   const r = rig();
   await r.queue.add("a");
