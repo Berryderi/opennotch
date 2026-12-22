@@ -856,6 +856,13 @@ describe("show numbers", () => {
     expect(r.said.map((s) => s.text)).toEqual([`Numbers: 1 Save now, 2 2 'Open' file, 3 (no name), 4 ${"a".repeat(29)}…. Say a number`]);
   });
 
+  it("a name with several dots after a digit can't pass for the next number", async () => {
+    const r = rig();
+    r.helper.elements.set(1, [el("Save 3.. now", 10, 10), el("Two", 200, 10)]);
+    await r.start([{ op: "showNumbers" }]).promise;
+    expect(r.said.at(-1)!.text).toBe("Numbers: 1 Save 3 now, 2 Two. Say a number");
+  });
+
   it("names thirty and counts the rest", async () => {
     const r = rig();
     r.helper.elements.set(1, Array.from({ length: 35 }, (_, i) => el(`b${i + 1}`, 10 + i * 45, 10)));

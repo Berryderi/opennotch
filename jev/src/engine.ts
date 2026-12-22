@@ -52,7 +52,8 @@ import { AgentTimers, timerDueText } from "./core/agent/timers";
 import { appSlots } from "./control/agentRunner";
 import type { VoiceAgentDeps } from "./control/agentVoice";
 import { Bridge, BRIDGE_FILE } from "./control/bridge";
-import { scrubError } from "./core/screen/scrub";
+import { Notices } from "./control/notices";
+import { scrubError, scrubReply } from "./core/screen/scrub";
 import { AGENT_CONTEXT_TOKENS, OllamaToolBrain } from "./core/agent/ollamaToolBrain";
 import { VoiceController, type VoiceControllerDeps, type VoiceOverlayPort } from "./control/voiceController";
 import { spawnHelperProcess } from "./core/screen/helperProcess";
@@ -62,8 +63,6 @@ const CATALOG_MAX_AGE_MS = 15 * 60_000;
 const VOICE_TIMEOUT_MS = 30_000;
 const LOOK_JPEG_QUALITY = 85;
 const BRAIN_TIMEOUT_MS = 30_000;
-/** Due reminders kept for the PC page to take, the oldest dropped first. */
-const MAX_NOTICES = 10;
 
 /**
  * What is copied from the old jev-launcher data folder on first start (Andrei: "copy in, keep originals"). Not copied:
@@ -252,9 +251,7 @@ export async function startJevEngine(options: EngineOptions): Promise<JevEngine>
   let controller: VoiceController | null = null;
   // What the agent's file tools wrote this engine session: open_with never opens a folder they touched (review of #41).
   const agentWrites = new AgentWrites();
-  // Due reminders for the phone, until the PC page takes them. `at` only goes up: the phone shows each one once.
-  const notices: { text: string; at: number }[] = [];
-  let noticeAt = 0;
+  const notices = new Notices(); // due reminders, for the phone
   const agentTimers = new AgentTimers({
     now: Date.now,
     after,
@@ -262,9 +259,7 @@ export async function startJevEngine(options: EngineOptions): Promise<JevEngine>
       const text = timerDueText(timer); // the owner's own words: shown, never logged
       options.notify("Reminder", text);
       controller?.announce(text);
-      noticeAt = Math.max(Date.now(), noticeAt + 1);
-      notices.push({ text, at: noticeAt });
-      if (notices.length > MAX_NOTICES) notices.shift();
+      notices.add(text);
       log.info("agent_timer_due", {});
     },
   });
@@ -502,8 +497,9 @@ export async function startJevEngine(options: EngineOptions): Promise<JevEngine>
     injectText: (text, expect) => voiceForBridge().injectText(text, expect),
     stopCheck: (samples) => voiceForBridge().stopCheck(samples),
     stopTap: () => voiceForBridge().stopTap(),
-    takeNotices: () => notices.splice(0),
+    notices: () => notices.list(),
     scrub: (text) => scrubError(text, "", profileDir),
+    scrubReply: (text) => scrubReply(text, profileDir),
   });
   await bridge.start();
   // Not awaited: a new install takes about 660 MB, and the PC page and the phone say so meanwhile.

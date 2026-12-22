@@ -4,8 +4,8 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { DeskError, PAIRED, chooseScreen, fetchSpeech, forgetThisPc, nextFrame, nextReply, pair, postSay, postSayText, status as getStatus } from "@/lib/desk/client";
 import { swipeTo } from "@/lib/desk/screens";
 import type { DeskStatus } from "@/lib/desk/client";
-import { choicesQuestion, replacesSpeech, type ReplyCard } from "@/lib/desk/jev";
-import { clipFate, CODE_LEN, cleanCode, fmtTimer, fpsFrom, goesQuiet, isNewReminder, isOurReply, level as levelOf, linkState, macHeard, MAX_CLIP_MS, MIC_KEY, micAllowed, micKeeper, nextBackoff, pickMime, refusedNotice, silentWav, startOrRelease, tapOutcome, type TapOutcome } from "./deskLogic";
+import { choicesQuestion, replacesSpeech } from "@/lib/desk/jev";
+import { clipFate, CODE_LEN, cleanCode, fmtTimer, fpsFrom, goesQuiet, isNewReminder, isOurReply, showReply, type Shown, level as levelOf, linkState, macHeard, MAX_CLIP_MS, MIC_KEY, micAllowed, micKeeper, nextBackoff, pickMime, refusedNotice, silentWav, startOrRelease, tapOutcome, type TapOutcome } from "./deskLogic";
 import "./desk.css";
 
 const STATUS_MS = 1500;
@@ -527,8 +527,8 @@ function LiveScreen({ pcName, onUnpair, onDisconnect }: { pcName: string; onUnpa
   const [picked, setPicked] = useState<{ index: number; at: number } | null>(null); // the monitor just tapped or swiped to
   const swipeStart = useRef<{ x: number; y: number } | null>(null);
   const [answering, setAnswering] = useState(false);
-  const [caption, setCaption] = useState<string | null>(null); // the latest text reply (jev)
-  const [card, setCard] = useState<{ id: number; card: ReplyCard } | null>(null); // how to show it (#29); null = plain text
+  // The latest text reply (jev), how to show it (#29; card null = plain text), and a due reminder on its own line.
+  const [{ caption, card, reminder }, setShown] = useState<Shown>({ caption: null, card: null, reminder: null });
   const [answeredId, setAnsweredId] = useState<number | null>(null); // the card already answered with a tap
   const { micReady, audioRef, sentIds } = talk;
 
@@ -555,7 +555,7 @@ function LiveScreen({ pcName, onUnpair, onDisconnect }: { pcName: string; onUnpa
             const text = r.text;
             if (text === undefined || !isNewReminder(r.reminder, lastReminder())) continue;
             keepLastReminder(r.reminder);
-            setCaption(text); // a question's card stays, and what is being said is finished first
+            setShown((now) => showReply(now, { id: r.id, text, reminder: r.reminder })); // said after what is being said
             const turn = voiceTurn;
             queue = queue.then(async () => {
               if (!ac.signal.aborted && turn === voiceTurn && document.visibilityState === "visible") speak(text, false);
@@ -565,8 +565,7 @@ function LiveScreen({ pcName, onUnpair, onDisconnect }: { pcName: string; onUnpa
           if (!isOurReply(r.sayId, sentIds.current)) continue;
           if (r.text !== undefined) {
             const text = r.text;
-            setCaption(text);
-            setCard(r.card ? { id: r.id, card: r.card } : null);
+            setShown((now) => showReply(now, { id: r.id, text, card: r.card }));
             if (replacesSpeech(spokenSayId, r.sayId)) {
               // A newer clip's answer: drop what is still playing or waiting from the older one.
               voiceTurn++;
@@ -734,12 +733,17 @@ function LiveScreen({ pcName, onUnpair, onDisconnect }: { pcName: string; onUnpa
       </section>
 
       <footer className="desk-talk">
+        {reminder ? (
+          <p className="desk-talk__caption" role="status">
+            {reminder}
+          </p>
+        ) : null}
         {/* Always in the layout (2 lines reserved): a caption appearing would otherwise shrink the screen area and move the picture. */}
         {shownCard?.kind === "confirm" ? (
           <section className="desk-card" aria-label="Your PC asks" aria-live="polite">
             <p className="desk-card__title">{shownCard.title}</p>
             {/* The exact action, word for word (Andrei: a confirm always shows what would run). */}
-            <p className="desk-card__action">{caption}</p>
+            <p className="desk-card__action">{card?.text}</p>
             <div className="desk-card__answers">
               <button type="button" className="desk-card__yes" disabled={tapsOff} onClick={() => tap("confirm")}>
                 Yes
@@ -751,7 +755,7 @@ function LiveScreen({ pcName, onUnpair, onDisconnect }: { pcName: string; onUnpa
           </section>
         ) : shownCard?.kind === "choices" ? (
           <section className="desk-card" aria-label="Your PC asks" aria-live="polite">
-            <p className="desk-card__title">{choicesQuestion(caption ?? "")}</p>
+            <p className="desk-card__title">{choicesQuestion(card?.text ?? "")}</p>
             <ol className="desk-card__choices">
               {shownCard.choices.map((label, i) => (
                 <li key={i}>

@@ -81,6 +81,7 @@ async function makeRig(over: Partial<BridgeDeps> = {}): Promise<Rig> {
     inject: (samples) => state.inject(samples),
     injectText: async (text, expect) => (texts.push(text), expects.push(expect), { heard: text, replies: ["Done: Close “Calculator”"], ok: true }),
     scrub: (t) => t.replaceAll("C:\\Users\\casey", "<profile>"),
+    scrubReply: (t) => t.replaceAll("C:\\Users\\casey", "<profile>"),
     stopCheck: async () => (stops.push("voice"), state.stop),
     stopTap: () => (stops.push("tap"), { heard: "stop", replies: ["Stopped"], ok: true }),
     token: () => TOKEN,
@@ -471,10 +472,23 @@ describe("bridge: an answer that comes after the first reply", () => {
 });
 
 describe("bridge: due reminders", () => {
-  it("go out with the health answer, scrubbed, once", async () => {
+  it("go out with every health answer, scrubbed: the page remembers what it posted", async () => {
     let held = [{ text: "Reminder: open C:\\Users\\casey\\x", at: 5 }];
-    const r = await makeRig({ takeNotices: () => held.splice(0) });
+    const r = await makeRig({ notices: () => held });
     expect((await r.call("/v1/health")).json.notices).toEqual([{ text: "Reminder: open <profile>\\x", at: 5 }]);
+    expect((await r.call("/v1/health")).json.notices).toHaveLength(1);
+    held = [];
     expect((await r.call("/v1/health")).json).not.toHaveProperty("notices");
+  });
+});
+
+describe("bridge: replies are never cut", () => {
+  it("sends a list over 300 characters whole, with only the profile folder hidden", async () => {
+    const list = `Numbers: ${Array.from({ length: 20 }, (_, i) => `${i + 1} C:\\Users\\casey\\report ${i}`).join(", ")}. Say a number`;
+    const r = await makeRig({ scrub: (t) => t.slice(0, 300) });
+    r.state.inject = async () => ({ heard: "show numbers", replies: [list], ok: true });
+    const got = (await r.call("/v1/utterance", { method: "POST", body: wav() })).json.replies[0];
+    expect(got).toBe(list.replaceAll("C:\\Users\\casey", "<profile>"));
+    expect(got.length).toBeGreaterThan(300);
   });
 });

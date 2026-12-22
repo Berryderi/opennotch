@@ -51,12 +51,14 @@ export interface BridgeDeps {
   stopCheck(samples: Float32Array): Promise<InjectResult | null>;
   /** VoiceController.stopTap: the same for a tapped "stop". */
   stopTap(): InjectResult;
-  /** Reminders that came due since the last call. */
-  takeNotices?(): { text: string; at: number }[];
+  /** The reminders still kept for the phone. */
+  notices?(): { text: string; at: number }[];
   /** A timer; returns its cancel. A test seam: setTimeout otherwise. */
   after?(ms: number, fn: () => void): () => void;
   /** Errors shown to the caller never carry the user's profile path. */
   scrub(text: string): string;
+  /** The same for a reply or a reminder, never cut. */
+  scrubReply(text: string): string;
   /** Test seams. */
   token?(): string;
   remoteAddress?(req: IncomingMessage): string | undefined;
@@ -209,7 +211,7 @@ export class Bridge {
     const pathname = (req.url ?? "").split("?")[0];
     if (req.method === "GET" && pathname === "/v1/health") {
       const failed = this.deps.speechFailed?.() ? { speechFailed: true } : {};
-      const notices = (this.deps.takeNotices?.() ?? []).map(({ text, at }) => ({ text: this.deps.scrub(text), at }));
+      const notices = (this.deps.notices?.() ?? []).map(({ text, at }) => ({ text: this.deps.scrubReply(text), at }));
       return sendJson(res, 200, { ok: true, voiceOn: this.deps.voiceOn(), speechReady: this.deps.speechReady(), ...failed, ...(notices.length ? { notices } : {}) });
     }
     const late = /^\/v1\/late\/([0-9a-f]{32})$/.exec(pathname ?? "");
@@ -282,7 +284,7 @@ export class Bridge {
   }
 
   private body({ heard, replies, ok, stop }: InjectResult): object {
-    return { heard, replies: replies.map((r) => this.deps.scrub(r)), ok, ...(stop ? { stop } : {}) };
+    return { heard, replies: replies.map((r) => this.deps.scrubReply(r)), ok, ...(stop ? { stop } : {}) };
   }
 
   private failed(): InjectResult {

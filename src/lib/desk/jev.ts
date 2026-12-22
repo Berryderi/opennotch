@@ -45,10 +45,24 @@ export function jevReplyText(answer: JevAnswer | null): string {
 /** Cut the text until {"text": ...} fits the reply route's limit. */
 export function fitReplyText(text: string): string {
   const enc = new TextEncoder();
+  const over = (t: string): boolean => enc.encode(JSON.stringify({ text: t })).length > MAX_REPLY_TEXT_BYTES;
   let t = text;
-  while (t && enc.encode(JSON.stringify({ text: t })).length > MAX_REPLY_TEXT_BYTES) t = t.slice(0, Math.floor(t.length * 0.9));
+  // A list to pick from loses whole items from its end and keeps the words that make it a list.
+  if (over(t) && LIST_END.test(t)) {
+    let body = t.replace(LIST_END, "");
+    while (LAST_ITEM.test(body)) {
+      body = body.replace(LAST_ITEM, "");
+      t = `${body}, and more. Say a number`;
+      if (!over(t)) break;
+    }
+  }
+  while (t && over(t)) t = t.slice(0, Math.floor(t.length * 0.9));
   return t;
 }
+
+const LIST_END = /\. Say a number$/;
+/** ", 7 name" at the end (with any "and 5 more" behind it). */
+const LAST_ITEM = /, \d+ (?:(?!, \d+ )[\s\S])*$/;
 
 /* ---- #29: answers on the phone as cards ---- */
 

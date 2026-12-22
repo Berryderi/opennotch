@@ -45,7 +45,7 @@ export async function POST(request: Request) {
     const reply = textOf(body);
     if (reply === null) return fail(400, 'Send {"text":"..."} with a non-empty text.');
     const text = reply.text;
-    const id = putReply(new TextEncoder().encode(JSON.stringify(reply)), "application/json", sayId);
+    const id = putReply(new TextEncoder().encode(JSON.stringify(reply)), "application/json", sayId, Date.now(), reply.reminder !== undefined);
     // Start the friendly voice now, while the phone is still being told: GET /api/desk/speech then only waits for the rest.
     speechFor(text).catch(() => {});
     return json({ id });

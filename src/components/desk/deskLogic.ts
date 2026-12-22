@@ -1,5 +1,6 @@
 // Helpers for the Desk pages. Server data is untrusted: every read tolerates junk.
 import type { DeskStatus } from "@/lib/desk/client";
+import type { ReplyCard } from "@/lib/desk/jev";
 
 export const CODE_LEN = 6;
 export const CAPTURE_GRACE_MS = 15_000;
@@ -92,6 +93,19 @@ export function silentWav(samples = 800, rate = 8000): Uint8Array {
 
 /** Only answers to clips this phone sent in this session are played (old replies on the server are skipped). */
 export const isOurReply = (sayId: number | null, sent: ReadonlySet<number>): boolean => sayId !== null && sent.has(sayId);
+
+/** What the phone's foot shows: the latest answer, a question's card with its own words, and a due reminder. */
+export type Shown = { caption: string | null; card: { id: number; card: ReplyCard; text: string } | null; reminder: string | null };
+
+/** A reminder has its own line: nothing that arrives may change the words under a card's buttons. */
+export function showReply(shown: Shown, reply: { id: number; text: string; card?: ReplyCard; reminder?: number }): Shown {
+  if (reply.reminder !== undefined) return { ...shown, reminder: reply.text };
+  return { ...shown, caption: reply.text, card: reply.card ? { id: reply.id, card: reply.card, text: reply.text } : null };
+}
+
+/** The oldest kept reminder that is newer than the last one posted. */
+export const nextReminder = <N extends { at: number }>(kept: readonly N[], posted: number): N | undefined =>
+  kept.filter((n) => n.at > posted).sort((a, b) => a.at - b.at)[0];
 
 /** A due reminder newer than the last one this phone showed (kept across reloads). */
 export const isNewReminder = (at: number | undefined, lastShown: number): boolean => at !== undefined && at > lastShown;

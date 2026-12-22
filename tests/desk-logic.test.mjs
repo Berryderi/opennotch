@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { CAPTURE_RETRY_MS, captureDecision, cleanCode, fmtTimer, fpsFrom, isNewReminder, level, linkState, macHeard, NEW_PHONE_MS, newPhones, pickMime } from "../src/components/desk/deskLogic.ts";
+import { CAPTURE_RETRY_MS, captureDecision, cleanCode, fmtTimer, fpsFrom, isNewReminder, level, linkState, macHeard, NEW_PHONE_MS, newPhones, nextReminder, pickMime, showReply } from "../src/components/desk/deskLogic.ts";
 
 test("desktop waits at startup and resumes on the first connected poll", () => {
   assert.equal(captureDecision(false, null, false), "pause");
@@ -110,4 +110,23 @@ test("a reminder is shown once, also after a reload", () => {
   assert.equal(isNewReminder(10, 10), false);
   assert.equal(isNewReminder(9, 10), false);
   assert.equal(isNewReminder(undefined, 0), false);
+});
+
+test("a reminder has its own line: an open card and its words stay as they were", () => {
+  const card = { kind: "confirm", title: "Restart the PC?", no: "no" };
+  const open = showReply({ caption: null, card: null, reminder: null }, { id: 4, text: "Restart the PC now? Say confirm, or no", card });
+  const after = showReply(open, { id: 5, text: "Reminder: something else", reminder: 10 });
+  assert.equal(after.card, open.card);
+  assert.equal(after.card.text, "Restart the PC now? Say confirm, or no");
+  assert.equal(after.caption, open.caption);
+  assert.equal(after.reminder, "Reminder: something else");
+  // The next answer replaces caption and card, not the reminder.
+  assert.deepEqual(showReply(after, { id: 6, text: "Opened Notepad" }), { caption: "Opened Notepad", card: null, reminder: "Reminder: something else" });
+});
+
+test("the PC page posts each kept reminder once, oldest first", () => {
+  const kept = [{ text: "b", at: 20 }, { text: "a", at: 10 }];
+  assert.equal(nextReminder(kept, 0).text, "a");
+  assert.equal(nextReminder(kept, 10).text, "b");
+  assert.equal(nextReminder(kept, 20), undefined);
 });

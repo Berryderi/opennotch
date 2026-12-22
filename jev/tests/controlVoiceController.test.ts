@@ -877,6 +877,14 @@ describe("the PC agent (setting on)", () => {
     expect(result!.replies).toContain("I looked at your screen. It is the calendar.");
   });
 
+  it("a list longer than an error may be reaches the phone whole, ending included", async () => {
+    const elements = Array.from({ length: 20 }, (_, i) => ({ type: "Button", name: `Quarterly report number ${i}`, rect: { x: 20 * i, y: 10, w: 10, h: 10 }, enabled: true, editable: false, password: false }));
+    const r = rig({ scan: elements });
+    const list = (await inject(r, "show numbers", 30_000, true)).replies.at(-1)!;
+    expect(list.length).toBeGreaterThan(300);
+    expect(list).toContain("20 Quarterly report number 19. Say a number");
+  });
+
   it("\"show numbers\" from the phone gets the whole list, and a tapped number on it clicks", async () => {
     const elements = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => ({ type: "Button", name: `Quarterly report number ${"x".repeat(i)}`, rect: { x: 20 * i, y: 10, w: 10, h: 10 }, enabled: true, editable: false, password: false }));
     const r = rig({ scan: elements });

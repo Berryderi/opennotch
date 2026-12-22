@@ -21,7 +21,7 @@ import { normalise, typedPlaceholder } from "../core/control/text";
 import type { CursorCommand } from "../core/screen/commands";
 import { contains, sameRects, type Rect } from "../core/screen/displays";
 import type { Point } from "../core/screen/point";
-import { scrubError } from "../core/screen/scrub";
+import { scrubError, scrubReply } from "../core/screen/scrub";
 import type { Logger } from "../core/log";
 import { modelBytes } from "../core/voiceModel";
 import { AgentDriver, type VoiceAgentDeps } from "./agentVoice";
@@ -312,7 +312,7 @@ export class VoiceController {
     if (!still()) {
       const open = s ? this.openQuestion(s) : null;
       this.deps.log.info("control_inject_stale", { open: open !== null });
-      return { heard: text, replies: [open !== null ? this.scrub(open) : INJECT_NOT_OPEN], ok: false };
+      return { heard: text, replies: [open !== null ? this.scrubReply(open) : INJECT_NOT_OPEN], ok: false };
     }
     // A choice on the agent's follow-up question (#27) is said as "the second one": a bare "2" is the executor's
     // number grammar, which would drop the question instead of answering it.
@@ -342,8 +342,8 @@ export class VoiceController {
     if (open === null) return false;
     const forms = [open];
     if (this.agentAsks(s)) forms.push(s.agent!.asking!); // the question itself, without "Jev asked: "
-    const want = this.scrub(expect).trim();
-    return forms.flatMap((q) => [q, clip(q, MAX_PILL_CHARS), clip(q, MAX_LONG_PILL_CHARS)]).some((q) => this.scrub(q).trim() === want);
+    const want = this.scrubReply(expect).trim();
+    return forms.flatMap((q) => [q, clip(q, MAX_PILL_CHARS), clip(q, MAX_LONG_PILL_CHARS)]).some((q) => this.scrubReply(q).trim() === want);
   }
 
   /**
@@ -463,7 +463,7 @@ export class VoiceController {
       // The agent's question is drawn, not said, so say() never kept it: the phone gets the exact thing it asks to
       // confirm (live run 2026-11-30: it got an earlier step's "Done" and the command timed out unseen). A question is
       // not a failure, so it does not count as warned.
-      const text = this.scrub(asking.text);
+      const text = this.scrubReply(asking.text);
       if (replies.at(-1) !== text) replies.push(text);
     }
     if (!acted && replies.length === 0) replies.push(INJECT_NOT_TAKEN);
@@ -516,6 +516,10 @@ export class VoiceController {
 
   private whenCurrent(s: Session, fn: () => void): void {
     if (this.session === s) fn();
+  }
+
+  private scrubReply(text: string): string {
+    return scrubReply(text, this.deps.profileDir);
   }
 
   private scrub(err: unknown): string {
@@ -1194,7 +1198,7 @@ export class VoiceController {
   private collect(text: string, tone: PillTone): void {
     const c = this.capture;
     if (!c || text === c.echo || text === WORKING_PILL) return;
-    const scrubbed = this.scrub(text);
+    const scrubbed = this.scrubReply(text);
     if (c.replies.at(-1) !== scrubbed) c.replies.push(scrubbed);
     if (tone === "warn") c.warned = true;
   }

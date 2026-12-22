@@ -119,7 +119,7 @@ function saidName(name: string): string {
     .replace(HIDDEN_CHARS, "")
     .replace(/[“”„‟«»"]/g, "'")
     .replace(/[,;\s]+/g, " ")
-    .replace(/(\d)[.)]/g, "$1")
+    .replace(/(\d)[.)]+/g, "$1")
     .trim();
   const chars = Array.from(plain);
   if (chars.length === 0) return "(no name)";

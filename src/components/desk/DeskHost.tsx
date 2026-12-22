@@ -15,7 +15,7 @@ import { ClipQueue, NOT_SENT } from "@/lib/desk/clipQueue";
 import { followLate } from "@/lib/desk/lateAnswer";
 import { clipToWav16k } from "@/lib/desk/jevAudio";
 import { clampScreen } from "@/lib/desk/screens";
-import { captureDecision, newPhones } from "./deskLogic";
+import { captureDecision, newPhones, nextReminder } from "./deskLogic";
 import { captureAppScreen, desktopApi, type DesktopApi } from "./desktopCapture";
 import { ClaudeKeyRow } from "./ClaudeKeyRow";
 import { autoOutput, parseHostParams, parsePredelay, playsAudio, showsScreen } from "./hostParams";
@@ -47,7 +47,20 @@ const DROPPED_TEXT = {
   late: "Skipped: that waited too long. Say it again.",
 } as const;
 const STOP_EXPECT = "stop"; // a tapped "stop" answers no particular question, but the route wants one named
-const KEPT_REMINDERS = 10; // for a phone that is not connected yet
+/** The last due reminder posted to the phone (or cleared by a removal), so a reload of this page does not post it again. */
+const POSTED_KEY = "opennotch-posted-reminder";
+const postedReminder = (): number => {
+  try {
+    return Number(localStorage.getItem(POSTED_KEY)) || 0;
+  } catch {
+    return 0; // storage off: the phone drops repeats
+  }
+};
+const keepPostedReminder = (at: number) => {
+  try {
+    localStorage.setItem(POSTED_KEY, String(at));
+  } catch {}
+};
 // "both" keeps the original subtitle word for word.
 const ROLE_SUBTITLE: Record<HostRole, string> = {
   both: "Keep this tab open on the Mac. It shares the screen and plays the phone's voice for VoiceOS.",
@@ -277,14 +290,16 @@ export default function DeskHost() {
     if (!jev) return;
     let stop = false;
     let sending = false;
-    let held: { text: string; at: number }[] = []; // due reminders the phone has not had; a reload of this page drops them
+    let kept: { text: string; at: number }[] = []; // the engine's due reminders, as of the last health answer
     const send = async () => {
       if (sending) return;
       sending = true;
       try {
-        while (!stop && held.length > 0 && phoneOnlineRef.current && codeRef.current) {
-          await postReminder(codeRef.current, held[0]!.text, held[0]!.at);
-          held = held.slice(1);
+        let next = nextReminder(kept, postedReminder());
+        while (!stop && next && phoneOnlineRef.current && codeRef.current) {
+          await postReminder(codeRef.current, next.text, next.at);
+          keepPostedReminder(next.at);
+          next = nextReminder(kept, next.at);
         }
       } catch (err) {
         console.warn(JSON.stringify({ event: "desk.reminder_failed", error: message(err) }));
@@ -297,7 +312,7 @@ export default function DeskHost() {
         (h) => {
           if (stop) return;
           setJevState(h);
-          held = [...held, ...(h.notices ?? [])].slice(-KEPT_REMINDERS);
+          kept = h.notices ?? [];
           void send();
         },
         () => !stop && setJevState({ ok: false }),
@@ -1060,7 +1075,12 @@ export default function DeskHost() {
           </div>
         ) : null}
 
-        <PairedPhones onRemoved={() => dropCommandsRef.current()} />
+        <PairedPhones
+          onRemoved={() => {
+            dropCommandsRef.current();
+            keepPostedReminder(Date.now()); // what came due before now is not for a phone paired later
+          }}
+        />
 
         <details className="desk-details">
           <summary>Details</summary>
@@ -1194,9 +1214,10 @@ function PairedPhones({ onRemoved }: { onRemoved: () => void }) {
   const remove = async (run: () => Promise<unknown>) => {
     try {
       await run();
-      onRemoved();
     } catch (err) {
       setError(message(err));
+    } finally {
+      onRemoved(); // also when saving failed: the phone is removed for now all the same
     }
     await refresh();
   };

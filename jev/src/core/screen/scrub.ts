@@ -24,6 +24,9 @@ function replaceAll(text: string, needle: string, placeholder: string, token = f
   return text.replace(new RegExp(pattern, "giu"), placeholder);
 }
 
+/** A reply for the phone: the profile folder hidden and nothing cut, so a list keeps its ending. */
+export const scrubReply = (text: string, profileDir: string): string => replaceAll(text, profileDir, PROFILE_PLACEHOLDER);
+
 /**
  * An error safe for the pill and the log: the item's path, its file name (as a whole word: a short
  * name such as "a" must not eat every "a") and the profile folder replaced (shell.openPath and spawn

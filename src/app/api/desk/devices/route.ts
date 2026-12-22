@@ -5,7 +5,7 @@
 // A removal takes effect at once: the phone's waiting long-polls end and its next request gets 401 "removed".
 import { fail, json, refuseUnlessThisMac } from "@/lib/desk/http";
 import { deviceRegistry } from "@/lib/desk/devices";
-import { ONLINE_MS, wakeEveryone } from "@/lib/desk/store";
+import { dropReminders, ONLINE_MS, wakeEveryone } from "@/lib/desk/store";
 import type { DeskDevice } from "@/lib/desk/client";
 
 export const dynamic = "force-dynamic";
@@ -31,12 +31,14 @@ export function DELETE(request: Request) {
   const registry = deviceRegistry();
   if (params.get("all") === "1") {
     const { count, saved } = registry.removeAll();
+    dropReminders();
     wakeEveryone();
     return saved ? json({ ok: true, removed: count }) : fail(500, NOT_SAVED);
   }
   const id = params.get("id") ?? "";
   const removed = registry.remove(id);
   if (!removed) return fail(404, "No paired phone with that id.");
+  dropReminders();
   wakeEveryone();
   return removed.saved ? json({ ok: true }) : fail(500, NOT_SAVED);
 }
