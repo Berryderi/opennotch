@@ -87,7 +87,7 @@ class FakeHelper implements ControlHelperPort {
     return { ok: true, hwnd: w.hwnd, names: (this.elements.get(w.hwnd) ?? []).filter((e) => holds(e.rect)).map((e) => e.name), cut: false };
   }
   /** What has the keyboard; a function to change it between the question and the key. */
-  focusReply: FocusReply | (() => FocusReply) = { ok: true, name: "", cut: false, editable: false, page: false };
+  focusReply: FocusReply | (() => FocusReply) = { ok: true, name: "OK", cut: false, editable: false, page: false };
   async focused(): Promise<FocusReply> {
     return typeof this.focusReply === "function" ? this.focusReply() : this.focusReply;
   }
@@ -96,10 +96,6 @@ class FakeHelper implements ControlHelperPort {
     this.clickedIn.push(hwnd);
     this.pointerAt = at;
     return this.replies.click ?? OK;
-  }
-  async clickHere(button: string): Promise<InputReply> {
-    this.calls.push(`clickHere ${button}`);
-    return this.replies.clickHere ?? OK;
   }
   async scroll(at: Point | null, notches: number): Promise<InputReply> {
     this.scrolls.push({ at, notches });
@@ -1086,7 +1082,8 @@ describe("click here", () => {
     await r.tick(CUE_MS + 1);
     expect(await promise).toEqual({ ok: true });
     expect(r.cues[0]!.rect).toMatchObject({ x: 472, y: 472 });
-    expect(r.helper.calls).toContain("clickHere right");
+    expect(r.helper.clicks).toEqual([{ at: { x: 500, y: 500 }, button: "right" }]);
+    expect(r.helper.clickedIn).toEqual([1]);
   });
 
   it("in head mode goes to the head pointer with the time it was heard", async () => {
@@ -1843,11 +1840,52 @@ describe("no risky thing is pressed without a question that names it", () => {
     const { promise } = r.start([{ op: "clickHere", button: "left" }]);
     await r.tick(CUE_MS + 10);
     expect(question(r)).toBe("Click “Send” in app1. Say confirm to click it, or stop");
-    expect(r.helper.calls).not.toContain("clickHere left");
+    expect(r.helper.clicks).toEqual([]);
     r.exec.confirm();
     await r.tick(CUE_MS + 10);
     expect(await promise).toEqual({ ok: true });
-    expect(r.helper.calls).toContain("clickHere left");
+    expect(r.helper.clicks).toEqual([{ at: { x: 500, y: 500 }, button: "left" }]);
+  });
+
+  it("'click it' clicks where and in the window that was asked about, though the pointer moved during the question", async () => {
+    const r = rig();
+    r.helper.elements.set(1, [el("Send", 480, 490)]);
+    const { promise } = r.start([{ op: "clickHere", button: "left" }]);
+    await r.tick(CUE_MS + 10);
+    r.helper.pointerAt = { x: 20, y: 30 };
+    r.exec.confirm();
+    await r.tick(CUE_MS + 10);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.helper.clicks).toEqual([{ at: { x: 500, y: 500 }, button: "left" }]);
+    expect(r.helper.clickedIn).toEqual([1]);
+  });
+
+  for (const step of [{ op: "clickHere", button: "right" }, { op: "clickNumber", n: 1, button: "right" }] as const) {
+    it(`a right-click in a terminal asks first (${step.op})`, async () => {
+      const r = rig();
+      r.helper.wins = [win(3, { x: 0, y: 0, w: 800, h: 600 }, { process: "cmd", title: "cmd", foreground: true })];
+      r.helper.elements.set(3, [el("Text area", 100, 100)]);
+      if (step.op === "clickNumber") await r.start([{ op: "showNumbers" }]).promise;
+      const { promise } = r.start([step]);
+      await r.tick(CUE_MS + 10);
+      expect(question(r)).toContain("Right-click in Command Prompt: it may paste");
+      expect(r.helper.clicks).toEqual([]);
+      r.exec.confirm();
+      await r.tick(2 * CUE_MS + 10);
+      expect(await promise).toEqual({ ok: true });
+      expect(r.helper.clicks).toHaveLength(1);
+    });
+  }
+
+  it("counts the time it waited on its own question", async () => {
+    const r = rig();
+    r.helper.focusReply = focus("Delete file");
+    const { promise } = r.start([{ op: "press", keys: "enter" }], "agent");
+    await r.tick(5000);
+    r.exec.confirm();
+    await r.tick(10);
+    await promise;
+    expect(r.exec.askedMs).toBeGreaterThanOrEqual(5000);
   });
 
   for (const source of ["grammar", "ai", "agent"] as const) {

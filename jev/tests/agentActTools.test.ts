@@ -28,13 +28,12 @@ class FakeDesktop implements ControlHelperPort, AgentActHelper {
   settings: string[] = [];
   failSettings = false;
   windows = async (): Promise<WindowInfo[]> => this.wins.map((w) => ({ ...w }));
-  focused = async (): Promise<FocusReply> => ({ ok: true, name: "", cut: false, editable: false, page: false });
+  focused = async (): Promise<FocusReply> => ({ ok: true, name: "OK", cut: false, editable: false, page: false });
   scan = async (hwnd: number): Promise<ScanReply> => ({ window: this.wins.find((w) => w.hwnd === hwnd)!, elements: this.elements, truncated: false, ms: 1 });
   pointer = async (): Promise<Point> => ({ x: 5, y: 5 });
   hit = async (): Promise<HitReply> => ({ ok: true, hwnd: 1, names: this.elements.map((e) => e.name), cut: false });
   find = async (): Promise<FindReply> => ({ ok: true, items: [] });
   click = async (): Promise<InputReply> => (this.inputs.push("click"), OK);
-  clickHere = async (): Promise<InputReply> => (this.inputs.push("clickHere"), OK);
   scroll = async (): Promise<InputReply> => (this.inputs.push("scroll"), OK);
   type = async (text: string): Promise<InputReply> => (this.inputs.push(`type ${text.length}`), this.typeReply);
   keys = async (chord: string): Promise<InputReply> => (this.inputs.push(`keys ${chord}`), OK);

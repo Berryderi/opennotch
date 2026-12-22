@@ -64,6 +64,8 @@ export interface AgentDriverPorts {
   slots: AgentSlots;
   helper: Pick<ControlHelperPort, "windows" | "pointer">;
   screens(): ScreenInfo[];
+  /** The session executor's running total of time spent on its questions (loop.ts, AgentPorts.askedMs). */
+  askedMs?(): number;
   every(ms: number, fn: () => void): () => void;
   after(ms: number, fn: () => void): () => void;
   now(): number;
@@ -321,6 +323,7 @@ export class AgentDriver {
         // A follow-up also carries the earlier request's text reads: the model's own question may quote what it read
         // ("The contract says ... Should I email this to Sam?"), and only these are added, so no other rule changes.
         callNeedsConfirm: (call, tried) => this.isSend(req, call, say, [...earlierReads(earlier, req.carriedRead), ...tried]),
+        askedMs: () => this.ports.askedMs?.() ?? 0,
         log: this.ports.log,
         now: () => this.ports.now(),
       },

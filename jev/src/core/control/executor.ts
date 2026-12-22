@@ -213,6 +213,7 @@ export class Executor {
   private numbered: Numbered[] = [];
   private stopNumbersTimer: (() => void) | null = null;
   private confirming = false;
+  private asked = 0;
 
   constructor(private readonly ports: ExecutorPorts) {}
 
@@ -235,6 +236,11 @@ export class Executor {
     this.abort(reason === "mouse" ? "mouse" : "cancelled");
     this.clearNumbers();
     this.ports.ui.hideCue();
+  }
+
+  /** All the time runs have spent waiting for an answer: the agent does not count it as its own. */
+  get askedMs(): number {
+    return this.asked;
   }
 
   /** "confirm": goes ahead with the risky click that is waiting. False when nothing was waiting. */
@@ -310,6 +316,7 @@ export class Executor {
   /** Waits `ms`, or for a delivered answer; throws if the run is cancelled meanwhile. */
   private async wait(s: Session, ms: number, kind: Waiting["kind"]): Promise<Delivered | typeof TIMEOUT> {
     this.alive(s);
+    const from = this.ports.now();
     const result = await new Promise<Delivered | typeof TIMEOUT | "aborted">((resolve) => {
       const stopTimer = this.ports.after(ms, () => finish(TIMEOUT));
       const finish = (value: Delivered | typeof TIMEOUT | "aborted"): void => {
@@ -320,6 +327,7 @@ export class Executor {
       const waiting: Waiting = { kind, deliver: (v) => finish(v), abort: () => finish("aborted") };
       s.waiting = waiting;
     });
+    if (kind !== "sleep") this.asked += this.ports.now() - from;
     this.alive(s);
     return result === "aborted" ? TIMEOUT : result;
   }
@@ -411,9 +419,9 @@ export class Executor {
       case "click":
         return this.clickNamed(s, step.what, step.button, opts);
       case "clickHere":
-        return this.clickHere(s, step.button, opts.heardAt);
+        return this.clickHere(s, step.button, opts);
       case "clickNumber":
-        return this.clickNumber(s, step.n, step.button);
+        return this.clickNumber(s, step.n, step.button, opts.source);
       case "showNumbers":
         return this.showNumbers(s, step.screen);
       case "hideNumbers":
@@ -454,7 +462,7 @@ export class Executor {
           // (the helper refuses it once another window is in front).
           await this.askConfirm(s, win ? win.rect : null, win ? PLAN_DELETE_ASK : PLAN_DELETE_NO_WINDOW_ASK);
         } else if (!(win && isTerminal(win))) {
-          await this.askAboutKey(s, win, step.keys);
+          await this.askAboutKey(s, win, step.keys, opts.source);
         }
         return this.input(s, () => this.ports.helper.keys(step.keys, win ? win.hwnd : null));
       }
@@ -731,11 +739,7 @@ export class Executor {
     const { elements, win } = await this.scanTarget(s);
     // The click is sent only to this window (the hit test before it refuses any other), so this is the one checked.
     if (opts.inputGuard && !opts.inputGuard(win, "click")) throw new Stop("blocked");
-    if (isTerminal(win)) {
-      // A click may move the cursor in the line, and a right-click pastes in a classic console (follow-up 2, item 4).
-      s.line = { hwnd: win.hwnd, text: null };
-      if (button === "right" && opts.source !== "agent") await this.askConfirm(s, win.rect, pasteAsk(win, "right-click"));
-    }
+    await this.terminalClick(s, win, win.rect, button, opts.source);
     let found: GroundResult;
     try {
       found = await this.call(s, () => this.ports.ground(what, elements));
@@ -772,10 +776,11 @@ export class Executor {
     return chosen;
   }
 
-  private async clickNumber(s: Session, n: number, button: MouseButton): Promise<void> {
+  private async clickNumber(s: Session, n: number, button: MouseButton, source: RunOptions["source"]): Promise<void> {
     const item = this.numbered.find((b) => b.n === n);
     if (!item) throw new Stop("not_found");
     this.clearNumbers();
+    if (item.win) await this.terminalClick(s, item.win, item.rect, button, source);
     await this.clickElement(s, item, button);
   }
 
@@ -820,10 +825,10 @@ export class Executor {
   }
 
   /** Enter, Space and Delete can press or remove what has the keyboard: asked about by name (askText.ts). */
-  private async askAboutKey(s: Session, win: WindowInfo | null, keys: KeyChord): Promise<void> {
+  private async askAboutKey(s: Session, win: WindowInfo | null, keys: KeyChord, source: RunOptions["source"]): Promise<void> {
     if (keys !== "enter" && keys !== "ctrl+enter" && keys !== "space" && keys !== "delete") return;
     const focus = await this.call(s, () => this.ports.helper.focused());
-    const ask = keyAsk(keys, focus, win);
+    const ask = keyAsk(keys, focus, win, source === "grammar");
     if (ask === null) return;
     await this.askConfirm(s, win ? win.rect : null, ask);
     // The yes was for that thing: the key goes only if it still has the keyboard.
@@ -867,7 +872,16 @@ export class Executor {
     if (farther(after, before, MOUSE_MOVED_PX)) throw new Stop("mouse");
   }
 
-  private async clickHere(s: Session, button: MouseButton, heardAt: number): Promise<void> {
+  /** A click in a terminal may move the cursor in the line, and a right-click pastes in a classic console. True: asked. */
+  private async terminalClick(s: Session, win: WindowInfo, rect: Rect, button: MouseButton, source: RunOptions["source"]): Promise<boolean> {
+    if (!isTerminal(win)) return false;
+    s.line = { hwnd: win.hwnd, text: null };
+    if (button !== "right" || source === "agent") return false;
+    await this.askConfirm(s, rect, pasteAsk(win, "right-click"));
+    return true;
+  }
+
+  private async clickHere(s: Session, button: MouseButton, { heardAt, source }: RunOptions): Promise<void> {
     if (this.ports.pointerCommand) {
       if (!this.ports.pointerCommand(buttonCommand(button), heardAt)) throw new Stop("no_pointer");
       return;
@@ -877,11 +891,17 @@ export class Executor {
     const box: Rect = { x: at.x - half, y: at.y - half, w: HERE_BOX_PX, h: HERE_BOX_PX };
     await this.ring(s, box);
     // The same rule as a click by name: what is under the pointer is read, and a risky thing is asked about.
-    const there = await this.call(s, () => this.ports.helper.hit(at));
+    let there = await this.call(s, () => this.ports.helper.hit(at));
     if (!there.ok) throw new Stop(there.reason === "blocked" ? "unreadable" : there.reason);
-    const win = (await this.call(s, () => this.ports.helper.windows())).find((w) => w.hwnd === there.hwnd) ?? null;
+    const { hwnd } = there;
+    const win = (await this.call(s, () => this.ports.helper.windows())).find((w) => w.hwnd === hwnd) ?? null;
+    if (win && (await this.terminalClick(s, win, box, button, source))) {
+      await this.ring(s, box);
+      there = await this.hitAt(s, at, hwnd);
+    }
     await this.askIfRisky(s, at, box, win, there);
-    await this.input(s, () => this.ports.helper.clickHere(button));
+    // The click goes to the point and window that were read, wherever the pointer is by now.
+    await this.input(s, () => this.ports.helper.click(at, button, hwnd));
     s.lastPointer = at;
   }
 

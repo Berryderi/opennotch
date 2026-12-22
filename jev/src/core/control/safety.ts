@@ -3,8 +3,6 @@
 //
 // Nothing here ever contains text read from the screen: a refusal is a code from a closed list, and its pill text is
 // written in this file, so a page or window title cannot reach the pill or the log through a failure message.
-import { normalise } from "./text";
-
 /**
  * Words (or two-word phrases) that make a click need "confirm" when they appear in the element's own name. Whole
  * words only: "pay" is risky, "paypal" and "payment" are not matched by it. Plain plurals and the spaced or joined
@@ -18,11 +16,14 @@ export const RISKY_WORDS: readonly string[] = [
 /** Other spellings of the same actions that a screen may use. They only add to the list above. */
 const RISKY_SPELLINGS: readonly string[] = ["logout", "signout", "shutdown", "check out", "log off", "sign off"];
 
-/** Marks that combine with a letter (accents) and zero-width or soft-hyphen characters that hide a word from a match. */
-const INVISIBLE = /[̀-ͯ­​-‏⁠﻿]/g;
-/** Separators inside one written word: "sign-out", "log_out", "delete/remove". */
-const WORD_PARTS = /[._\-/:@]/;
-const PLURAL_ENDINGS = ["s", "es"] as const;
+/**
+ * Every character that does not show: format characters (direction marks, zero-width, tags), fillers and variation
+ * selectors (Unicode's "default ignorable"), the blank braille cell, and control characters that are not spaces.
+ */
+// eslint-disable-next-line no-control-regex
+export const HIDDEN_CHARS = /[\p{Default_Ignorable_Code_Point}\p{Cf}\u2800]|(?!\s)\p{Cc}/gu;
+/** Stands where hidden characters were: inside a word it is passed over, between two words it separates them. */
+const GAP = "\u0001";
 
 /**
  * Cyrillic and Greek lower-case letters that look like Latin ones, so "Dеlete" (Cyrillic e) is still "delete".
@@ -37,38 +38,36 @@ const LOOKALIKES: Readonly<Record<string, string>> = {
 };
 const LOOKALIKE = new RegExp(`[${Object.keys(LOOKALIKES).join("")}]`, "g");
 
-function tokensOf(name: string): string[] {
-  const folded = name.toLowerCase().replace(LOOKALIKE, (ch) => LOOKALIKES[ch] ?? ch);
-  const flat = normalise(folded.normalize("NFKD").replace(INVISIBLE, ""));
-  if (flat === "") return [];
-  const out: string[] = [];
-  for (const token of flat.split(" ")) {
-    const parts = token.split(WORD_PARTS).filter((p) => p !== "");
-    out.push(...(parts.length > 0 ? parts : [token]));
-  }
-  return out;
+/** Lower case, accents off, look-alikes folded, hidden characters marked. */
+function folded(name: string): string {
+  return name
+    .normalize("NFKD")
+    .replace(HIDDEN_CHARS, GAP)
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(LOOKALIKE, (ch) => LOOKALIKES[ch] ?? ch);
 }
 
-const PHRASES: readonly (readonly string[])[] = [...RISKY_WORDS, ...RISKY_SPELLINGS].map((p) => p.split(" "));
-
-function tokenIs(token: string, word: string): boolean {
-  return token === word || PLURAL_ENDINGS.some((end) => token === word + end);
+/** A phrase as a whole word or words, plain plural included, with or without gaps inside. */
+function pattern(phrase: string): RegExp {
+  const words = phrase.split(" ").map((w) => `${[...w].join(`${GAP}*`)}(?:${GAP}*(?:e${GAP}*)?s)?`);
+  return new RegExp(`(?<![\\p{L}\\p{N}])${words.join("[^\\p{L}\\p{N}]+")}(?![\\p{L}\\p{N}])`, "u");
 }
+
+const PATTERNS = [...RISKY_WORDS, ...RISKY_SPELLINGS].map((phrase) => ({ phrase, find: pattern(phrase) }));
 
 /**
- * True when the element's name contains a risky word as a whole word ("Delete account", "Sign out", "Place order").
- * Names are compared in lower case with punctuation, accents and invisible characters removed, so "SIGN-OUT" and
- * "Del​ete" are caught too. A check on the real name, in code, never on what a plan or a model says.
+ * The risky word or phrase the element's name contains as whole words ("Delete account", "Sign out", "Place order"),
+ * from the lists above, or null. Compared in lower case without accents, and characters that do not show neither hide
+ * a word nor join two. A check on the real name, in code, never on what a plan or a model says.
  */
+export function riskyWordIn(name: string): string | null {
+  const text = folded(name);
+  return PATTERNS.find((p) => p.find.test(text))?.phrase ?? null;
+}
+
 export function isRiskyName(name: string): boolean {
-  const tokens = tokensOf(name);
-  if (tokens.length === 0) return false;
-  return PHRASES.some((phrase) => {
-    for (let at = 0; at + phrase.length <= tokens.length; at += 1) {
-      if (phrase.every((word, i) => tokenIs(tokens[at + i]!, word))) return true;
-    }
-    return false;
-  });
+  return riskyWordIn(name) !== null;
 }
 
 // ---------- refusals ----------

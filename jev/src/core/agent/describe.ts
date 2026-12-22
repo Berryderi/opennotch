@@ -36,9 +36,9 @@ const CONFIRM_TAIL = ". Say confirm, or no";
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 /** Characters that change how the text around them shows (direction overrides) or do not show at all. */
-const HIDDEN_OR_REORDERING = /[­؜​-‏‪-‮⁠-⁤⁦-⁩﻿]/;
+const HIDDEN_OR_REORDERING = /[\p{Cf}\u115f\u1160\u3164\uffa0\u2800]/u;
 
-const HIDDEN_OR_REORDERING_ALL = new RegExp(HIDDEN_OR_REORDERING.source, "g");
+const HIDDEN_OR_REORDERING_ALL = new RegExp(HIDDEN_OR_REORDERING.source, "gu");
 
 /** Line breaks and tabs become spaces: the pill is one paragraph. */
 function oneLine(s: string): string {

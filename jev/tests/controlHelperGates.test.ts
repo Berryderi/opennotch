@@ -27,7 +27,7 @@ const ACTS = /\b(Send|SetCursorPos|SetForegroundWindow|ShowWindow|ShowWindowAsyn
 const GATES = /\b(PointRefuse|Refuse|InputBlock)\(/;
 
 describe("control helper: every input path is gated", () => {
-  it.each(["Click", "ClickHere", "Scroll", "Type", "Keys", "Focus", "WinOp", "MoveWin"])("%s asks a gate before it acts", (name) => {
+  it.each(["Click", "Scroll", "Type", "Keys", "Focus", "WinOp", "MoveWin"])("%s asks a gate before it acts", (name) => {
     const text = body(name);
     const gate = text.search(GATES);
     const act = text.search(ACTS);

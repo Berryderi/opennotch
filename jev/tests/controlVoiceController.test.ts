@@ -90,7 +90,7 @@ class FakeProc implements HelperProcess {
       const names = this.elements.filter((e) => x >= e.rect.x && x < e.rect.x + e.rect.w && y >= e.rect.y && y < e.rect.y + e.rect.h).map((e) => e.name);
       reply(`,"hwnd":${WINDOW_HWND},"names":${JSON.stringify(names)},"cut":false`);
     }
-    else if (cmd === "focused") reply(',"name":"","cut":false,"editable":false,"page":false');
+    else if (cmd === "focused") reply(',"name":"OK","cut":false,"editable":false,"page":false');
     else if (cmd === "pos") reply(',"x":10,"y":10');
     else reply("");
   }

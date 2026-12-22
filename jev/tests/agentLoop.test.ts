@@ -163,6 +163,23 @@ describe("agent loop: limits", () => {
     expect(r.ran.map((c) => c.name)).toEqual(["close_window", "list_windows"]);
   });
 
+  it("does not count time a tool spent waiting on the owner's answer to its own question", async () => {
+    const s = scripted([call("list_windows"), call("list_windows"), ANSWER]);
+    let t = 0;
+    let asked = 0;
+    const r = rig(s.brain, {
+      run: async () => {
+        t += 40_000;
+        asked += 40_000; // the click or key waited for "confirm" inside the tool
+        return { ok: true, text: "ok" };
+      },
+    });
+    r.ports.now = () => (t += 10);
+    r.ports.askedMs = () => asked;
+    const out = await runAgent({ say: ASKED, context: "" }, r.ports, { maxCalls: 12, maxMs: 30_000 });
+    expect(out.outcome).toBe("answered");
+  });
+
   it("still counts the model's and the tools' time after a confirm", async () => {
     const s = scripted([call("close_window", { window: "Spotify" }), call("list_windows")]);
     let t = 0;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isRefusalCode, isRiskyName, REFUSAL_CODES, REFUSALS, refusalText, RISKY_WORDS } from "../src/core/control/safety";
+import { isRefusalCode, isRiskyName, REFUSAL_CODES, REFUSALS, refusalText, riskyWordIn, RISKY_WORDS } from "../src/core/control/safety";
 
 describe("isRiskyName", () => {
   it("flags every word in the spec's list when it is the name or part of it", () => {
@@ -49,6 +49,24 @@ describe("isRiskyName", () => {
     expect(isRiskyName("Délete")).toBe(true);
     expect(isRiskyName("Delete/Remove")).toBe(true);
     expect(isRiskyName("Delete.")).toBe(true);
+  });
+
+  it("sees a risky word through any character that does not show", () => {
+    // Isolates, overrides, invisible operators, script marks, fillers, a blank braille cell, selectors, tags, controls.
+    const hidden = ["\u2066", "\u202e", "\u2063", "\u180e", "\u061c", "\u3164", "\uffa0", "\u115f", "\u2800", "\ufe0f", "\u034f", "\u{e0041}", "\u{e0100}", "\u0008"];
+    for (const ch of hidden) {
+      const code = ch.codePointAt(0)!.toString(16);
+      expect(isRiskyName(`De${ch}lete account`), `inside ${code}`).toBe(true);
+      expect(isRiskyName(`Delete${ch}account`), `between words ${code}`).toBe(true);
+      expect(isRiskyName(`D${ch}el${ch}ete${ch}account`), `both ${code}`).toBe(true);
+      expect(isRiskyName(`Sign${ch}out`), `phrase ${code}`).toBe(true);
+    }
+  });
+
+  it("says which word it found", () => {
+    expect(riskyWordIn("Read the terms, then delete account")).toBe("delete");
+    expect(riskyWordIn("Sign-out")).toBe("sign out");
+    expect(riskyWordIn("Open")).toBeNull();
   });
 
   it("allows a plain plural", () => {

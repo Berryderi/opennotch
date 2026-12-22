@@ -183,7 +183,6 @@ describe("controlRequestLine", () => {
     expect(controlRequestLine(4, { cmd: "click", at: { x: -1919.6, y: 2.4 }, button: "double", hwnd: 55 })).toBe("4 click -1920 2 double 55");
     expect(controlRequestLine(14, { cmd: "hit", at: { x: 10.4, y: -20 } })).toBe("14 hit 10 -20");
     expect(controlRequestLine(15, { cmd: "find", words: ["english", "essay"] })).toBe("15 find english essay");
-    expect(controlRequestLine(5, { cmd: "clickhere", button: "right" })).toBe("5 clickhere right");
     expect(controlRequestLine(6, { cmd: "scroll", at: { x: 10, y: 20 }, notches: -3 })).toBe("6 scroll 10 20 -3");
     expect(controlRequestLine(7, { cmd: "scroll", at: null, notches: 5 })).toBe("7 scroll - 5");
     expect(controlRequestLine(9, { cmd: "keys", chord: "ctrl+shift+t", hwnd: 55 })).toBe("9 keys ctrl+shift+t 55");
@@ -214,7 +213,7 @@ describe("controlRequestLine", () => {
     ["a handle of zero", { cmd: "focus", hwnd: 0 }],
     ["a fractional handle", { cmd: "focus", hwnd: 1.5 }],
     ["a handle past 32 bits", { cmd: "scan", hwnd: 2 ** 33 }],
-    ["an unknown mouse button", { cmd: "clickhere", button: "middle" }],
+    ["an unknown mouse button", { cmd: "click", at: { x: 1, y: 1 }, button: "middle", hwnd: 1 }],
     ["an unknown window operation", { cmd: "winop", hwnd: 1, op: "destroy" }],
     ["a non-finite coordinate", { cmd: "click", at: { x: Number.NaN, y: 0 }, button: "left", hwnd: 1 }],
     ["a click with no window to land in", { cmd: "click", at: { x: 1, y: 1 }, button: "left", hwnd: 0 }],
@@ -288,7 +287,6 @@ describe("ControlHelper", () => {
     const { helper, proc } = await started();
     const calls = [
       helper.click({ x: 10, y: 20 }, "left", 55),
-      helper.clickHere("double"),
       helper.scroll(null, -3),
       helper.type("hi there", 55),
       helper.keys("ctrl+c", 55),
@@ -298,15 +296,14 @@ describe("ControlHelper", () => {
     ];
     expect(proc.written).toEqual([
       "1 click 10 20 left 55",
-      "2 clickhere double",
-      "3 scroll - -3",
-      `4 type ${Buffer.from("hi there").toString("base64")} 55`,
-      "5 keys ctrl+c 55",
-      "6 focus 55",
-      "7 winop 55 close",
-      "8 movewin 55 0 0 800 600",
+      "2 scroll - -3",
+      `3 type ${Buffer.from("hi there").toString("base64")} 55`,
+      "4 keys ctrl+c 55",
+      "5 focus 55",
+      "6 winop 55 close",
+      "7 movewin 55 0 0 800 600",
     ]);
-    for (let id = 1; id <= 8; id++) proc.say(`{"id":${id},"ok":true}`);
+    for (let id = 1; id <= 7; id++) proc.say(`{"id":${id},"ok":true}`);
     for (const reply of await Promise.all(calls)) expect(reply).toEqual({ ok: true });
   });
 

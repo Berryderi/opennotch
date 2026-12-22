@@ -149,7 +149,6 @@ export interface ControlHelperPort {
   find(words: string[]): Promise<FindReply>;
   /** Moves the pointer there, then clicks, only while the window at the point is `expectHwnd` ("changed" otherwise). */
   click(at: Point, button: MouseButton, expectHwnd: number): Promise<InputReply>;
-  clickHere(button: MouseButton): Promise<InputReply>;
   scroll(at: Point | null, notches: number): Promise<InputReply>;
   type(text: string, expectHwnd: number): Promise<InputReply>;
   keys(chord: KeyChord, expectHwnd: number | null): Promise<InputReply>;
@@ -452,7 +451,6 @@ export type ControlRequest =
   | { cmd: "find"; words: string[] }
   | { cmd: "sysinfo"; topic: SysTopic }
   | { cmd: "click"; at: Point; button: MouseButton; hwnd: number }
-  | { cmd: "clickhere"; button: MouseButton }
   | { cmd: "scroll"; at: Point | null; notches: number }
   | { cmd: "type"; text: string; hwnd: number }
   | { cmd: "keys"; chord: KeyChord; hwnd: number | null }
@@ -490,8 +488,6 @@ export function controlRequestLine(id: number, req: ControlRequest): string {
       return `${id} sysinfo ${req.topic}`;
     case "click":
       return `${id} click ${int(req.at.x)} ${int(req.at.y)} ${buttonArg(req.button)} ${hwndArg(req.hwnd)}`;
-    case "clickhere":
-      return `${id} clickhere ${buttonArg(req.button)}`;
     case "scroll": {
       if (!Number.isInteger(req.notches) || req.notches === 0 || Math.abs(req.notches) > MAX_NOTCHES) throw new RangeError(`control helper: bad notch count ${req.notches}`);
       return req.at ? `${id} scroll ${int(req.at.x)} ${int(req.at.y)} ${req.notches}` : `${id} scroll - ${req.notches}`;
@@ -636,10 +632,6 @@ export class ControlHelper implements ControlHelperPort {
 
   click(at: Point, button: MouseButton, expectHwnd: number): Promise<InputReply> {
     return this.input({ cmd: "click", at, button, hwnd: expectHwnd });
-  }
-
-  clickHere(button: MouseButton): Promise<InputReply> {
-    return this.input({ cmd: "clickhere", button });
   }
 
   scroll(at: Point | null, notches: number): Promise<InputReply> {
