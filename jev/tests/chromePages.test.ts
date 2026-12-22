@@ -296,7 +296,7 @@ describe("readChromePages", () => {
 
 describe("copies of the history an earlier run left behind", () => {
   const NAME = "jev-launcher-history-0f8fad5b-d9cb-469f-a165-70867728950e.db";
-  const quiet = { info: () => {}, warn: () => {}, error: () => {} };
+  const quiet: Logger = { info: () => {}, warn: () => {}, error: () => {} };
   const inTemp = async (run: (dir: string) => Promise<void>): Promise<void> => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "jev-copies-"));
     try {

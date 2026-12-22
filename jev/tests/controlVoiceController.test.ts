@@ -333,6 +333,23 @@ function rig(options: RigOptions = {}) {
   return { agentCalls, controller, timers, events, overlays, procs, transcripts, changes, notices, opened, brainCalls, download, warmed, pointerCommands, logged, written, start, say, cancelledCue: () => cancelledCue, helped: () => helped };
 }
 
+const AUDIO = new Float32Array(SAMPLE_RATE);
+/** Starts inject() and moves the fake clock until it answers (or `maxMs` pass). `pagesLoad`: the new overlay pages come up, as r.start() does. */
+async function inject(r: ReturnType<typeof rig>, text: string | Error, maxMs = 30_000, pagesLoad = false) {
+  r.transcripts.push(text);
+  let result: Awaited<ReturnType<VoiceController["inject"]>> | undefined;
+  const before = r.overlays.length;
+  const done = r.controller.inject(AUDIO).then((x) => (result = x));
+  if (pagesLoad) for (const o of r.overlays.slice(before)) o.emit("control:ready", {});
+  await settle();
+  for (let waited = 0; result === undefined && waited < maxMs; waited += BATCH_MS) {
+    r.timers.advance(BATCH_MS);
+    await settle();
+  }
+  await done;
+  return result!;
+}
+
 describe("turning on and off", () => {
   it("opens the audio page on screen 1 and a draw page on each other screen, then shows each screen's number for 2 s", async () => {
     const r = rig();
@@ -1460,23 +1477,6 @@ describe("a waiting question stays (follow-up 2, item 1)", () => {
 });
 
 describe("inject: a command that arrives as audio from outside (the OpenNotch bridge)", () => {
-  const AUDIO = new Float32Array(SAMPLE_RATE);
-  /** Starts inject() and moves the fake clock until it answers (or `maxMs` pass). `pagesLoad`: the new overlay pages come up, as r.start() does. */
-  async function inject(r: ReturnType<typeof rig>, text: string | Error, maxMs = 30_000, pagesLoad = false) {
-    r.transcripts.push(text);
-    let result: Awaited<ReturnType<VoiceController["inject"]>> | undefined;
-    const before = r.overlays.length;
-    const done = r.controller.inject(AUDIO).then((x) => (result = x));
-    if (pagesLoad) for (const o of r.overlays.slice(before)) o.emit("control:ready", {});
-    await settle();
-    for (let waited = 0; result === undefined && waited < maxMs; waited += BATCH_MS) {
-      r.timers.advance(BATCH_MS);
-      await settle();
-    }
-    await done;
-    return result!;
-  }
-
   // Live run 2026-11-30: the phone got "Done" (an earlier step's pill) while the agent waited for "confirm" on a
   // command, so the owner never saw what would run and it timed out.
   it("an agent call waiting for 'confirm' hands the phone the exact confirm question; 'confirm' then runs it", async () => {
