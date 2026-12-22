@@ -23,6 +23,7 @@ You need Node.js 22.18 or newer.
 ```
 npm ci
 npm run lint
+npm run jev:typecheck
 npm run build
 npm test
 ```
@@ -45,7 +46,14 @@ and in a second terminal:
 npm run desk:test
 ```
 
-Never point it at the OpenNotch app you are using. Quit the app before `npm run build` if it runs from the same folder. The main tests expect Windows.
+If you touched the PC page or how it talks to Jev, also run the Jev page test. It starts its own server on port 3201, with a fake Jev:
+
+```
+npm run build
+npm run desk:jev-test
+```
+
+Never point `desk:test` at the OpenNotch app you are using. Quit the app before `npm run build` if it runs from the same folder. The main tests expect Windows.
 
 ## No secrets
 

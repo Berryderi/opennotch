@@ -64,6 +64,6 @@ body:
     attributes:
       label: Logs or error text
       description: |
-        The log is `server.log` in `%APPDATA%\opennotch`.
+        The logs are `server.log` in `%APPDATA%\opennotch` and, for voice and AI failures, the files in `%APPDATA%\opennotch\jev\logs\`.
         **Before you paste, remove:** Claude API keys, your Tailscale names (`*.ts.net`), the 6-digit code, and personal paths such as your user name.
       render: text

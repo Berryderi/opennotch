@@ -1,43 +1,11 @@
 # Try OpenNotch on your Windows PC
 
-OpenNotch is early: there is no installer, so you set it up by hand with the steps below. The full runbook with every check is [DESK.md](DESK.md), section "Desktop app (Windows)".
+OpenNotch is early: there is no installer. This page is how to use it from the phone and what to do when something fails. More on the desktop app and staying paired is in [DESK.md](DESK.md).
 
 **Keep it on your private network (Tailscale).** Never use a public tunnel or `tailscale funnel`: then only a 6-digit code stands between the internet and your PC's screen.
 
-## What you need
-- A Windows 11 PC that stays on, with Node.js 22.18 or newer (for `npm`).
-- Tailscale on the PC and on the phone, signed in to the same account. In the Tailscale admin console, MagicDNS and HTTPS Certificates must be on (the phone's microphone only works over HTTPS).
-- Either a Claude API key, or [Ollama](https://ollama.com) installed and running on the PC. For the default local model, run `ollama pull qwen3:8b` before you start OpenNotch.
-
 ## Set up the PC
-1. In the repo folder, once and after each update:
-   ```
-   npm ci
-   node node_modules/electron/install.js
-   npm run app:build
-   ```
-2. Start the app: `npm run app`. The window shows a 6-digit code. Closing the window keeps OpenNotch in the tray (Quit is in the tray menu).
-3. For the Claude brain, paste your Claude API key once on the PC page. Once it is saved, your request, the titles of your open windows and what OpenNotch reads to answer you (such as a file or a picture of the screen) go to Claude.
-4. Make the PC reachable from your phone, on your private network only:
-   ```
-   tailscale serve --bg --https=8443 3000
-   ```
-   This forwarding stays on after you quit OpenNotch and after Windows restarts. If another program starts using port 3000, it becomes reachable through it. Check what is served with `tailscale serve status`. Turn this one off with `tailscale serve --https=8443 off` when you stop using OpenNotch.
-5. Check that the session endpoint refuses a request that doesn't carry the desktop app's key. Run it in a terminal on **another device on your tailnet**. A phone browser can't do this. Replace the example hostname with the one `tailscale serve status` shows.
-
-   Windows PowerShell:
-
-   ```
-   curl.exe -sS -o NUL -w "%{http_code}\n" -X POST "https://example-pc.example-tailnet.ts.net:8443/api/desk/session"
-   ```
-
-   macOS or Linux:
-
-   ```
-   curl -sS -o /dev/null -w '%{http_code}\n' -X POST 'https://example-pc.example-tailnet.ts.net:8443/api/desk/session'
-   ```
-
-   Continue only if it prints `403`. For anything else, including an error, run `tailscale serve --https=8443 off` and find out why before you pair a phone. This is a basic check, not a complete security test.
+Follow [Requirements](../README.md#requirements) and [Build from source](../README.md#build-from-source) in the README, including the check before you pair a phone.
 
 ## Use it from the phone
 1. On the phone, open `https://<pc-name>.<tailnet>.ts.net:8443/desk` (Wi-Fi or cellular, Tailscale connected).
@@ -60,6 +28,7 @@ For a friendlier spoken voice, once: `npm run voice:get` (a free voice model, ab
 | The app says "OpenNotch isn't built yet. Run: npm run app:build" | Run `npm run app:build`, then `npm run app`. |
 | The window says "Starting OpenNotch…" for a while | Normal when the PC is busy: it waits up to 5 minutes. If it then says "The OpenNotch server didn't start in time", the server's log is `server.log` in `%APPDATA%\opennotch`. |
 | The app says "The OpenNotch server stopped. Start OpenNotch again." and quits | Run `npm run app` again. The server's log is `server.log` in `%APPDATA%\opennotch`. |
+| A voice command or the AI fails | Voice and AI logs are in `%APPDATA%\opennotch\jev\logs\`. |
 
 ## Turn it off
 `tailscale serve --https=8443 off` (only this one; `tailscale serve reset` would also remove other services on the PC). Quit OpenNotch from the tray menu.

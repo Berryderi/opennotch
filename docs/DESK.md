@@ -2,43 +2,14 @@
 
 Your phone shows your Windows PC's screen live. You hold a button and talk, an assistant on the PC (called Jev) does it, and the answer comes back to the phone as text and speech. Nothing to install on the phone except Tailscale: it's a web page.
 
-This is the longer guide. The short version is in [TRY-IT.md](TRY-IT.md). Read the [Security section of the README](../README.md#security) first: a paired phone can control your PC.
+This is the longer guide. Setup is in the [README](../README.md#build-from-source); using it from the phone is in [TRY-IT.md](TRY-IT.md). Read the [Security section of the README](../README.md#security) first: a paired phone can control your PC.
 
 ## Desktop app (Windows)
 
 The app runs the OpenNotch server, shares the screen by itself, lists every monitor left to right (the phone swipes between them, or taps 1 2 3) and lives in the tray. On the first start it asks whether to start with Windows: off unless you say yes, and you can change it later in the tray menu.
 
 ### Set it up
-1. Once, and after each update, in the repo folder:
-   ```
-   npm ci
-   node node_modules/electron/install.js
-   npm run app:build
-   ```
-2. Start it: `npm run app`. The window shows a 6-digit code. Closing the window keeps OpenNotch in the tray (Quit is in the tray menu).
-3. Choose the model. Paste a Claude API key once on the PC page, or leave it empty and run a model in Ollama.
-4. Make the PC reachable from your phone, on your private network only. Tailscale has to be on both, signed in to the same account, with MagicDNS and HTTPS Certificates on (the phone's microphone only works over HTTPS):
-   ```
-   tailscale serve --bg --https=8443 3000
-   ```
-   Use port 8443. Before you go on, run `tailscale serve status` and check that nothing else is served under this PC's Tailscale name, on port 443 or any other port. Never use `tailscale funnel` or a public tunnel.
-   This forwarding stays on after you quit OpenNotch and after Windows restarts. If another program starts using port 3000, it becomes reachable through it. Check what is served with `tailscale serve status`. Turn this one off with `tailscale serve --https=8443 off` when you stop using OpenNotch.
-5. Check that the session endpoint refuses a request that doesn't carry the desktop app's key. Run it in a terminal on **another device on your tailnet**. A phone browser can't do this. Replace the example hostname with the one `tailscale serve status` shows.
-
-   Windows PowerShell:
-
-   ```
-   curl.exe -sS -o NUL -w "%{http_code}\n" -X POST "https://example-pc.example-tailnet.ts.net:8443/api/desk/session"
-   ```
-
-   macOS or Linux:
-
-   ```
-   curl -sS -o /dev/null -w '%{http_code}\n' -X POST 'https://example-pc.example-tailnet.ts.net:8443/api/desk/session'
-   ```
-
-   Continue only if it prints `403`. For anything else, including an error, run `tailscale serve --https=8443 off` and find out why before you pair a phone. This is a basic check, not a complete security test.
-6. On the phone open `https://<pc-name>.<tailnet>.ts.net:8443/desk` and type the code. Tap the big button once, allow the microphone, then hold it and talk.
+Follow [Build from source](../README.md#build-from-source) in the README.
 
 ### Good to know
 - PC-side requests need a random key made at each app start (`OPENNOTCH_HOST_KEY`), which the app's own window sends. `/desk/host` in a normal browser, and scripts that call `/api/desk/session` or `/api/desk/jev`, get 403. The app also refuses a server it didn't start. A process that gets hold of the key could act as the PC.
