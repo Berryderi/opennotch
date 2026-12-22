@@ -20,7 +20,7 @@ export const settle = () => new Promise((r) => setTimeout(r, 30));
  * `quitFromTrayAt`: fake-clock ms at which "Quit OpenNotch" is clicked in the tray menu. `portTaken`: another program
  * answers on the port. `built: false`: no .next/BUILD_ID. Records trays, destroyed windows and kills of the server child.
  */
-export async function startApp({ saved, answer = null, ownFolder = false, argv = [], clock = false, serverAnswersAt = 0, proof = "ok", exitAt = null, quitFromTrayAt = null, portTaken = false, built = true } = {}) {
+export async function startApp({ saved, answer = null, ownFolder = false, argv = [], clock = false, serverAnswersAt = 0, proof = "ok", exitAt = null, spawnError = null, quitFromTrayAt = null, portTaken = false, built = true } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "desk-main-"));
   const userData = path.join(root, "opennotch");
   fs.mkdirSync(userData);
@@ -111,6 +111,7 @@ export async function startApp({ saved, answer = null, ownFolder = false, argv =
             realSetTimeout(() => child.emit("exit", null), 0);
           },
         });
+        if (spawnError) queueMicrotask(() => child.emit("error", spawnError));
         return child;
       },
     },
@@ -151,5 +152,6 @@ export async function startApp({ saved, answer = null, ownFolder = false, argv =
   await settle();
   const read = () => (fs.existsSync(settings) ? JSON.parse(fs.readFileSync(settings, "utf8")) : null);
   const turnedOn = () => seen.loginItems.filter((i) => i.openAtLogin);
-  return { ...seen, read, turnedOn, fakeNow: () => fake };
+  const log = () => fs.readFileSync(path.join(userData, "opennotch.log"), "utf8");
+  return { ...seen, read, turnedOn, log, fakeNow: () => fake };
 }
