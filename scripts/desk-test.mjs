@@ -593,7 +593,7 @@ async function stayPaired() {
 
     // 11. The host's half of the relay is the PC's alone: a paired phone or the live code is not enough.
     await stop();
-    await start({ ...noBridge, OPENNOTCH_HOST_KEY: key, OPENNOTCH_DEV_NO_HOST_KEY: "", HUB_BACKEND_URL: "http://127.0.0.1:1" });
+    await start({ ...noBridge, OPENNOTCH_HOST_KEY: key, OPENNOTCH_DEV_NO_HOST_KEY: "" });
     const own = (await (await fetch(`${pbase}/api/desk/session`, { method: "POST", headers: app })).json()).code;
     const phone = await pairWith(await shown(own, app), "Relay phone");
     assert(phone.token, "a phone pairs for the host-route checks");

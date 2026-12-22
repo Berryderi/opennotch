@@ -53,7 +53,7 @@ writeFileSync(bridgeFile, JSON.stringify({ port: fakePort, token }));
 // ---- the app, started with the temp bridge file
 const nextBin = join(process.cwd(), "node_modules", "next", "dist", "bin", "next");
 const app = spawn(process.execPath, [nextBin, "start", "-p", String(port), "-H", "127.0.0.1"], {
-  env: { ...process.env, JEV_BRIDGE_FILE: bridgeFile, OPENNOTCH_HOST_KEY: hostKey, HUB_BACKEND_URL: "http://127.0.0.1:1" }, // the hub is not needed: played{} only warns
+  env: { ...process.env, JEV_BRIDGE_FILE: bridgeFile, OPENNOTCH_HOST_KEY: hostKey },
   stdio: ["ignore", "pipe", "pipe"],
 });
 let appLog = "";
