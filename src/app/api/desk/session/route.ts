@@ -1,4 +1,4 @@
-// POST /api/desk/session[?engine=jev] -> {code}. Only from the Mac itself; a new session replaces the old one.
+// POST /api/desk/session[?engine=jev] -> {code}. Only from the PC itself; a new session replaces the old one.
 import { json, refuseUnlessThisMac } from "@/lib/desk/http";
 import { JEV_WORKING_TEXT } from "@/lib/desk/jev";
 import { speechFor } from "@/lib/desk/kokoro";

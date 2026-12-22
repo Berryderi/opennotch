@@ -120,7 +120,7 @@ function PairScreen({ onPaired, notice }: { onPaired: (pcName: string) => void; 
         }}
       >
         <label htmlFor="desk-code" className="desk-pair__label">
-          Enter the code on your computer (only once)
+          Enter the code from your PC
         </label>
         <div className="desk-code" data-busy={busy || undefined}>
           <input
@@ -143,7 +143,7 @@ function PairScreen({ onPaired, notice }: { onPaired: (pcName: string) => void; 
           ))}
         </div>
         <p id="desk-pair-help" className={error ? "desk-pair__error" : "desk-pair__help"} role={error ? "alert" : undefined}>
-          {error || (busy ? "Connecting…" : "On the computer, open /desk/host and press Start.")}
+          {error || (busy ? "Connecting…" : "Open OpenNotch on your PC to see the 6-digit code.")}
         </p>
       </form>
     </main>
@@ -583,7 +583,10 @@ function LiveScreen({ pcName, onUnpair, onDisconnect }: { pcName: string; onUnpa
   const link = linkState(status, lastFrameAt, now);
   const fps = fpsFrom(frameTimes, now);
   const heard = talk.sent !== null && macHeard(talk.sent.prevSayAt, status);
-  const device = status?.engine === "jev" ? "PC" : "Mac"; // jev engine: the PC answers, not VoiceOS on the Mac
+  const device = status?.engine === "mac" ? "Mac" : "PC";
+  const offlineHelp = device === "PC"
+    ? "Your PC stopped sharing. Check that OpenNotch is running on your PC."
+    : "Your Mac stopped sharing. Open OpenNotch on the Mac and press Start.";
   const recording = talk.phase === "recording";
   const shownCard = card?.card ?? null;
   // The tap names the card (its reply id): the server and jev act on it only while that is still the open question.
@@ -667,7 +670,7 @@ function LiveScreen({ pcName, onUnpair, onDisconnect }: { pcName: string; onUnpa
       {link === "offline" || (link === "reconnecting" && frame) ? (
         <p className="desk-banner" data-link={link} role="status">
           <span className="desk-banner__dot" aria-hidden="true" />
-          {link === "offline" ? `Your ${device} stopped sharing. Open OpenNotch on the ${device} and press Start.` : `Reconnecting to your ${device}…`}
+          {link === "offline" ? offlineHelp : `Reconnecting to your ${device}…`}
         </p>
       ) : null}
       <section className="desk-screen" aria-label={`Your ${device}'s screen, live`} {...swipeProps}>
@@ -679,7 +682,11 @@ function LiveScreen({ pcName, onUnpair, onDisconnect }: { pcName: string; onUnpa
         ) : (
           <div className="desk-screen__empty">
             <p className="desk-screen__wait">Waiting for your {device}&apos;s screen…</p>
-            <p className="desk-muted">On the {device}, press Start on the OpenNotch page and share the screen.</p>
+            <p className="desk-muted">
+              {device === "PC"
+                ? "If sharing stopped, select Share again in OpenNotch on your PC."
+                : "On the Mac, press Start on the OpenNotch page and share the screen."}
+            </p>
           </div>
         )}
         {screens.length > 1 ? (
@@ -750,7 +757,7 @@ function LiveScreen({ pcName, onUnpair, onDisconnect }: { pcName: string; onUnpa
                 <span />
                 <span />
               </span>
-              VoiceOS is answering
+              {device === "PC" ? "Jev is answering" : "VoiceOS is answering"}
             </span>
           ) : recording ? (
             mode === "hold" ? "Listening… let go to send" : "Listening… tap again to send"

@@ -1013,7 +1013,7 @@ export default function DeskHost() {
               ) : (
                 <label className="desk-field">
                   <span className="desk-label">Phone address (remembered here)</span>
-                  <input value={typedPhoneUrl} onChange={(e) => savePhoneUrl(e.target.value.trim())} placeholder="https://your-tunnel-url" spellCheck={false} inputMode="url" />
+                  <input value={typedPhoneUrl} onChange={(e) => savePhoneUrl(e.target.value.trim())} placeholder="https://<pc-name>.<tailnet>.ts.net:8443" spellCheck={false} inputMode="url" />
                 </label>
               )}
               {screenRole && (share === "on" || share === "ready") ? <Button variant="ghost" onClick={stopSharing}>Stop sharing</Button> : null}
