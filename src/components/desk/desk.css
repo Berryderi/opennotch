@@ -149,6 +149,11 @@ body:has(.desk) { background: #f3f0e8; color-scheme: light; overscroll-behavior:
 @keyframes desk-bar { 0%, 100% { transform: scaleY(0.3); } 50% { transform: scaleY(1); } }
 @media (prefers-reduced-motion: reduce) { .desk-answer__bars > span, .desk-live[data-answering] .desk-talk__ring { animation: none; } }
 
+/* Stop: shown only while a command runs, beside Hold / Tap so the screen picture does not move. */
+.desk-stop { min-height: 44px; min-width: 72px; padding: 0 var(--space-4); border: 2px solid var(--color-danger); border-radius: 999px; background: transparent; color: var(--color-danger); font: inherit; font-size: 1.125rem; font-weight: 700; cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+.desk-stop:focus-visible { outline: 3px solid var(--color-danger); outline-offset: 2px; }
+.desk-stop[disabled] { opacity: 0.5; cursor: default; }
+
 /* ---- #28: Mic on/off switch, beside Hold / Tap ---- */
 .desk-talk__opts { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: var(--space-2) var(--space-4); }
 .desk-micswitch { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 44px; padding: 0 var(--space-2); border: 0; background: transparent; color: var(--color-text); font: inherit; font-size: 1.125rem; font-weight: 500; cursor: pointer; user-select: none; -webkit-user-select: none; }
