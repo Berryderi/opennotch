@@ -115,13 +115,6 @@ export async function nextSay(auth: DeskAuth, after: number, signal?: AbortSigna
   return clip;
 }
 
-/** Host: send VoiceOS's spoken answer (recorded from the Mac mic) for the clip `sayId` (audio/*, <= 3 MB). */
-export async function postReply(auth: DeskAuth, audio: Blob, sayId?: number): Promise<{ id: number }> {
-  const headers: Record<string, string> = { "content-type": audio.type || "audio/webm" };
-  if (sayId !== undefined) headers["x-say-id"] = String(sayId);
-  return (await call("/api/desk/reply", auth, { method: "POST", headers, body: audio })).json();
-}
-
 /** Host (jev engine): send the reply as text (<= 4 KB) for the clip `sayId`, with its card (optional, #29). */
 export async function postReplyText(auth: DeskAuth, text: string, sayId?: number, card?: ReplyCard, more?: boolean): Promise<{ id: number }> {
   const headers: Record<string, string> = { "content-type": "application/json" };

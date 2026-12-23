@@ -177,7 +177,7 @@ Using it from the phone and troubleshooting are in [docs/TRY-IT.md](docs/TRY-IT.
 ## Known limits
 
 - No installer and no auto-update.
-- Windows only. Older Mac code from the hackathon is still in the repo and is not maintained.
+- Windows only.
 - Speech recognition is English only.
 - One PC session at a time.
 - In our own testing, the default local model made more mistakes than the Claude configuration we used. We have not published a formal comparison.
