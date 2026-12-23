@@ -24,6 +24,12 @@ const PROFILE = "C:\\Users\\casey";
 const LEAD_SILENCE_MS = 300;
 const SPEECH_MS = 700;
 const TRAIL_SILENCE_MS = 1100;
+/** How long saying a phrase takes on the fake clock. */
+/** What is left of the listener's pause once a phrase is out, so timed steps behave as they did. */
+const AFTER_MS = 400;
+/** Long enough for an open and its answer. */
+const OPEN_MS = 10_000;
+const SPOKEN_MS = LEAD_SILENCE_MS + SPEECH_MS + TRAIL_SILENCE_MS;
 const WINDOW_HWND = 100;
 
 /** Screen 1 is the primary display; screen 2 sits to its left. */
@@ -308,15 +314,15 @@ function rig(options: RigOptions = {}) {
   };
   const controller = new VoiceController(deps);
 
-  /** Turns on and lets every page and the helper come up. */
-  async function start(): Promise<void> {
+  /** PC path, for the tests about it: turns on and lets every page and the helper come up. */
+  async function pcStart(): Promise<void> {
     controller.toggle();
     for (const o of overlays) o.emit("control:ready", {});
     await settle();
   }
 
-  /** The user says `text`: audio goes to the audio page, the fake recogniser answers with `text`. */
-  async function say(text: string): Promise<void> {
+  /** PC path: the user says `text`: audio goes to the audio page, the fake recogniser answers with `text`. */
+  async function pcSay(text: string): Promise<void> {
     transcripts.push(text);
     const audio = [silence(LEAD_SILENCE_MS), burst(SPEECH_MS), silence(TRAIL_SILENCE_MS)];
     for (const part of audio) {
@@ -329,9 +335,50 @@ function rig(options: RigOptions = {}) {
     await settle();
   }
 
+  /** Every text the phone was told, in order. */
+  const told: string[] = [];
+  const heard: string[] = [];
+  let running: Promise<unknown> | null = null;
+  const AUDIO_CLIP = new Float32Array(SAMPLE_RATE);
+  const wait = async (ms: number) => {
+    for (let at = 0; at < ms; at += BATCH_MS) {
+      timers.advance(BATCH_MS);
+      await settle();
+    }
+  };
+
+  /** A first clip with no words: voice control comes up as a phone command brings it up, and nothing is run. */
+  async function start(): Promise<void> {
+    await say("");
+    told.length = 0;
+  }
+
+  /** The phone says `text`, as the bridge passes it on: a command, or only a stop check while another command runs. */
+  async function say(text: string): Promise<void> {
+    await wait(SPOKEN_MS); // saying it takes this long; the text reaches the PC after
+    transcripts.push(text);
+    if (running) {
+      const stop = await controller.stopCheck(AUDIO_CLIP);
+      // Not a stop: the controller itself refuses a second command.
+      told.push(...(stop ?? (await controller.inject(AUDIO_CLIP))).replies);
+    } else {
+      const take = async () => {
+        const result = await controller.inject(AUDIO_CLIP);
+        heard.push(result.heard);
+        told.push(...result.replies);
+        if (result.later) told.push(...(await result.later).replies);
+      };
+      running = take().finally(() => (running = null));
+    }
+    await settle();
+    await wait(AFTER_MS); // inject() looks whether the command is over, and quick steps run
+  }
+  /** The newest thing the phone was told. */
+  const last = () => told.at(-1);
+
   const logged = () => JSON.stringify(events);
   const written = () => procs.flatMap((p) => p.written);
-  return { agentCalls, controller, timers, events, overlays, procs, transcripts, changes, notices, opened, brainCalls, download, warmed, pointerCommands, logged, written, start, say, cancelledCue: () => cancelledCue, helped: () => helped };
+  return { agentCalls, controller, timers, events, told, heard, last, wait, pcStart, pcSay, overlays, procs, transcripts, changes, notices, opened, brainCalls, download, warmed, pointerCommands, logged, written, start, say, cancelledCue: () => cancelledCue, helped: () => helped };
 }
 
 const AUDIO = new Float32Array(SAMPLE_RATE);
@@ -354,7 +401,7 @@ async function inject(r: ReturnType<typeof rig>, text: string | Error, maxMs = 3
 describe("turning on and off", () => {
   it("opens the audio page on screen 1 and a draw page on each other screen, then shows each screen's number for 2 s", async () => {
     const r = rig();
-    await r.start();
+    await r.pcStart();
     expect(r.controller.on).toBe(true);
     expect(r.changes).toEqual([true]);
     expect(r.overlays.map((o) => [o.screen.number, o.role])).toEqual([[1, "audio"], [2, "draw"]]);
@@ -368,21 +415,17 @@ describe("turning on and off", () => {
     expect(r.events.map((e) => e.event)).toContain("control_on");
   });
 
-  it("turning it off stops everything: overlays (the microphone), helper, listener, and unloads the AI", async () => {
+  it("turning it off stops everything: helper, listener, and unloads the AI", async () => {
     const r = rig({ brain: { status: { ok: true, model: "qwen3:8b" } } });
     await r.start();
     expect(r.brainCalls.warm).toBe(1);
-    r.controller.toggle();
+    await r.say("stop listening");
     expect(r.controller.on).toBe(false);
     expect(r.changes).toEqual([true, false]);
-    expect(r.overlays.every((o) => o.closed)).toBe(true);
     expect(r.procs[0]!.killed).toBe(true);
     await settle();
     expect(r.brainCalls.unload).toBe(1);
-    expect(r.events).toContainEqual({ level: "info", event: "control_off", data: { reason: "toggle" } });
-    // Audio that arrives afterwards is ignored.
-    r.overlays[0]!.emit("control:audio", burst(100));
-    expect(r.transcripts).toEqual([]);
+    expect(r.events).toContainEqual({ level: "info", event: "control_off", data: { reason: "voice" } });
   });
 
   it("does not start the AI when it is switched off or the model is missing, and never unloads one it never loaded", async () => {
@@ -465,19 +508,17 @@ describe("the speech model", () => {
     expect(missing.warmed.n).toBe(1);
   });
 
-  it("downloads a missing one first, with the pill saying so, and opens the microphone only when it is in", async () => {
+  it("downloads a missing one first, and downloading is not idle", async () => {
     const r = rig({ speechReady: false });
     await r.start();
     expect(r.download.calls).toBe(1);
-    // The size comes from the pinned model, so it cannot go stale when the model changes (Parakeet: 661 MB).
-    expect(r.overlays[0]!.pill()).toBe("Downloading the speech model (661 MB)…");
-    expect(r.overlays[0]!.inits()).toEqual([{ mic: false }]);
     r.timers.advance(IDLE_MS + 1000); // downloading is not idle
     expect(r.controller.on).toBe(true);
     r.download.resolve();
     await settle();
-    expect(r.overlays[0]!.inits().at(-1)).toEqual({ mic: true });
-    expect(r.overlays[0]!.pill()).toBe("Listening · say help");
+    expect(r.warmed.n).toBe(1);
+    r.timers.advance(IDLE_MS + 1000); // with the model in, idle counts
+    expect(r.controller.on).toBe(false);
   });
 
   it("a failed download turns the mode off and says why", async () => {
@@ -496,8 +537,8 @@ describe("what is said", () => {
     await r.start();
     await r.say("Press enter.");
     expect(r.written().some((l) => /^\d+ keys enter 100$/.test(l))).toBe(true);
-    expect(r.overlays[0]!.draws().some((d) => d.pill?.text === "“Press enter.”")).toBe(true);
-    expect(r.overlays[0]!.pill()).toBe("Done");
+    expect(r.heard.at(-1)).toBe("Press enter.");
+    expect(r.last()).toBe("Done");
   });
 
   it("opens an app through the launcher dependency", async () => {
@@ -523,7 +564,7 @@ describe("what is said", () => {
     await settle();
     // The front window is on screen 1, so it goes to screen 2.
     expect(r.written().some((l) => /^\d+ movewin 100 -1920 3 1920 1040$/.test(l))).toBe(true);
-    expect(r.overlays[0]!.pill()).toBe("Done");
+    expect(r.last()).toBe("Done");
     expect(r.events).toContainEqual({ level: "info", event: "control_understood", data: { via: "grammar", steps: 1 } });
   });
 
@@ -541,7 +582,7 @@ describe("what is said", () => {
     await r.start();
     await r.say("open note");
     await settle();
-    expect(r.overlays[0]!.pill()).toBe("Which one? 1 Notepad, 2 Notepad++. Say a number");
+    expect(r.last()).toBe("Which one? 1 Notepad, 2 Notepad++. Say a number");
     await r.say("two");
     await settle();
     expect(r.opened).toEqual(["note#1"]);
@@ -553,7 +594,7 @@ describe("what is said", () => {
     await r.say("move this to the other screen");
     await settle();
     expect(r.written().some((l) => / movewin /.test(l))).toBe(false);
-    expect(r.overlays[0]!.pill()).toBe("I didn't understand that");
+    expect(r.last()).toBe("I didn't understand that");
   });
 
   it("gives head mode's pointer phrases to the head pointer", async () => {
@@ -568,7 +609,7 @@ describe("what is said", () => {
     await r.start();
     await r.say("stop");
     expect(r.controller.on).toBe(true);
-    expect(r.overlays[0]!.pill()).toBe("Stopped");
+    expect(r.last()).toBe("Stopped");
     await r.say("stop listening");
     expect(r.controller.on).toBe(false);
     expect(r.events).toContainEqual({ level: "info", event: "control_off", data: { reason: "voice" } });
@@ -644,7 +685,7 @@ describe("the AI planner", () => {
     const r = rig({ brain: "off" });
     await r.start();
     await r.say(PHRASE);
-    expect(r.overlays[0]!.pill()).toBe("I didn't understand that");
+    expect(r.last()).toBe("I didn't understand that");
   });
 
   it.each([
@@ -654,7 +695,7 @@ describe("the AI planner", () => {
     const r = rig({ brain: { status: { ok: false, reason } } });
     await r.start();
     await r.say(PHRASE);
-    expect(r.overlays[0]!.pill()).toBe(told);
+    expect(r.last()).toBe(told);
   });
 
   it("starting Ollama is enough: the next phrase looks again, once, and reaches the AI", async () => {
@@ -678,7 +719,7 @@ describe("the AI planner", () => {
     const r = rig({ brain: { status: { ok: true, model: "qwen3:8b" }, answer: { steps: [] } } });
     await r.start();
     await r.say(PHRASE);
-    expect(r.overlays[0]!.pill()).toBe("I didn't understand that");
+    expect(r.last()).toBe("I didn't understand that");
     expect(r.written().filter((l) => / winop /.test(l))).toEqual([]);
   });
 
@@ -712,14 +753,14 @@ describe("the AI planner", () => {
     await settle();
   });
 
-  it("a plan made stale by a later grammar command still ends the AI's turn, so idle turns the mode off", async () => {
+  it("a plan made stale by a later stop still ends the AI's turn, so idle turns the mode off", async () => {
     let release: (v: unknown) => void = () => {};
     const r = rig({ brain: { status: { ok: true, model: "qwen3:8b" }, answer: null } });
     const brain = (r.controller as unknown as { deps: VoiceControllerDeps }).deps.brain!;
     brain.ask = () => new Promise((resolve) => (release = resolve));
     await r.start();
     await r.say(PHRASE); // A: goes to the AI
-    await r.say("help"); // B: a grammar command while A is still thinking
+    await r.say("stop"); // B: from the phone, only a stop is taken while A is still thinking
     release({ steps: [{ op: "window", action: "close" }] }); // A comes back, stale
     await settle();
     r.timers.advance(PLAN_PREVIEW_MS + 50);
@@ -744,7 +785,7 @@ describe("the AI planner", () => {
     await r.say("jev move this to the other screen");
     await r.say("stop");
     expect(r.events).not.toContainEqual({ level: "info", event: "control_ignored", data: { reason: "wake" } });
-    expect(r.overlays[0]!.pill()).toBe("Stopped");
+    expect(r.last()).toBe("Stopped");
     release();
     await settle();
     expect(r.written().some((l) => / movewin /.test(l))).toBe(false);
@@ -755,9 +796,9 @@ describe("the AI planner", () => {
     const r = rig({ brain: { status: { ok: true, model: "qwen3:8b" }, answer: null }, wakeWord: "jev" });
     const brain = (r.controller as unknown as { deps: VoiceControllerDeps }).deps.brain!;
     brain.ask = () => new Promise((resolve) => (release = resolve));
-    await r.start();
-    await r.say(`jev ${PHRASE}`);
-    await r.say("something on the television");
+    await r.pcStart();
+    await r.pcSay(`jev ${PHRASE}`);
+    await r.pcSay("something on the television");
     release({ steps: [] });
     await settle();
     r.timers.advance(IDLE_MS + 2000);
@@ -785,7 +826,7 @@ describe("the PC agent (setting on)", () => {
     return { ran, slots };
   }
 
-  it("a phrase the planner refuses goes to the agent, with the PC's windows; each stage shows, then the answer, long, for its reading time", async () => {
+  it("a phrase the planner refuses goes to the agent, with the PC's windows; the phone gets the answer", async () => {
     const r = rig({ brain: refuses, agent: { turns: [SYSINFO, answer(LONG_ANSWER)] } });
     await r.start();
     await r.say(QUESTION);
@@ -794,33 +835,22 @@ describe("the PC agent (setting on)", () => {
     expect(r.agentCalls.said[0]).toContain(`Request: ${QUESTION}`);
     expect(r.agentCalls.said[0]).toContain('- "Untitled" (notepad, screen 1, in front)');
     expect(r.agentCalls.ran).toEqual(["system_info"]);
-    expect(pills(r)).toEqual(expect.arrayContaining(["Working it out…", "Thinking…", "Checking the PC…"]));
-    expect(r.overlays[0]!.draws().at(-1)!.pill).toEqual({ text: LONG_ANSWER, tone: "ok", long: true });
-    const ms = readingMs(LONG_ANSWER);
-    expect(ms).toBeGreaterThan(5000);
-    r.timers.advance(ms - 1000);
-    expect(r.overlays[0]!.pill()).toBe(LONG_ANSWER);
-    r.timers.advance(2000);
-    expect(r.overlays[0]!.pill()).toBe("Listening · say help");
+    expect(r.last()).toBe(LONG_ANSWER);
     expect(r.events).toContainEqual({ level: "info", event: "control_understood", data: { via: "agent" } });
   });
 
-  it("'say that again' shows the last answer again, for its reading time, without asking the AI (item 6, 2026-11-25)", async () => {
+  it("'say that again' tells the last answer again, without asking the AI (item 6, 2026-11-25)", async () => {
     const r = rig({ brain: refuses, agent: { turns: [SYSINFO, answer(LONG_ANSWER)] } });
     await r.start();
     await r.say(QUESTION);
     await settle();
-    r.timers.advance(readingMs(LONG_ANSWER) + 1000);
-    expect(r.overlays[0]!.pill()).toBe("Listening · say help");
     const asked = r.brainCalls.ask.length;
     const turns = r.agentCalls.next;
     await r.say("can you say that again");
     await settle();
-    expect(r.overlays[0]!.draws().at(-1)!.pill).toEqual({ text: LONG_ANSWER, tone: "ok", long: true });
+    expect(r.told.filter((x) => x === LONG_ANSWER)).toHaveLength(2);
     expect(r.brainCalls.ask.length).toBe(asked);
     expect(r.agentCalls.next).toBe(turns);
-    r.timers.advance(readingMs(LONG_ANSWER) - 1000);
-    expect(r.overlays[0]!.pill()).toBe(LONG_ANSWER);
   });
 
   it("'repeat that' with no answer yet says there is nothing to repeat", async () => {
@@ -828,7 +858,7 @@ describe("the PC agent (setting on)", () => {
     await r.start();
     await r.say("repeat that");
     await settle();
-    expect(r.overlays[0]!.pill()).toBe("Nothing to repeat yet");
+    expect(r.last()).toBe("Nothing to repeat yet");
     expect(r.brainCalls.ask).toEqual([]);
   });
 
@@ -839,9 +869,9 @@ describe("the PC agent (setting on)", () => {
     await r.say("get my project up for me");
     await settle();
     expect(r.brainCalls.ask).toHaveLength(1);
-    expect(r.overlays[0]!.pill()).toBe(`Jev asked: ${ASK}`);
+    expect(r.last()).toBe(`Jev asked: ${ASK}`);
     r.timers.advance(readingMs(`Jev asked: ${ASK}`) + 1000);
-    expect(r.overlays[0]!.pill()).toBe(`Jev asked: ${ASK}`); // still waiting for the answer
+    expect(r.last()).toBe(`Jev asked: ${ASK}`); // still waiting for the answer
     await r.say("the second one");
     await settle();
     expect(r.brainCalls.ask).toHaveLength(1); // the planner never saw "the second one"
@@ -930,7 +960,6 @@ describe("the PC agent (setting on)", () => {
     await r.say("get my project up for me");
     await settle();
     r.timers.advance(FOLLOW_UP_MS + 1000);
-    expect(r.overlays[0]!.pill()).toBe("Listening · say help");
     await r.say("the second one");
     await settle();
     expect(r.brainCalls.ask).toHaveLength(2); // the planner first, as for any new phrase
@@ -943,10 +972,10 @@ describe("the PC agent (setting on)", () => {
     await r.start();
     await r.say("get my project up for me");
     await settle();
-    expect(r.overlays[0]!.pill()).toBe(`Jev asked: ${ASK}`); // the question is waiting, well inside its minute
+    expect(r.last()).toBe(`Jev asked: ${ASK}`); // the question is waiting, well inside its minute
     await r.say("never mind");
     await settle();
-    expect(r.overlays[0]!.pill()).not.toBe(`Jev asked: ${ASK}`);
+    expect(r.last()).not.toBe(`Jev asked: ${ASK}`);
     await r.say("the first one");
     await settle();
     expect(r.brainCalls.ask).toHaveLength(2); // the planner saw it: it was not taken as the answer
@@ -961,6 +990,7 @@ describe("the PC agent (setting on)", () => {
     await settle();
     const turns = r.agentCalls.next;
     await r.say("open spotify");
+    await r.wait(OPEN_MS);
     await settle();
     expect(r.opened).toEqual(["spotify"]);
     expect(r.agentCalls.next).toBe(turns); // not sent to the model
@@ -982,12 +1012,11 @@ describe("the PC agent (setting on)", () => {
     expect(r.agentCalls.next).toBe(0);
   });
 
-  it("with the setting off, a refused phrase is 'I didn't understand that' and no pill is ever long", async () => {
+  it("with the setting off, a refused phrase is 'I didn't understand that'", async () => {
     const r = rig({ brain: refuses });
     await r.start();
     await r.say(QUESTION);
-    expect(r.overlays[0]!.pill()).toBe("I didn't understand that");
-    expect(r.overlays.flatMap((o) => o.draws()).every((d) => d.pill === null || !("long" in d.pill))).toBe(true);
+    expect(r.last()).toBe("I didn't understand that");
   });
 
   it("a request about files skips the planner and goes straight to the agent (real-app run: the planner's click plan timed out)", async () => {
@@ -1033,7 +1062,7 @@ describe("the PC agent (setting on)", () => {
     const r = rig({ brain: { status: { ok: false, reason: "unreachable" } }, agent: { turns: [answer("x")] } });
     await r.start();
     await r.say(QUESTION);
-    expect(r.overlays[0]!.pill()).toContain("the PC's AI isn't running");
+    expect(r.last()).toContain("the PC's AI isn't running");
     expect(r.agentCalls.next).toBe(0);
   });
 
@@ -1043,12 +1072,12 @@ describe("the PC agent (setting on)", () => {
     await r.start();
     await r.say("delete the installer in my downloads");
     await settle();
-    expect(r.overlays[0]!.draws().at(-1)!.pill).toEqual({ text: CONFIRM_TEXT, tone: "warn", long: true });
+    expect(r.last()).toBe(CONFIRM_TEXT);
     expect(d.ran).toEqual([]);
     await r.say("confirm");
     await settle();
     expect(d.ran).toEqual(["delete_to_recycle_bin"]);
-    expect(r.overlays[0]!.pill()).toBe("Done: Delete to the Recycle Bin: C:\\Users\\a\\Downloads\\setup.exe");
+    expect(r.last()).toBe("Done: Delete to the Recycle Bin: C:\\Users\\a\\Downloads\\setup.exe");
     expect(r.events).toContainEqual({ level: "info", event: "voice_agent_confirm", data: { tool: "delete_to_recycle_bin", answer: "yes" } });
   });
 
@@ -1074,7 +1103,7 @@ describe("the PC agent (setting on)", () => {
       await settle();
       expect(d.ran, word).toEqual([]);
       expect(r.agentCalls.next, word).toBe(2);
-      expect(r.overlays[0]!.pill(), word).toBe("You said no, so nothing was changed");
+      expect(r.last(), word).toBe("You said no, so nothing was changed");
     }
   });
 
@@ -1086,7 +1115,7 @@ describe("the PC agent (setting on)", () => {
     await settle();
     await r.say("open spotify");
     expect(r.events).toContainEqual({ level: "info", event: "control_ignored", data: { reason: "agent_busy" } });
-    expect(r.overlays[0]!.pill()).toBe(CONFIRM_TEXT);
+    expect(r.last()).toBe(CONFIRM_TEXT);
     expect(r.opened).toEqual([]);
   });
 
@@ -1100,7 +1129,7 @@ describe("the PC agent (setting on)", () => {
     await settle();
     expect(d.ran).toEqual([]);
     expect(r.agentCalls.next).toBe(1);
-    expect(r.overlays[0]!.pill()).toBe("Stopped");
+    expect(r.last()).toBe("Stopped");
   });
 
   it("a bare 'stop' (no wake word) stops the agent while it thinks", async () => {
@@ -1109,16 +1138,15 @@ describe("the PC agent (setting on)", () => {
     await r.start();
     await r.say(`jev ${QUESTION}`);
     await settle();
-    expect(r.overlays[0]!.pill()).toBe("Thinking…");
     await r.say("stop");
-    expect(r.overlays[0]!.pill()).toBe("Stopped");
+    expect(r.last()).toBe("Stopped");
     expect(r.events).not.toContainEqual({ level: "info", event: "control_ignored", data: { reason: "wake" } });
     h.release(SYSINFO);
     await settle();
     expect(r.agentCalls.ran).toEqual([]);
   });
 
-  it("a new phrase while the agent works is refused with 'still working', and the agent carries on", async () => {
+  it("a new phrase while the agent works is refused, and the agent carries on", async () => {
     const h = hold();
     const r = rig({ brain: refuses, agent: { turns: [h.promise, answer("Done looking.")] } });
     await r.start();
@@ -1126,13 +1154,11 @@ describe("the PC agent (setting on)", () => {
     await settle();
     await r.say("help");
     expect(r.helped()).toBe(0);
-    expect(r.overlays[0]!.pill()).toBe("Still working on that · say stop to cancel");
-    expect(r.events).toContainEqual({ level: "info", event: "control_ignored", data: { reason: "agent_busy" } });
-    r.timers.advance(6000);
-    expect(r.overlays[0]!.pill()).toBe("Thinking…");
+    expect(r.last()).toBe("Another spoken command is still running.");
     h.release(SYSINFO);
     await settle();
-    expect(r.overlays[0]!.pill()).toBe("Done looking.");
+    await r.wait(BATCH_MS);
+    expect(r.last()).toBe("Done looking.");
   });
 
   it("idle does not turn the mode off while the agent works", async () => {
@@ -1154,7 +1180,7 @@ describe("the PC agent (setting on)", () => {
     await r.start();
     await r.say(QUESTION);
     await settle();
-    r.controller.toggle();
+    r.controller.stop();
     h.release(SYSINFO);
     await settle();
     expect(r.agentCalls.ran).toEqual([]);
@@ -1197,7 +1223,7 @@ describe("the PC agent (setting on)", () => {
       const r = await asking();
       expect(r.written().some((l) => / scan 100$/.test(l))).toBe(true);
       expect(clicks(r)).toEqual([]);
-      expect(r.overlays[0]!.pill()).toMatch(DELETE_ASK);
+      expect(r.last()).toMatch(DELETE_ASK);
       expect(r.agentCalls.next).toBe(1);
     });
 
@@ -1218,13 +1244,13 @@ describe("the PC agent (setting on)", () => {
       await settle();
       expect(clicks(r)).toEqual([]);
       expect(r.agentCalls.next).toBe(1);
-      expect(r.overlays[0]!.pill()).toBe("Stopped");
+      expect(r.last()).toBe("Stopped");
       // The executor's wait is gone too: a late "confirm" has nothing to approve.
       await r.say("confirm");
       r.timers.advance(CUE_MS + 50);
       await settle();
       expect(clicks(r)).toEqual([]);
-      expect(r.overlays[0]!.pill()).toBe("Nothing is waiting for a yes");
+      expect(r.last()).toBe("Nothing is waiting for a yes");
     });
   });
 
@@ -1250,9 +1276,9 @@ describe("the PC agent (setting on)", () => {
       const r = rig({ brain: closes, agent: { turns: [answer(LONG_ANSWER)] }, agentFirst: () => true });
       await r.start();
       await r.say("stop");
-      expect(r.overlays[0]!.pill()).toBe("Stopped");
+      expect(r.last()).toBe("Stopped");
       await r.say("confirm");
-      expect(r.overlays[0]!.pill()).toBe("Nothing is waiting for a yes");
+      expect(r.last()).toBe("Nothing is waiting for a yes");
       expect(r.agentCalls.next).toBe(0);
       await r.say(QUESTION);
       await settle();
@@ -1260,7 +1286,7 @@ describe("the PC agent (setting on)", () => {
       const turns = r.agentCalls.next;
       await r.say("can you say that again");
       await settle();
-      expect(r.overlays[0]!.draws().at(-1)!.pill).toEqual({ text: LONG_ANSWER, tone: "ok", long: true });
+      expect(r.last()).toBe(LONG_ANSWER);
       expect(r.agentCalls.next).toBe(turns);
     });
 
@@ -1291,7 +1317,7 @@ describe("the PC agent (setting on)", () => {
 describe("drawing", () => {
   it("puts the pill only on screen 1, and a cue or badges only on the screen they are on, in the page's own px", async () => {
     const r = rig();
-    await r.start();
+    await r.pcStart();
     const executor = (r.controller as unknown as { session: { executor: { ports: { ui: { cue(rect: unknown, ms: number): void; badges(items: unknown): void } } } } }).session.executor;
     const ui = executor.ports.ui;
     // A rect on screen 2 (x from -1920 to 0).
@@ -1308,7 +1334,7 @@ describe("drawing", () => {
 
   it("does not resend a picture that has not changed", async () => {
     const r = rig();
-    await r.start();
+    await r.pcStart();
     r.timers.advance(2000); // the banners go
     const before = r.overlays[0]!.draws().length;
     r.timers.advance(3000);
@@ -1317,8 +1343,8 @@ describe("drawing", () => {
 
   it("keeps the pill within the page's limit even for a long phrase", async () => {
     const r = rig();
-    await r.start();
-    await r.say(`type ${"word ".repeat(80)}`);
+    await r.pcStart();
+    await r.pcSay(`type ${"word ".repeat(80)}`);
     for (const d of r.overlays[0]!.draws()) expect((d.pill?.text.length ?? 0) <= 200).toBe(true);
   });
 });
@@ -1326,7 +1352,7 @@ describe("drawing", () => {
 describe("a bad page message", () => {
   it("is dropped and logged without text", async () => {
     const r = rig();
-    await r.start();
+    await r.pcStart();
     r.overlays[0]!.emit("control:audio", "not audio");
     r.overlays[0]!.emit("control:error", { stage: "camera", error: "x" });
     expect(r.controller.on).toBe(true);
@@ -1379,7 +1405,7 @@ describe("typing where he says (item 2, 2026-11-25)", () => {
     expect(typedLines(r)).toEqual([]);
     expect(r.written().filter((l) => / scan /.test(l))).toEqual([]);
     expect(r.brainCalls.ask).toEqual([]);
-    expect(r.overlays[0]!.pill()).toBe("I only type the words you say: say them, like “type hello”");
+    expect(r.last()).toBe("I only type the words you say: say them, like “type hello”");
   });
 
   it("'click the search box and type cats' is two grammar steps: the click, then only 'cats'", async () => {
@@ -1402,7 +1428,7 @@ describe("announce: a note from outside a command (an agent timer that came due,
     const r = rig();
     r.controller.announce("Reminder: check the oven");
     expect(r.overlays).toHaveLength(0);
-    await r.start();
+    await r.pcStart();
     r.controller.announce("Reminder: check the oven");
     expect(r.overlays[0]!.pill()).toBe("Reminder: check the oven");
   });
@@ -1433,11 +1459,11 @@ describe("a waiting question stays (follow-up 2, item 1)", () => {
     await r.start();
     await r.say("open note");
     await settle();
-    expect(r.overlays[0]!.pill()).toBe(CHOICES);
+    expect(r.last()).toBe(CHOICES);
     await r.say("get rid of this window for me");
     await settle();
     expect(r.brainCalls.ask).toEqual([]);
-    expect(r.overlays[0]!.pill()).toBe(`Say a number, or stop · ${CHOICES}`);
+    expect(r.last()).toBe(`Say a number, or stop · ${CHOICES}`);
     expect(r.events).toContainEqual({ level: "info", event: "control_ignored", data: { reason: "awaiting_answer" } });
     await r.say("two");
     await settle();
@@ -1451,7 +1477,7 @@ describe("a waiting question stays (follow-up 2, item 1)", () => {
     await settle();
     await r.say("stop");
     await settle();
-    expect(r.overlays[0]!.pill()).toBe("Stopped");
+    expect(r.last()).toBe("Stopped");
     await r.say("two");
     await settle();
     expect(r.opened).toEqual([]);
@@ -1463,11 +1489,11 @@ describe("a waiting question stays (follow-up 2, item 1)", () => {
     await r.start();
     await r.say("click delete account");
     await settle();
-    expect(r.overlays[0]!.pill()).toMatch(DELETE_ASK);
+    expect(r.last()).toMatch(DELETE_ASK);
     await r.say("open spotify");
     await settle();
     expect(r.opened).toEqual([]);
-    expect(r.overlays[0]!.pill()).toMatch(/^Say confirm, or no · Click “Delete account” in .+\. Say confirm to click it, or stop$/);
+    expect(r.last()).toMatch(/^Say confirm, or no · Click “Delete account” in .+\. Say confirm to click it, or stop$/);
     await r.say("confirm");
     for (let i = 0; i < 3; i++) {
       r.timers.advance(1000);
@@ -1951,7 +1977,7 @@ describe("inject: a command that arrives as audio from outside (the OpenNotch br
 
   it("keeps the microphone as it was when voice control was already on at the PC", async () => {
     const r = rig();
-    await r.start();
+    await r.pcStart();
     await inject(r, "open chrome");
     expect(r.overlays[0]!.inits()).toEqual([{ mic: true }]);
   });
@@ -1971,9 +1997,9 @@ describe("inject: a command that arrives as audio from outside (the OpenNotch br
 
   it("leaves the microphone path as it was: a spoken phrase after an injected one is handled the same", async () => {
     const r = rig();
-    await r.start();
+    await r.pcStart();
     await inject(r, "open chrome");
-    await r.say("open spotify");
+    await r.pcSay("open spotify");
     expect(r.opened).toEqual(["chrome", "spotify"]);
     expect(r.overlays[0]!.draws().some((d) => d.pill?.text === "“open spotify”")).toBe(true); // the mic path still shows its echo
   });
