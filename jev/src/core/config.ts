@@ -292,7 +292,7 @@ export function loadConfig(dir: string, log: Logger, platform: Platform = curren
 /**
  * Changes only the given keys in config.json (the home window's choices), keeping the user's other keys and the
  * file's 2-space JSON, line endings and final newline. `undefined` removes a key. A file that fails to parse is
- * left exactly as it is: returns false and logs the error; the log carries key names, never values (a wake word
+ * left exactly as it is: returns false and logs the error; the log carries key names, never values (a model name
  * is the user's own).
  */
 export function saveConfigPatch(dir: string, patch: Partial<Config>, log: Logger): boolean {

@@ -659,7 +659,7 @@ export class VoiceController {
     if (s.helperReady && needsCurrentScreen(text, ctx)) {
       // "The other screen": which one depends on where the user is, so ask the helper, then parse again. Asked even
       // when the grammar read something: without the screen, "open spotify on the other screen" reads as an app name.
-      // Counted as planning, so a bare "stop" (no wake word) is taken as an answer while the helper is asked.
+      // Counted as planning, so a bare "stop" is taken as an answer while the helper is asked.
       s.planning = true;
       s.planSeq = seq;
       this.currentScreen(s).then((currentScreen) =>

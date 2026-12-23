@@ -13,7 +13,6 @@ import { FOLLOW_UP_MS } from "../src/core/agent/followUp";
 import type { BrainTurn, ToolBrain } from "../src/core/agent/loop";
 import { VoiceController, type VoiceBrain, type VoiceControllerDeps } from "../src/control/voiceController";
 
-const MS_PER_SECOND = 1000;
 const IDLE_MS = 300_000;
 const BATCH_MS = 100;
 const PROFILE = "C:\\Users\\casey";
