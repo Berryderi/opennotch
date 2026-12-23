@@ -165,7 +165,6 @@ export default function DeskHost() {
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- a one-time async call: its state updates land after the session request
     void newSession();
     setTypedPhoneUrl(window.localStorage.getItem(PHONE_URL_KEY) ?? "");
   }, [newSession]);
