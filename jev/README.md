@@ -18,7 +18,7 @@ catalog of apps and pages, the matching model, parts of voice control made for o
 
 ## Settings
 
-`config.json` in `%APPDATA%\jev-launcher\`.
+`config.json` in `%APPDATA%\OpenNotch\jev\` (the app's data folder, then `jev`).
 
 | Field | What it is |
 |---|---|
@@ -38,6 +38,9 @@ catalog of apps and pages, the matching model, parts of voice control made for o
   window titles and what the agent reads to answer (screen text, file names, a file's text, a picture of the screen)
   go to Anthropic. The key is kept encrypted with Windows (`safeStorage`) and is never logged.
 - Websites you ask for open in Chrome, which is Chrome's traffic.
+- An email draft or calendar event the agent opens carries its text in the address that opens, so it goes to Google
+  (Gmail, Google Calendar) as soon as the page loads, before anything is sent or saved. With the mail app instead of
+  Gmail, the draft's text is in the link that app receives.
 
 Logs hold counts, timings and outcome codes, not what you said.
 

@@ -196,7 +196,6 @@ describe("compose_email's draft link (compose.ts)", () => {
   });
 
 });
-});
 
 // ---------- compose_email: confirms and words ----------
 
