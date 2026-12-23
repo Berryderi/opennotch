@@ -3,7 +3,6 @@ import type { BrainStatus } from "../src/core/control/brain";
 import { parseCommand } from "../src/core/control/grammar";
 import type { ControlHelper, HelperProcess, UiElement } from "../src/core/control/helper";
 import { agentActTools } from "../src/control/agentActTools";
-import type { ControlDrawPayload, ControlMainToPage, ControlPageToMain } from "../src/core/control/pageProtocol";
 import { numberScreens, type ScreenInfo } from "../src/core/control/screens";
 import { CUE_MS, PLAN_PREVIEW_MS, type Executor, type OpenResult } from "../src/core/control/executor";
 import { SAMPLE_RATE } from "../src/core/voice";
@@ -12,7 +11,7 @@ import { appSlots, readSlot, type AgentSlots, type RunnerSlots } from "../src/co
 import { readingMs } from "../src/core/agent/describe";
 import { FOLLOW_UP_MS } from "../src/core/agent/followUp";
 import type { BrainTurn, ToolBrain } from "../src/core/agent/loop";
-import { VoiceController, type VoiceBrain, type VoiceControllerDeps, type VoiceOverlayPort, type VoiceOverlayRole } from "../src/control/voiceController";
+import { VoiceController, type VoiceBrain, type VoiceControllerDeps } from "../src/control/voiceController";
 
 const MS_PER_SECOND = 1000;
 const IDLE_MS = 300_000;
@@ -108,36 +107,6 @@ class FakeProc implements HelperProcess {
   }
 }
 
-class FakeOverlay implements VoiceOverlayPort {
-  sent: [keyof ControlMainToPage, unknown][] = [];
-  closed = false;
-  private listeners = new Map<string, (raw: unknown) => void>();
-  constructor(
-    readonly screen: ScreenInfo,
-    readonly role: VoiceOverlayRole,
-    readonly onFailed: (error: string) => void,
-    readonly scale = 1,
-  ) {}
-  send<K extends keyof ControlMainToPage>(channel: K, payload: ControlMainToPage[K]): void {
-    this.sent.push([channel, payload]);
-  }
-  on(channel: keyof ControlPageToMain, listener: (raw: unknown) => void): void {
-    this.listeners.set(channel, listener);
-  }
-  close(): void {
-    this.closed = true;
-  }
-  emit(channel: keyof ControlPageToMain, raw: unknown): void {
-    this.listeners.get(channel)?.(raw);
-  }
-  draws(): ControlDrawPayload[] {
-    return this.sent.filter(([c]) => c === "control:draw").map(([, p]) => p as ControlDrawPayload);
-  }
-  pill(): string | null | undefined {
-    return this.draws().at(-1)?.pill?.text;
-  }
-}
-
 const settle = async () => {
   for (let i = 0; i < 30; i++) await Promise.resolve();
 };
@@ -170,7 +139,6 @@ function rig(options: RigOptions = {}) {
     warn: (event, data) => void events.push({ level: "warn", event, data }),
     error: (event, data) => void events.push({ level: "error", event, data }),
   };
-  const overlays: FakeOverlay[] = [];
   const procs: FakeProc[] = [];
   const transcripts: (string | Error)[] = [];
   const changes: boolean[] = [];
@@ -218,11 +186,6 @@ function rig(options: RigOptions = {}) {
     idleMs: IDLE_MS,
     head: options.head ?? false,
     screens: () => screens,
-    createOverlay: (screen, role, onFailed) => {
-      const overlay = new FakeOverlay(screen, role, onFailed);
-      overlays.push(overlay);
-      return overlay;
-    },
     spawnHelper: () => {
       const proc = new FakeProc(true, options.scan);
       procs.push(proc);
@@ -284,13 +247,6 @@ function rig(options: RigOptions = {}) {
   };
   const controller = new VoiceController(deps);
 
-  /** PC path, for the tests about it: turns on and lets every page and the helper come up. */
-  async function pcStart(): Promise<void> {
-    controller.toggle();
-    for (const o of overlays) o.emit("control:ready", {});
-    await settle();
-  }
-
   /** Every text the phone was told, in order. */
   const told: string[] = [];
   const heard: string[] = [];
@@ -334,17 +290,15 @@ function rig(options: RigOptions = {}) {
 
   const logged = () => JSON.stringify(events);
   const written = () => procs.flatMap((p) => p.written);
-  return { agentCalls, controller, timers, events, told, heard, last, wait, pcStart, overlays, procs, transcripts, changes, notices, opened, brainCalls, download, warmed, pointerCommands, logged, written, start, say, cancelledCue: () => cancelledCue, helped: () => helped };
+  return { agentCalls, controller, timers, events, told, heard, last, wait, procs, transcripts, changes, notices, opened, brainCalls, download, warmed, pointerCommands, logged, written, start, say, cancelledCue: () => cancelledCue, helped: () => helped };
 }
 
 const AUDIO = new Float32Array(SAMPLE_RATE);
-/** Starts inject() and moves the fake clock until it answers (or `maxMs` pass). `pagesLoad`: the new overlay pages come up, as r.start() does. */
-async function inject(r: ReturnType<typeof rig>, text: string | Error, maxMs = 30_000, pagesLoad = false) {
+/** Starts inject() and moves the fake clock until it answers (or `maxMs` pass). */
+async function inject(r: ReturnType<typeof rig>, text: string | Error, maxMs = 30_000) {
   r.transcripts.push(text);
   let result: Awaited<ReturnType<VoiceController["inject"]>> | undefined;
-  const before = r.overlays.length;
   const done = r.controller.inject(AUDIO).then((x) => (result = x));
-  if (pagesLoad) for (const o of r.overlays.slice(before)) o.emit("control:ready", {});
   await settle();
   for (let waited = 0; result === undefined && waited < maxMs; waited += BATCH_MS) {
     r.timers.advance(BATCH_MS);
@@ -355,20 +309,6 @@ async function inject(r: ReturnType<typeof rig>, text: string | Error, maxMs = 3
 }
 
 describe("turning on and off", () => {
-  it("opens the audio page on screen 1 and a draw page on each other screen, then shows each screen's number for 2 s", async () => {
-    const r = rig();
-    await r.pcStart();
-    expect(r.controller.on).toBe(true);
-    expect(r.changes).toEqual([true]);
-    expect(r.overlays.map((o) => [o.screen.number, o.role])).toEqual([[1, "audio"], [2, "draw"]]);
-    expect(r.overlays[0]!.draws().at(-1)).toMatchObject({ banner: "1", pill: { text: "Phone commands · PC mic off", tone: "idle" } });
-    expect(r.overlays[1]!.draws().at(-1)).toMatchObject({ banner: "2", pill: null });
-    r.timers.advance(2000);
-    expect(r.overlays[0]!.draws().at(-1)!.banner).toBeNull();
-    expect(r.overlays[1]!.draws().at(-1)!.banner).toBeNull();
-    expect(r.events.map((e) => e.event)).toContain("control_on");
-  });
-
   it("turning it off stops everything: helper, and unloads the AI", async () => {
     const r = rig({ brain: { status: { ok: true, model: "qwen3:8b" } } });
     await r.start();
@@ -428,13 +368,7 @@ describe("turning on and off", () => {
     expect(r.events).toContainEqual({ level: "info", event: "control_off", data: { reason: "idle" } });
   });
 
-  it("turns off with a notice when a page fails or the helper dies", async () => {
-    const page = rig();
-    await page.start();
-    page.overlays[1]!.onFailed("render process gone");
-    expect(page.controller.on).toBe(false);
-    expect(page.notices).toEqual(["The voice control overlay stopped."]);
-
+  it("turns off with a notice when the helper dies", async () => {
     const helper = rig();
     await helper.start();
     helper.procs[0]!.exit(1);
@@ -731,7 +665,6 @@ describe("the PC agent (setting on)", () => {
   const SYSINFO: BrainTurn = { call: { name: "system_info", args: { topic: "disk" } } };
   const DELETE: BrainTurn = { call: { name: "delete_to_recycle_bin", args: { path: "C:\\Users\\a\\Downloads\\setup.exe" } } };
   const CONFIRM_TEXT = "Delete to the Recycle Bin: C:\\Users\\a\\Downloads\\setup.exe. Say confirm, or no";
-  const pills = (r: ReturnType<typeof rig>) => r.overlays[0]!.draws().map((d) => d.pill?.text);
   function hold() {
     let release: (t: BrainTurn) => void = () => {};
     const promise = new Promise<BrainTurn>((resolve) => (release = resolve));
@@ -844,7 +777,7 @@ describe("the PC agent (setting on)", () => {
   it("a list longer than an error may be reaches the phone whole, ending included", async () => {
     const elements = Array.from({ length: 20 }, (_, i) => ({ type: "Button", name: `Quarterly report number ${i}`, rect: { x: 20 * i, y: 10, w: 10, h: 10 }, enabled: true, editable: false, password: false }));
     const r = rig({ scan: elements });
-    const list = (await inject(r, "show numbers", 30_000, true)).replies.at(-1)!;
+    const list = (await inject(r, "show numbers")).replies.at(-1)!;
     expect(list.length).toBeGreaterThan(300);
     expect(list).toContain("20 Quarterly report number 19. Say a number");
   });
@@ -852,7 +785,7 @@ describe("the PC agent (setting on)", () => {
   it("\"show numbers\" from the phone gets the whole list, and a tapped number on it clicks", async () => {
     const elements = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => ({ type: "Button", name: `Quarterly report number ${"x".repeat(i)}`, rect: { x: 20 * i, y: 10, w: 10, h: 10 }, enabled: true, editable: false, password: false }));
     const r = rig({ scan: elements });
-    const shown = await inject(r, "show numbers", 30_000, true);
+    const shown = await inject(r, "show numbers");
     const list = shown.replies.at(-1)!;
     expect(list.length).toBeGreaterThan(200);
     expect(list.startsWith("Numbers: 1 Quarterly report number x, 2 ")).toBe(true);
@@ -1229,41 +1162,6 @@ describe("the PC agent (setting on)", () => {
   });
 });
 
-describe("drawing", () => {
-  it("puts the pill only on screen 1, and a cue or badges only on the screen they are on, in the page's own px", async () => {
-    const r = rig();
-    await r.pcStart();
-    const executor = (r.controller as unknown as { session: { executor: { ports: { ui: { cue(rect: unknown, ms: number): void; badges(items: unknown): void } } } } }).session.executor;
-    const ui = executor.ports.ui;
-    // A rect on screen 2 (x from -1920 to 0).
-    ui.cue({ x: -1000, y: 103, w: 40, h: 20 }, 600);
-    ui.badges([{ n: 1, rect: { x: -1000, y: 103, w: 40, h: 20 } }, { n: 2, rect: { x: 100, y: 100, w: 40, h: 20 } }]);
-    const one = r.overlays[0]!.draws().at(-1)!;
-    const two = r.overlays[1]!.draws().at(-1)!;
-    expect(one.cue).toBeNull();
-    expect(one.badges.map((b) => b.n)).toEqual([2]);
-    expect(two.pill).toBeNull();
-    expect(two.cue).toMatchObject({ rect: { x: 920, y: 100, w: 40, h: 20 }, ms: 600 });
-    expect(two.badges).toEqual([{ n: 1, rect: { x: 920, y: 100, w: 40, h: 20 } }]);
-  });
-
-  it("does not resend a picture that has not changed", async () => {
-    const r = rig();
-    await r.pcStart();
-    r.timers.advance(2000); // the banners go
-    const before = r.overlays[0]!.draws().length;
-    r.timers.advance(3000);
-    expect(r.overlays[0]!.draws().length).toBe(before);
-  });
-
-  it("keeps the pill within the page's limit even for a long phrase", async () => {
-    const r = rig();
-    await r.pcStart();
-    await inject(r, `type ${"word ".repeat(80)}`);
-    for (const d of r.overlays[0]!.draws()) expect((d.pill?.text.length ?? 0) <= 200).toBe(true);
-  });
-});
-
 describe("typing where he says (item 2, 2026-11-25)", () => {
   const b64 = (text: string) => Buffer.from(text, "utf8").toString("base64");
   const typedLines = (r: ReturnType<typeof rig>) => r.written().filter((l) => / type /.test(l));
@@ -1324,33 +1222,6 @@ describe("typing where he says (item 2, 2026-11-25)", () => {
     // executor tests cover click-then-type).
     expect(r.written().some((l) => / click 250 115 left 100$/.test(l))).toBe(true);
     expect(r.events).toContainEqual({ level: "info", event: "control_understood", data: { via: "grammar", steps: 2 } });
-  });
-});
-
-describe("announce: a note from outside a command (an agent timer that came due, more-tools item 10)", () => {
-  it("shows on the pill while voice control is on, and does nothing while it is off", async () => {
-    const r = rig();
-    r.controller.announce("Reminder: check the oven");
-    expect(r.overlays).toHaveLength(0);
-    await r.pcStart();
-    r.controller.announce("Reminder: check the oven");
-    expect(r.overlays[0]!.pill()).toBe("Reminder: check the oven");
-  });
-
-  it("never becomes part of a running command's reply: the phone gets it on its own", async () => {
-    const r = rig({ brain: { status: { ok: true } as BrainStatus, answer: new Promise(() => {}) as never } });
-    await r.start();
-    r.transcripts.push("frobnicate the quux");
-    let result: Awaited<ReturnType<VoiceController["inject"]>> | undefined;
-    void r.controller.inject(AUDIO).then((x) => (result = x));
-    await settle();
-    r.controller.announce("Reminder: check the oven");
-    r.controller.stopTap();
-    for (let i = 0; i < 5 && result === undefined; i++) {
-      r.timers.advance(BATCH_MS);
-      await settle();
-    }
-    expect(result!.replies).not.toContain("Reminder: check the oven");
   });
 });
 
@@ -1418,7 +1289,7 @@ describe("inject: a command that arrives as audio from outside (the OpenNotch br
       brain: { status: { ok: true, model: "qwen3:8b" }, answer: { steps: [] } },
       agent: { turns: [{ call: { name: "delete_to_recycle_bin", args: { path: "C:\\Users\\a\\Downloads\\setup.exe" } } }, { call: { name: "answer", args: { text: "Deleted it." } } }], slots },
     });
-    const asked = await inject(r, "delete the installer in my downloads", 30_000, true);
+    const asked = await inject(r, "delete the installer in my downloads");
     expect(asked.replies.at(-1)).toBe(ask);
     expect(ran).toEqual([]);
     const confirmed = await inject(r, "confirm");
@@ -1454,7 +1325,7 @@ describe("inject: a command that arrives as audio from outside (the OpenNotch br
     it("'confirm' for the open question runs it like the spoken word, without transcribing", async () => {
       const ran: string[] = [];
       const r = deleting(ran);
-      const asked = await inject(r, "delete the installer in my downloads", 30_000, true);
+      const asked = await inject(r, "delete the installer in my downloads");
       const question = asked.replies.at(-1)!;
       expect(question).toMatch(/Say confirm, or no$/);
       const res = await tap(r, "confirm", question);
@@ -1467,7 +1338,7 @@ describe("inject: a command that arrives as audio from outside (the OpenNotch br
     it("'no' for the open question declines it: nothing runs", async () => {
       const ran: string[] = [];
       const r = deleting(ran);
-      const asked = await inject(r, "delete the installer in my downloads", 30_000, true);
+      const asked = await inject(r, "delete the installer in my downloads");
       const res = await tap(r, "no", asked.replies.at(-1)!);
       expect(ran).toEqual([]);
       expect(res.heard).toBe("no");
@@ -1476,7 +1347,7 @@ describe("inject: a command that arrives as audio from outside (the OpenNotch br
     it("a stale card ('Close Calculator?') can't approve the newer question: nothing runs, the phone gets the open one", async () => {
       const ran: string[] = [];
       const r = deleting(ran);
-      const asked = await inject(r, "delete the installer in my downloads", 30_000, true);
+      const asked = await inject(r, "delete the installer in my downloads");
       const res = await tap(r, "confirm", "Close the window of the Store app “Calculator”. Say confirm, or no");
       expect(ran).toEqual([]);
       expect(res.ok).toBe(false);
@@ -1864,12 +1735,10 @@ describe("inject: a command that arrives as audio from outside (the OpenNotch br
     expect(woken.opened).toEqual(["chrome"]);
   });
 
-  it("a phone command turns voice control on, and the screens say the PC microphone is off", async () => {
+  it("a phone command turns voice control on", async () => {
     const r = rig();
-    const res = await inject(r, "open chrome", 30_000, true);
+    const res = await inject(r, "open chrome");
     expect(res.ok).toBe(true);
     expect(r.controller.on).toBe(true);
-    r.timers.advance(10_000); // the reply goes; the idle pill is left
-    expect(r.overlays[0]!.pill()).toBe("Phone commands · PC mic off");
   });
 });
