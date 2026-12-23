@@ -151,7 +151,6 @@ interface Session {
   /** The brain was asked to load, so it is asked to unload. */
   brainTouched: boolean;
   stopTick: () => void;
-  stopTimers: Set<() => void>;
   /** The PC agent for this session; null when the setting is off. */
   agent: AgentDriver | null;
   /** The agent's last result, for "say that again" (item 6). */
@@ -188,11 +187,6 @@ export class VoiceController {
 
   get on(): boolean {
     return this.session !== null;
-  }
-
-  toggle(): void {
-    if (this.session) this.turnOff("toggle");
-    else this.turnOn();
   }
 
   /** On quit: everything off without telling the user why. */
@@ -464,7 +458,6 @@ export class VoiceController {
       brainChecked: false,
       brainTouched: false,
       stopTick: () => {},
-      stopTimers: new Set(),
       seq: 0,
       planning: false,
       planSeq: 0,
@@ -504,8 +497,6 @@ export class VoiceController {
     s.agent?.stop("off");
     this.session = null;
     s.stopTick();
-    for (const stop of s.stopTimers) stop();
-    s.stopTimers.clear();
     s.helper.stop();
     if (s.brainTouched && this.deps.brain) {
       this.deps.brain.unload().catch(() => this.deps.log.warn("control_brain_unload_failed", {}));

@@ -309,7 +309,7 @@ describe("turning on and off", () => {
     const r = rig({ brain: { status: { ok: false, reason: "model_missing" } } });
     await r.start();
     expect(r.brainCalls.warm).toBe(0);
-    r.controller.toggle();
+    r.controller.stop();
     await settle();
     expect(r.brainCalls.unload).toBe(0);
     expect(r.events).toContainEqual({ level: "info", event: "control_brain", data: { ok: false, reason: "model_missing" } });
@@ -1348,6 +1348,7 @@ describe("inject: a command that arrives as audio from outside (the OpenNotch br
     expect(res.ok).toBe(true);
     expect(r.opened).toEqual(["chrome"]);
     expect(r.controller.on).toBe(true);
+    expect(r.procs).toHaveLength(1); // the same session, not a new one
   });
 
   it("waits for the agent's answer and returns it, then ends", async () => {

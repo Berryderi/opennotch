@@ -48,7 +48,7 @@ describe("loadConfig", () => {
 
   it("loads an old file with settings that are gone, and saving keeps them as they were", () => {
     const dir = tmp();
-    const old = { hotkey: "Control+Alt+O", bridgeEnabled: "yes", bridgePort: 99_999 };
+    const old = { hotkey: "Control+Alt+O", bridgeEnabled: "yes", bridgePort: 99_999, voiceWakeWord: "jev" };
     writeFileSync(path.join(dir, "config.json"), JSON.stringify(old));
     const { log, events } = recording();
     expect(loadConfig(dir, log, "win32").config.websites).toEqual(defaultConfig("win32").websites);
