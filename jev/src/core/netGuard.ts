@@ -3,17 +3,7 @@ import type { Logger } from "./log";
 import { MATCH_MODEL } from "./matchModel";
 import { fileUrl, VOICE_MODEL, type VoiceModel } from "./voiceModel";
 
-/** Schemes the bar's own page may load: its files, and DevTools. None of them leaves the device. */
-const LOCAL_SCHEMES = new Set(["file:", "devtools:", "blob:", "data:"]);
 const PINNED_MODELS: VoiceModel[] = [VOICE_MODEL, MATCH_MODEL];
-
-export function localPageUrl(url: string): boolean {
-  try {
-    return LOCAL_SCHEMES.has(new URL(url).protocol);
-  } catch {
-    return false;
-  }
-}
 
 /** Whether `url` is the exact pinned URL of some file in `models`. Fails closed: a model entry that
  * can't say what its own file's URL is (`fileUrl` throws) simply doesn't match, rather than

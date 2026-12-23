@@ -130,12 +130,6 @@ export function draftNeedsPaste(args: Record<string, unknown>): boolean {
   return d.ok && d.draft.pasteBody !== null;
 }
 
-/** The body's first line, for a confirm: what the owner recognises his message by. */
-export function firstLine(body: unknown): string {
-  if (typeof body !== "string") return "";
-  return body.split(/\r?\n/).map((l) => l.trim()).find((l) => l !== "") ?? "";
-}
-
 // ---------- calendar_event ----------
 
 /** "2026-12-04T15:00" (a time) or "2026-12-04" (all day): the owner's own clock, no zone. */

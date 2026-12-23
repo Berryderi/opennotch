@@ -7,7 +7,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { UserFolders } from "../src/core/agent/actPaths";
 import {
-  addressesNotSaid, calendarEvent, emailDraft, firstLine, MAX_BODY_CHARS, MAX_DRAFT_URL, MAX_EVENT_DAYS, MAX_RECIPIENTS, recipients,
+  addressesNotSaid, calendarEvent, emailDraft, MAX_BODY_CHARS, MAX_DRAFT_URL, MAX_EVENT_DAYS, MAX_RECIPIENTS, recipients,
 } from "../src/core/agent/compose";
 import { confirmText, describeCall, resultPill, sendConfirmText, workingText } from "../src/core/agent/describe";
 import { checkArgs } from "../src/core/agent/readTools";
@@ -195,10 +195,7 @@ describe("compose_email's draft link (compose.ts)", () => {
     expect(sendNeedsConfirm({ name: "compose_email", args: { to: "sam@example.com", body: "hi" } }, null, "email sam at example dot com saying hi", [])).toBe(false);
   });
 
-  it("takes a body's first line for the Send confirm", () => {
-    expect(firstLine("\n  Hi Sam,\nsee you")).toBe("Hi Sam,");
-    expect(firstLine(undefined)).toBe("");
-  });
+});
 });
 
 // ---------- compose_email: confirms and words ----------

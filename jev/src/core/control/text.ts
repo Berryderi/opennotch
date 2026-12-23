@@ -92,38 +92,6 @@ export function numberFromWords(text: string): number | null {
 // ---------- fillers ----------
 
 /** Polite or hesitating words dropped from the edges of a command. Longest first so "can you" wins over "can". */
-const EDGE_FILLERS: readonly string[][] = [["could", "you"], ["can", "you"], ["please"], ["hey"], ["okay"], ["um"]];
-/** Hesitation sounds that are dropped anywhere. */
-const HESITATIONS: ReadonlySet<string> = new Set(["um", "uh"]);
-
-function startsWithAt(words: string[], at: number, filler: readonly string[]): boolean {
-  return filler.every((w, i) => words[at + i] === w);
-}
-
-/**
- * Removes "please", "can you", "could you", "hey", "okay" from the start and end of a command and "um" anywhere,
- * returning the normalised rest. Only the edges, so a phrase the user asks to be typed keeps its own words.
- */
-export function stripFillers(text: string): string {
-  let words = normalise(text).split(" ").filter((w) => w.length > 0 && !HESITATIONS.has(w));
-  for (let changed = true; changed && words.length > 0; ) {
-    changed = false;
-    for (const filler of EDGE_FILLERS) {
-      if (words.length >= filler.length && startsWithAt(words, 0, filler)) {
-        words = words.slice(filler.length);
-        changed = true;
-        break;
-      }
-      if (words.length >= filler.length && startsWithAt(words, words.length - filler.length, filler)) {
-        words = words.slice(0, words.length - filler.length);
-        changed = true;
-        break;
-      }
-    }
-  }
-  return words.join(" ");
-}
-
 // ---------- typed text ----------
 
 /**

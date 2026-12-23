@@ -2,8 +2,6 @@ import type { Logger } from "./log";
 
 /** What the speech model expects; the bar records at this rate. */
 export const SAMPLE_RATE = 16_000;
-/** A phrase is cut here even if the speaker has not paused, so noise that never stops cannot hold one open. */
-export const MAX_LISTEN_MS = 30_000;
 /** Prefix of the worker's error when the model files would not load. */
 export const MODEL_LOAD_FAILED = "voice model failed to load";
 
