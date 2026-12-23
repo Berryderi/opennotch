@@ -47,6 +47,7 @@ const DROPPED_TEXT = {
   late: "Skipped: that waited too long. Say it again.",
 } as const;
 const STOP_EXPECT = "stop"; // a tapped "stop" answers no particular question, but the route wants one named
+const STOP_LATE_TEXT = "Too late to stop: a newer command had started.";
 /** The last due reminder posted to the phone (or cleared by a removal), so a reload of this page does not post it again. */
 const postedReminder = rememberedNumber("opennotch-posted-reminder", () => localStorage);
 // "both" keeps the original subtitle word for word.
@@ -544,7 +545,8 @@ export default function DeskHost() {
     // Converting a voice clip takes a moment: what returns is the sending, so a stop can be checked in between.
     const ready = async (clip: Heard, early: boolean) => {
       if (clip.text !== undefined) {
-        const { text, expect = "" } = clip;
+        // The Stop button answers no card: it goes in like the page's own stop.
+        const { text, expect = clip.stops !== undefined ? STOP_EXPECT : "" } = clip;
         return () => postJevText(text, expect, early);
       }
       const wav = await clipToWav16k(clip.blob);
@@ -555,7 +557,7 @@ export default function DeskHost() {
       run: async (clip, stopped) => {
         // First answer right away, so the phone says something while jev works (the result follows with the same x-say-id).
         try {
-          await postReplyText(clip.code, JEV_WORKING_TEXT, clip.id);
+          await postReplyText(clip.code, JEV_WORKING_TEXT, clip.id, undefined, true);
         } catch (err) {
           console.warn(JSON.stringify({ event: "desk.jev_ack_failed", error: message(err) }));
         }
@@ -565,7 +567,7 @@ export default function DeskHost() {
         const whole = await followLate(first, {
           interim: async (answer) => {
             try {
-              await postReplyText(clip.code, replyBody(jevReply(answer).text).text, clip.id);
+              await postReplyText(clip.code, replyBody(jevReply(answer).text).text, clip.id, undefined, true);
             } catch (err) {
               console.warn(JSON.stringify({ event: "desk.jev_interim_failed", error: message(err) }));
             }
@@ -581,6 +583,8 @@ export default function DeskHost() {
       stops: (answer) => answer.stop === "stopped",
       expired: (clip) => clip.at != null && Date.now() - clip.at > MAX_CLIP_WAIT_MS,
       isBusy: (err) => err instanceof DeskError && err.status === 409,
+      id: (clip) => clip.id,
+      stopFor: (clip) => clip.stops,
       done: async (clip, outcome) => {
         // A new pairing code, or the page stopped listening: the answer belongs to nobody who is here now.
         if (gone(clip)) return;
@@ -588,7 +592,7 @@ export default function DeskHost() {
         let card: ReplyCard | undefined;
         let error: string | undefined;
         if (outcome.dropped) {
-          text = DROPPED_TEXT[outcome.dropped];
+          text = clip.stops !== undefined && outcome.dropped === "late" ? STOP_LATE_TEXT : DROPPED_TEXT[outcome.dropped];
         } else if (outcome.error !== undefined) {
           error = message(outcome.error);
           setAudioError(error);

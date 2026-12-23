@@ -197,3 +197,56 @@ test("a new pairing code or a closed loop starts nothing that was waiting", asyn
   await r.finish("a");
   assert.deepEqual(r.log.slice(2), ["done a ran a"]);
 });
+
+/** Clips are {id, say, stops?}; the queue reads the numbers through its ports. */
+function buttonRig() {
+  const log = [];
+  const running = new Map();
+  const queue = new ClipQueue({
+    run: (clip) => new Promise((resolve) => (log.push(`run ${clip.say}`), running.set(clip.say, resolve))),
+    early: async (clip) => {
+      log.push(`early ${clip.say}`);
+      if (clip.stops !== undefined) return "Stopped";
+      throw BUSY;
+    },
+    stops: (answer) => answer === "Stopped",
+    isBusy: (err) => err === BUSY,
+    id: (clip) => clip.id,
+    stopFor: (clip) => clip.stops,
+    done: async (clip, outcome) => void log.push(`done ${clip.say} ${outcome.dropped ?? outcome.answer}`),
+  });
+  const finish = async (say) => {
+    running.get(say)(`ran ${say}`);
+    await settle();
+  };
+  return { queue, log, finish };
+}
+
+test("the Stop button stops the command it was pressed for, and drops what waits behind it", async () => {
+  const r = buttonRig();
+  await r.queue.add({ id: 1, say: "a" });
+  await r.queue.add({ id: 2, say: "b" });
+  await r.queue.add({ id: 3, say: "button", stops: 2 });
+  assert.deepEqual(r.log, ["run a", "early b", "early button", "done b stopped", "done button Stopped"]);
+});
+
+test("the Stop button with nothing running only tries to stop: it never gets a command's turn", async () => {
+  const r = buttonRig();
+  await r.queue.add({ id: 1, say: "a" });
+  await r.finish("a");
+  await r.queue.add({ id: 2, say: "button", stops: 1 });
+  await r.queue.add({ id: 3, say: "button again", stops: 1 });
+  assert.deepEqual(r.log.slice(2), ["early button", "done button Stopped", "early button again", "done button again Stopped"]);
+});
+
+test("a Stop button pressed for an older command never reaches the newer one", async () => {
+  const r = buttonRig();
+  await r.queue.add({ id: 1, say: "a" });
+  await r.finish("a");
+  await r.queue.add({ id: 2, say: "b" });
+  await r.queue.add({ id: 3, say: "button", stops: 1 });
+  assert.deepEqual(r.log.slice(2), ["run b", "done button late"]);
+  r.queue.clear();
+  await r.queue.add({ id: 1, say: "new code", stops: 1 });
+  assert.equal(r.log.at(-2), "early new code", "a new pairing code starts the numbers again");
+});

@@ -20,6 +20,10 @@ export interface ClipQueuePorts<C, A> {
   /** Said too long ago to be run now. */
   expired?(clip: C): boolean;
   isBusy(err: unknown): boolean;
+  /** The clip's number: a later clip has a higher one. */
+  id?(clip: C): number;
+  /** The phone's Stop button: the number of the clip it was pressed for, else undefined. */
+  stopFor?(clip: C): number | undefined;
   /** Tells the phone how one clip ended. */
   done(clip: C, outcome: ClipOutcome<A>): Promise<void>;
 }
@@ -31,6 +35,8 @@ export class ClipQueue<C, A> {
   /** Which command's turn it is, and the last one a stop was for. */
   private turn = 0;
   private stoppedTurn = 0;
+  /** The number of the newest command that got its turn. */
+  private newest = 0;
 
   private readonly ports: ClipQueuePorts<C, A>;
 
@@ -40,7 +46,14 @@ export class ClipQueue<C, A> {
 
   /** Resolves once the clip has a place: running, waiting, or answered. Call for one clip at a time. */
   async add(clip: C): Promise<void> {
-    if (!this.running && this.waiting.length === 0) {
+    const stopFor = this.ports.stopFor?.(clip);
+    // Pressed for an older command than the newest one started: it must not stop that one.
+    if (stopFor !== undefined && stopFor < this.newest) {
+      await this.ports.done(clip, { dropped: "late" });
+      return;
+    }
+    // The Stop button is never a command of its own: with nothing running it still only tries to stop.
+    if (stopFor === undefined && !this.running && this.waiting.length === 0) {
       void this.take(clip);
       return;
     }
@@ -73,11 +86,13 @@ export class ClipQueue<C, A> {
   /** Forgets what waits, without answering: a new pairing code, or the page stopped listening. */
   clear(): void {
     this.waiting = [];
+    this.newest = 0; // a new pairing code numbers its clips again
   }
 
   private async take(clip: C): Promise<void> {
     this.running = true;
     const turn = ++this.turn;
+    this.newest = this.ports.id?.(clip) ?? this.newest;
     let outcome: ClipOutcome<A>;
     try {
       if (this.ports.expired?.(clip)) outcome = { dropped: "late" };
