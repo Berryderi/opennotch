@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { CAPTURE_RETRY_MS, captureDecision, cleanCode, fmtTimer, fpsFrom, isNewReminder, level, linkState, macHeard, NEW_PHONE_MS, newPhones, nextReminder, pickMime, rememberedNumber, reminderSaid, showReply } from "../src/components/desk/deskLogic.ts";
+import { answered, stopShown, CAPTURE_RETRY_MS, captureDecision, cleanCode, fmtTimer, fpsFrom, isNewReminder, level, linkState, macHeard, NEW_PHONE_MS, newPhones, nextReminder, pickMime, rememberedNumber, reminderSaid, showReply } from "../src/components/desk/deskLogic.ts";
 
 test("desktop waits at startup and resumes on the first connected poll", () => {
   assert.equal(captureDecision(false, null, false), "pause");
@@ -156,4 +156,26 @@ test("the PC page posts each kept reminder once, oldest first", () => {
   assert.equal(nextReminder(kept, 0).text, "a");
   assert.equal(nextReminder(kept, 10).text, "b");
   assert.equal(nextReminder(kept, 20), undefined);
+});
+
+test("the Stop button shows while a command runs or waits on a card without its own stop", () => {
+  const open = { id: 5, open: true };
+  const closed = { id: 5, open: false };
+  const confirm = (no) => ({ kind: "confirm", title: "Go ahead?", no });
+  assert.equal(stopShown(null, null), false);
+  assert.equal(stopShown(open, null), true);
+  assert.equal(stopShown(closed, null), false);
+  assert.equal(stopShown(closed, { kind: "done" }), false);
+  assert.equal(stopShown(closed, confirm("no")), true, "No only declines one step: the command still waits");
+  assert.equal(stopShown(closed, confirm("stop")), false, "the card has its own stop");
+  assert.equal(stopShown(open, confirm("stop")), false);
+  assert.equal(stopShown(closed, { kind: "choices", choices: ["a", "b"] }), true);
+});
+
+test("a command is answered by its own last reply or a later clip's, not an earlier one's", () => {
+  const open = { id: 5, open: true };
+  assert.deepEqual(answered(open, 4), open);
+  assert.deepEqual(answered(open, 5), { id: 5, open: false });
+  assert.deepEqual(answered(open, 6), { id: 5, open: false });
+  assert.equal(answered(null, 6), null);
 });

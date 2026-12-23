@@ -1,11 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { DeskError, PAIRED, chooseScreen, fetchSpeech, forgetThisPc, nextFrame, nextReply, pair, postSay, postSayText, status as getStatus } from "@/lib/desk/client";
+import { DeskError, PAIRED, chooseScreen, fetchSpeech, forgetThisPc, nextFrame, nextReply, pair, postSay, postSayText, postStop, status as getStatus } from "@/lib/desk/client";
 import { swipeTo } from "@/lib/desk/screens";
 import type { DeskStatus } from "@/lib/desk/client";
 import { choicesQuestion, replacesSpeech } from "@/lib/desk/jev";
-import { clipFate, CODE_LEN, cleanCode, fmtTimer, fpsFrom, goesQuiet, endReminder, isNewReminder, isOurReply, REMINDER_SHOWN_MS, rememberedNumber, reminderSaid, showReply, type Shown, level as levelOf, linkState, macHeard, MAX_CLIP_MS, MIC_KEY, micAllowed, micKeeper, nextBackoff, pickMime, refusedNotice, silentWav, startOrRelease, tapOutcome, type TapOutcome } from "./deskLogic";
+import { answered, type Asked, clipFate, stopShown, CODE_LEN, cleanCode, fmtTimer, fpsFrom, goesQuiet, endReminder, isNewReminder, isOurReply, REMINDER_SHOWN_MS, rememberedNumber, reminderSaid, showReply, type Shown, level as levelOf, linkState, macHeard, MAX_CLIP_MS, MIC_KEY, micAllowed, micKeeper, nextBackoff, pickMime, refusedNotice, silentWav, startOrRelease, tapOutcome, type TapOutcome } from "./deskLogic";
 import "./desk.css";
 
 const STATUS_MS = 1500;
@@ -245,6 +245,8 @@ function useTalk(statusRef: React.RefObject<DeskStatus | null>, onAuthFail: (e: 
   const recRef = useRef<MediaRecorder | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null); // the one element VoiceOS answers play through (unlocked in the tap)
   const sentIds = useRef<Set<number>>(new Set());
+  const [asked, setAsked] = useState<Asked>(null);
+  const [stoppedFor, setStoppedFor] = useState<number | null>(null); // the Stop button was pressed for this clip
   const wantStop = useRef(false);
   const discard = useRef(false); // the page was left mid-recording: drop the clip, send nothing
   const stopPending = useRef(false); // a recorder started and its onstop has not run yet (it may already be stopping)
@@ -297,6 +299,7 @@ function useTalk(statusRef: React.RefObject<DeskStatus | null>, onAuthFail: (e: 
       try {
         const { id } = clip instanceof Blob ? await postSay(PAIRED, clip) : await postSayText(PAIRED, clip.word, clip.replyId);
         sentIds.current.add(id);
+        setAsked({ id, open: true });
         setSent({ prevSayAt });
         setPhase("idle");
         return tapOutcome(null);
@@ -449,7 +452,27 @@ function useTalk(statusRef: React.RefObject<DeskStatus | null>, onAuthFail: (e: 
     [phase, send],
   );
 
-  return { phase, elapsed, level: lvl, error, sent, micReady, enableMic, start, stop, answer, audioRef, sentIds };
+  /** The Stop button: what saying "stop" does, without recording. */
+  const stopCommand = useCallback(
+    async (stops: number) => {
+      setStoppedFor(stops);
+      audioRef.current?.pause();
+      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+      setError("");
+      try {
+        const { id } = await postStop(PAIRED, stops);
+        sentIds.current.add(id); // so that its reply is shown
+      } catch (e) {
+        if (isAuth(e)) return onAuthFail(e);
+        setStoppedFor(null);
+        setError("Couldn't send that. Try again.");
+      }
+    },
+    [onAuthFail],
+  );
+  const closeAsked = useCallback((sayId: number) => setAsked((a) => answered(a, sayId)), []);
+
+  return { phase, elapsed, level: lvl, error, sent, micReady, enableMic, start, stop, answer, audioRef, sentIds, asked, stoppedFor, stopCommand, closeAsked };
 }
 
 /* ---------------- Live ---------------- */
@@ -528,7 +551,7 @@ function LiveScreen({ pcName, onUnpair, onDisconnect }: { pcName: string; onUnpa
   // The latest text reply (jev), how to show it (#29; card null = plain text), and a due reminder on its own line.
   const [{ caption, card, reminder }, setShown] = useState<Shown>({ caption: null, card: null, reminder: null });
   const [answeredId, setAnsweredId] = useState<number | null>(null); // the card already answered with a tap
-  const { micReady, audioRef, sentIds } = talk;
+  const { micReady, audioRef, sentIds, closeAsked } = talk;
   const reminderId = reminder?.id;
   useEffect(() => {
     if (reminderId === undefined) return;
@@ -569,6 +592,7 @@ function LiveScreen({ pcName, onUnpair, onDisconnect }: { pcName: string; onUnpa
             continue;
           }
           if (!isOurReply(r.sayId, sentIds.current)) continue;
+          if (!r.more && r.sayId !== null) closeAsked(r.sayId);
           if (r.text !== undefined) {
             const text = r.text;
             setShown((now) => showReply(now, { id: r.id, sayId: r.sayId, text, card: r.card }));
@@ -609,7 +633,7 @@ function LiveScreen({ pcName, onUnpair, onDisconnect }: { pcName: string; onUnpa
       el?.pause();
       if ("speechSynthesis" in window) window.speechSynthesis.cancel();
     };
-  }, [micReady, audioRef, sentIds, expired]);
+  }, [micReady, audioRef, sentIds, expired, closeAsked]);
   const lastFrameAt = frameTimes.at(-1) ?? 0;
   const link = linkState(status, lastFrameAt, now);
   const fps = fpsFrom(frameTimes, now);
@@ -845,6 +869,11 @@ function LiveScreen({ pcName, onUnpair, onDisconnect }: { pcName: string; onUnpa
         )}
         <p className="desk-talk__label">{label}</p>
         <div className="desk-talk__opts">
+          {device === "PC" && talk.asked && stopShown(talk.asked, shownCard) ? (
+            <button type="button" className="desk-stop" disabled={talk.stoppedFor === talk.asked.id} onClick={() => void talk.stopCommand(talk.asked!.id)}>
+              Stop
+            </button>
+          ) : null}
           <div className="desk-mode" role="group" aria-label="Talk mode">
             {(["hold", "tap"] as const).map((m) => (
               <button key={m} type="button" className="desk-mode__opt" aria-pressed={mode === m} onClick={() => setMode(m)} disabled={recording || !talk.micReady || !micOn}>
