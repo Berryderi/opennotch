@@ -1,13 +1,16 @@
 // Which files read_file asks the owner about first (ASK-110): one outside their six folders, or one whose name, or a
-// folder in its path, has a word for secrets. String rules only, and that is enough: read_file (agentReadTools.ts)
-// refuses links and any path whose real path is not the one given, so a file that reads is where its path says.
+// folder in its path, has a word for secrets. read_file (agentReadTools.ts) refuses links and any path whose real path
+// is not the one given, so a file that reads is where its path says. It does not mind letter case, so the name is also
+// looked at as it is on disk (readAsks): "mytoken.txt" asked for is "myToken.txt" there.
 import { type UserFolders, userPath } from "./actPaths";
 import { readKind } from "./readTools";
 
+/** Long enough to mean only one thing: these count anywhere in a name ("mypasswords"). */
+const SECRET_ANYWHERE = /password|passwd|passcode|credential|apikey|privatekey|seedphrase/;
+/** Short words, inside many others ("monkey", "secretary"): these count only as whole words. */
 const SECRET_WORDS: ReadonlySet<string> = new Set([
-  "password", "passwords", "passwd", "passcode", "passcodes", "secret", "secrets", "credential", "credentials",
-  "token", "tokens", "key", "keys", "apikey", "apikeys", "privatekey", "privatekeys", "2fa", "otp", "otps",
-  "recoverycode", "recoverycodes", "backupcode", "backupcodes", "seedphrase", "seedphrases",
+  "secret", "secrets", "token", "tokens", "key", "keys", "2fa", "otp", "otps",
+  "recoverycode", "recoverycodes", "backupcode", "backupcodes",
 ]);
 /** Words that count only together, in this order. */
 const SECRET_PAIRS: ReadonlySet<string> = new Set([
@@ -25,12 +28,13 @@ function words(part: string): string[] {
     .filter((w) => w !== "");
 }
 
-/** True when the file's name, or a folder in its path below the drive, has a whole word for secrets. */
+/** True when the file's name, or a folder in its path below the drive, has a word for secrets. */
 export function secretName(path: string): boolean {
   return path
     .split(/[\\/]/)
     .slice(1)
     .some((part) => {
+      if (SECRET_ANYWHERE.test(part.toLowerCase())) return true;
       const w = words(part);
       return w.some((word, i) => SECRET_WORDS.has(word) || SECRET_PAIRS.has(`${word} ${w[i + 1] ?? ""}`));
     });
@@ -42,4 +46,18 @@ export function secretName(path: string): boolean {
  */
 export function readNeedsConfirm(path: string, folders: UserFolders): boolean {
   return readKind(path).ok && (secretName(path) || !userPath(path, folders).ok);
+}
+
+/**
+ * readNeedsConfirm, and the name again as it is on disk. `realPath`: fs/promises' realpath, which gives the letter case
+ * the disk has. A path that can't be resolved asks.
+ */
+export async function readAsks(path: string, folders: UserFolders, realPath: (path: string) => Promise<string>): Promise<boolean> {
+  if (!readKind(path).ok) return false;
+  if (readNeedsConfirm(path, folders)) return true;
+  try {
+    return secretName(await realPath(path));
+  } catch {
+    return true;
+  }
 }

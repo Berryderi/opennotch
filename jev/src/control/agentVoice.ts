@@ -61,8 +61,8 @@ export interface VoiceAgentDeps {
   brain: AgentBrain;
   /** The tool runners for one voice session, on its control helper. */
   slots(helper: ControlHelper, executor: Executor): AgentSlots;
-  /** Whether read_file asks before reading this path (secretNames.ts readNeedsConfirm). */
-  readAsks(path: string): boolean;
+  /** Whether read_file asks before reading this path (secretNames.ts readAsks). */
+  readAsks(path: string): boolean | Promise<boolean>;
 }
 
 export interface AgentDriverPorts {
@@ -70,7 +70,7 @@ export interface AgentDriverPorts {
   /** The runners, and the act runner's start-of-request call (newRequest clears its window pin). */
   slots: AgentSlots;
   /** Whether read_file asks before reading this path. A throw asks. */
-  readAsks(path: string): boolean;
+  readAsks(path: string): boolean | Promise<boolean>;
   helper: Pick<ControlHelperPort, "windows" | "pointer">;
   screens(): ScreenInfo[];
   /** The session executor's running total of time spent on its questions (loop.ts, AgentPorts.askedMs). */

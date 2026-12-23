@@ -4,7 +4,7 @@
 // bar, no hotkeys, no home window, no head pointer, no tray menu, no on-screen pills, and never the PC microphone.
 // Built from main.ts's wiring (jev-launcher 0351a21); what is left out is said where it was.
 import { app, clipboard, desktopCapturer, powerMonitor, safeStorage, screen, shell, utilityProcess, type NativeImage } from "electron";
-import { cp, lstat, mkdir, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, realpath, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -51,7 +51,7 @@ import { AgentWrites } from "./control/agentWrites";
 import { AgentTimers, timerDueText } from "./core/agent/timers";
 import { appSlots } from "./control/agentRunner";
 import type { VoiceAgentDeps } from "./control/agentVoice";
-import { readNeedsConfirm } from "./core/agent/secretNames";
+import { readAsks } from "./core/agent/secretNames";
 import { Bridge, BRIDGE_FILE } from "./control/bridge";
 import { Notices } from "./control/notices";
 import { scrubError, scrubReply } from "./core/screen/scrub";
@@ -324,7 +324,7 @@ export async function startJevEngine(options: EngineOptions): Promise<JevEngine>
     if (!config.voiceAi || !config.voiceAgent) return null;
     return {
       brain: agentBrainSwitch,
-      readAsks: (path) => readNeedsConfirm(path, userFolders()),
+      readAsks: (path) => readAsks(path, userFolders(), realpath),
       slots: (helper, executor) =>
         appSlots({
           read: agentReadTools({ helper, apps: async () => (await index.current()).catalog.entries, screens: currentScreens, log }),
