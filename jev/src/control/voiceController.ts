@@ -51,7 +51,6 @@ const INJECT_NOT_ON = "Voice control couldn't start.";
 const INJECT_BUSY = "Another spoken command is still running.";
 const INJECT_NO_WORDS = "I didn't catch any words in that.";
 const INJECT_UNREADABLE = "Couldn't turn that audio into words.";
-const INJECT_NOT_TAKEN = "That wasn't taken as a command.";
 const INJECT_STILL_WORKING = "Still working on that.";
 const INJECT_TURNED_OFF = "Voice control turned off.";
 const INJECT_NOT_OPEN = "That question isn't open any more.";
@@ -121,8 +120,6 @@ export interface VoiceControllerDeps {
   openFile(path: string, folder: boolean): Promise<OpenResult>;
   /** Says why voice control turned off with an error, somewhere that the command's reply doesn't reach (the tray's balloon). */
   notify(text: string): void;
-  /** Optional: commands must start with this word. Null: every phrase is a command. */
-  wakeWord: string | null;
   /**
    * The PC agent (config `voiceAgent`): takes a phrase the planner refused. Absent or null: today's behaviour, where
    * such a phrase is "I didn't understand that". Read at each turn-on.
@@ -285,7 +282,7 @@ export class VoiceController {
     }
     const s = this.session;
     if (!s) return null;
-    const parsed = parseCommand(this.afterWakeWord(heard) ?? heard, this.grammarContext(s));
+    const parsed = parseCommand(heard, this.grammarContext(s));
     if (parsed?.kind !== "meta" || parsed.meta !== "cancel") return null;
     return this.stopRunning(running, heard);
   }
@@ -354,7 +351,7 @@ export class VoiceController {
     if (still && !still()) return refused(heard, INJECT_NOT_OPEN); // the question changed while this waited
     const before = s.seq;
     this.onUtterance(s, heard);
-    // Only a phrase that was acted on counts (a wake word it lacks or a question still waiting says no).
+    // Only a phrase that was acted on counts (a question still waiting, or an agent at work, says no).
     const acted = s.seq !== before;
     const finished = acted ? await this.waitUntil(() => this.commandDone(s), left()) : true;
     const answer = (done: boolean): InjectResult => this.injectAnswer(s, capture, { heard, acted, finished: done, powerBefore });
@@ -384,7 +381,6 @@ export class VoiceController {
       const text = this.scrubReply(asking.text);
       if (replies.at(-1) !== text) replies.push(text);
     }
-    if (!acted && replies.length === 0) replies.push(INJECT_NOT_TAKEN);
     if (!finished) replies.push(INJECT_STILL_WORKING);
     // It broke off under the command (not by the command's own words): that is a failure, and the phone hears why.
     // A lock this command asked for is what was wanted, not a break.
@@ -639,30 +635,9 @@ export class VoiceController {
     };
   }
 
-  /** The text after the wake word, or null when it does not start with it. */
-  private afterWakeWord(text: string): string | null {
-    const wake = this.deps.wakeWord === null ? "" : normalise(this.deps.wakeWord);
-    if (wake === "") return text;
-    const count = wake.split(" ").length;
-    const words = text.split(/\s+/).filter((w) => w !== "");
-    if (normalise(words.slice(0, count).join(" ")) !== wake) return null;
-    return words.slice(count).join(" ");
-  }
-
-  private onUtterance(s: Session, phrase: string): void {
-    const woken = this.afterWakeWord(phrase);
-    const text = woken ?? phrase;
-    if (woken !== null && text.trim() === "") return; // only the wake word was said
+  private onUtterance(s: Session, text: string): void {
     const ctx = this.grammarContext(s);
     const parsed = parseCommand(text, ctx);
-    if (woken === null) {
-      // No wake word: only an answer to something already going on is taken ("stop", "confirm", a badge number).
-      const answer = parsed !== null && (parsed.kind === "meta" || (parsed.steps.length === 1 && parsed.steps[0]!.op === "clickNumber"));
-      if (!answer || !(s.executor.busy || s.planning || s.agent?.busy)) {
-        this.deps.log.info("control_ignored", { reason: "wake" });
-        return;
-      }
-    }
     const waiting = s.executor.awaitingNumber ? "number" : s.executor.awaitingConfirm ? "confirm" : null;
     if (waiting !== null && !answersWait(parsed, waiting)) {
       // A question is waiting (a numbered choice, or "confirm"): another phrase neither starts the planner nor hides

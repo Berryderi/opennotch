@@ -67,8 +67,6 @@ export interface Config {
   voiceAiModel: string;
   /** Ollama's loopback port. */
   voiceAiPort: number;
-  /** When set, only phrases that start with it are commands. Absent: every phrase is. */
-  voiceWakeWord?: string;
   /**
    * The PC agent: a phrase the planner can't turn into steps, or any request about files, goes to it (needs voiceAi).
    * On by default (Andrei: "act on anything told to it", 2026-11-11); false turns it off.
@@ -241,10 +239,6 @@ function withValidVoiceKeys(config: Config, defaults: Config, log: Logger): Conf
   if (typeof out.voiceAgentCloudDailyUsd !== "number" || !Number.isFinite(out.voiceAgentCloudDailyUsd) || out.voiceAgentCloudDailyUsd < 0) {
     log.warn("config_value_invalid", { key: "voiceAgentCloudDailyUsd" });
     out.voiceAgentCloudDailyUsd = defaults.voiceAgentCloudDailyUsd;
-  }
-  if (out.voiceWakeWord !== undefined && (typeof out.voiceWakeWord !== "string" || out.voiceWakeWord.trim() === "")) {
-    log.warn("config_value_invalid", { key: "voiceWakeWord" });
-    delete out.voiceWakeWord;
   }
   return out;
 }

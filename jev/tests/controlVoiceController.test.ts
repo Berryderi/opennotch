@@ -115,7 +115,6 @@ interface RigOptions {
   screens?: ScreenInfo[];
   brain?: "off" | { status: BrainStatus; answer?: unknown };
   speechReady?: boolean;
-  wakeWord?: string | null;
   /**
    * The PC agent (the config setting on): its model plays these turns, one per call; the last repeats. `slots`: fixed
    * runners, or a function that builds them from the session's own helper and executor (as main.ts does).
@@ -209,7 +208,6 @@ function rig(options: RigOptions = {}) {
       return { status: "launched", count: 1, inBrowser: false };
     },
     notify: (text) => void notices.push(text),
-    wakeWord: options.wakeWord ?? null,
     ...(options.agentFirst ? { agentFirst: options.agentFirst } : {}),
     ...(options.agent
       ? {
@@ -485,18 +483,6 @@ describe("what is said", () => {
     expect(r.written().filter((l) => / (click|keys|type) /.test(l))).toEqual([]);
   });
 
-  it("with a wake word, only phrases that start with it are commands, and the word is removed", async () => {
-    const r = rig({ wakeWord: "jarvis" });
-    await r.start();
-    await r.say("press enter");
-    expect(r.written().filter((l) => / keys /.test(l))).toEqual([]);
-    await r.say("Jarvis, press tab");
-    expect(r.written().some((l) => / keys tab /.test(l))).toBe(true);
-    // "stop listening" without the wake word does not turn it off while nothing is running.
-    await r.say("stop listening");
-    expect(r.controller.on).toBe(true);
-  });
-
   it("never logs what was said, a window title or a typed text", async () => {
     const r = rig();
     await r.start();
@@ -597,7 +583,7 @@ describe("the AI planner", () => {
   });
 
   it("a bare 'stop' cancels a phrase that is still asking which screen is 'the other one'", async () => {
-    const r = rig({ wakeWord: "jev" });
+    const r = rig();
     await r.start();
     // The helper is slow to say which window is in front: hold its answer.
     const proc = r.procs[0]!;
@@ -607,7 +593,7 @@ describe("the AI planner", () => {
       if (line.split(" ")[1] === "wins") release = () => write(line);
       else write(line);
     };
-    await r.say("jev move this to the other screen");
+    await r.say("move this to the other screen");
     await r.say("stop");
     expect(r.last()).toBe("Stopped");
     release();
@@ -941,11 +927,11 @@ describe("the PC agent (setting on)", () => {
     expect(r.last()).toBe("Stopped");
   });
 
-  it("a bare 'stop' (no wake word) stops the agent while it thinks", async () => {
+  it("a bare 'stop' stops the agent while it thinks", async () => {
     const h = hold();
-    const r = rig({ brain: refuses, wakeWord: "jev", agent: { turns: [h.promise] } });
+    const r = rig({ brain: refuses, agent: { turns: [h.promise] } });
     await r.start();
-    await r.say(`jev ${QUESTION}`);
+    await r.say(QUESTION);
     await settle();
     await r.say("stop");
     expect(r.last()).toBe("Stopped");
@@ -1681,14 +1667,6 @@ describe("inject: a command that arrives as audio from outside (the OpenNotch br
         expect(first.result!.replies).toContain(told);
       });
     }
-  });
-
-  it("is not taken when the wake word is missing", async () => {
-    const woken = rig({ wakeWord: "jev" });
-    expect((await inject(woken, "open chrome")).ok).toBe(false);
-    expect(woken.opened).toEqual([]);
-    expect((await inject(woken, "jev open chrome")).ok).toBe(true);
-    expect(woken.opened).toEqual(["chrome"]);
   });
 
   it("a phone command turns voice control on", async () => {

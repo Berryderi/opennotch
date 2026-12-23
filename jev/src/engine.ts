@@ -426,7 +426,6 @@ export async function startJevEngine(options: EngineOptions): Promise<JevEngine>
     open: openForVoice,
     openFile: openFileForVoice,
     notify: (text) => options.notify("Voice control", text),
-    wakeWord: null, // only the phone's words come in, so no wake word
     get agent() {
       return voiceAgent();
     },
