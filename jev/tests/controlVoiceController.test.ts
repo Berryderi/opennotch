@@ -115,9 +115,7 @@ interface RigOptions {
   screens?: ScreenInfo[];
   brain?: "off" | { status: BrainStatus; answer?: unknown };
   speechReady?: boolean;
-  barVisible?: () => boolean;
   wakeWord?: string | null;
-  head?: boolean;
   /**
    * The PC agent (the config setting on): its model plays these turns, one per call; the last repeats. `slots`: fixed
    * runners, or a function that builds them from the session's own helper and executor (as main.ts does).
@@ -141,12 +139,8 @@ function rig(options: RigOptions = {}) {
   };
   const procs: FakeProc[] = [];
   const transcripts: (string | Error)[] = [];
-  const changes: boolean[] = [];
   const notices: string[] = [];
   const opened: string[] = [];
-  let helped = 0;
-  const pointerCommands: string[] = [];
-  let cancelledCue = 0;
   const download = { resolve: () => {}, reject: (_e: Error) => {}, calls: 0 };
   const warmed = { n: 0 };
   let speechReady = options.speechReady ?? true;
@@ -182,9 +176,7 @@ function rig(options: RigOptions = {}) {
     now: () => timers.now,
     every: timers.every,
     after: timers.after,
-    hotkey: "Control+Alt+G",
     idleMs: IDLE_MS,
-    head: options.head ?? false,
     screens: () => screens,
     spawnHelper: () => {
       const proc = new FakeProc(true, options.scan);
@@ -216,11 +208,6 @@ function rig(options: RigOptions = {}) {
       opened.push(pick === undefined ? what : `${what}#${pick}`);
       return { status: "launched", count: 1, inBrowser: false };
     },
-    pointerCommand: options.head ? (command) => (pointerCommands.push(command), true) : undefined,
-    cancelPointerCue: options.head ? () => void cancelledCue++ : undefined,
-    showHelp: () => void helped++,
-    barVisible: options.barVisible ?? (() => false),
-    onChange: (on) => void changes.push(on),
     notify: (text) => void notices.push(text),
     wakeWord: options.wakeWord ?? null,
     ...(options.agentFirst ? { agentFirst: options.agentFirst } : {}),
@@ -290,7 +277,7 @@ function rig(options: RigOptions = {}) {
 
   const logged = () => JSON.stringify(events);
   const written = () => procs.flatMap((p) => p.written);
-  return { agentCalls, controller, timers, events, told, heard, last, wait, procs, transcripts, changes, notices, opened, brainCalls, download, warmed, pointerCommands, logged, written, start, say, cancelledCue: () => cancelledCue, helped: () => helped };
+  return { agentCalls, controller, timers, events, told, heard, last, wait, procs, transcripts, notices, opened, brainCalls, download, warmed, logged, written, start, say };
 }
 
 const AUDIO = new Float32Array(SAMPLE_RATE);
@@ -315,7 +302,6 @@ describe("turning on and off", () => {
     expect(r.brainCalls.warm).toBe(1);
     await r.say("stop listening");
     expect(r.controller.on).toBe(false);
-    expect(r.changes).toEqual([true, false]);
     expect(r.procs[0]!.killed).toBe(true);
     await settle();
     expect(r.brainCalls.unload).toBe(1);
@@ -480,13 +466,6 @@ describe("what is said", () => {
     expect(r.last()).toBe("I didn't understand that");
   });
 
-  it("gives head mode's pointer phrases to the head pointer", async () => {
-    const r = rig({ head: true });
-    await r.start();
-    await r.say("click it");
-    expect(r.pointerCommands).toEqual(["click"]);
-  });
-
   it("'stop listening' turns the mode off; 'stop' with nothing running just says so", async () => {
     const r = rig();
     await r.start();
@@ -498,31 +477,12 @@ describe("what is said", () => {
     expect(r.events).toContainEqual({ level: "info", event: "control_off", data: { reason: "voice" } });
   });
 
-  it("a spoken 'stop' also drops a head-pointer click that is waiting", async () => {
-    const r = rig({ head: true });
-    await r.start();
-    await r.say("cancel");
-    expect(r.cancelledCue()).toBe(1);
-  });
-
   it("'confirm' with nothing waiting is not a command; 'yes' alone is not understood", async () => {
     const r = rig();
     await r.start();
     await r.say("confirm");
     await r.say("yes");
     expect(r.written().filter((l) => / (click|keys|type) /.test(l))).toEqual([]);
-  });
-
-  it("ignores everything while the launcher bar shows", async () => {
-    let bar = true;
-    const r = rig({ barVisible: () => bar });
-    await r.start();
-    await r.say("press enter");
-    expect(r.written().filter((l) => / keys /.test(l))).toEqual([]);
-    expect(r.events).toContainEqual({ level: "info", event: "control_ignored", data: { reason: "bar" } });
-    bar = false;
-    await r.say("press enter");
-    expect(r.written().some((l) => / keys enter /.test(l))).toBe(true);
   });
 
   it("with a wake word, only phrases that start with it are commands, and the word is removed", async () => {
@@ -552,7 +512,7 @@ describe("the AI planner", () => {
   const PHRASE = "get rid of this window for me";
 
   it("a phrase the grammar can't parse goes to the AI; its plan is shown, then run", async () => {
-    expect(parseCommand(PHRASE, { screens: 2, head: false, numbersShown: false, awaitingConfirm: false })).toBeNull();
+    expect(parseCommand(PHRASE, { screens: 2, numbersShown: false, awaitingConfirm: false })).toBeNull();
     const r = rig({ brain: { status: { ok: true, model: "qwen3:8b" }, answer: { steps: [{ op: "window", action: "close" }] } } });
     await r.start();
     await r.say(PHRASE);
@@ -853,7 +813,7 @@ describe("the PC agent (setting on)", () => {
     const r = rig({ brain: { status: { ok: true, model: "qwen3:8b" }, answer: { steps: [{ op: "window", action: "close" }] } }, agent: { turns: [answer("x")] } });
     await r.start();
     await r.say("help");
-    expect(r.helped()).toBe(1);
+    expect(r.events).toContainEqual({ level: "info", event: "control_understood", data: { via: "grammar", steps: 1 } });
     await r.say("get rid of this window for me");
     r.timers.advance(PLAN_PREVIEW_MS + 50);
     await settle();
@@ -1000,8 +960,8 @@ describe("the PC agent (setting on)", () => {
     await r.start();
     await r.say(QUESTION);
     await settle();
-    await r.say("help");
-    expect(r.helped()).toBe(0);
+    await r.say("press enter");
+    expect(r.written().filter((l) => / keys /.test(l))).toEqual([]);
     expect(r.last()).toBe("Another spoken command is still running.");
     h.release(SYSINFO);
     await settle();
@@ -1061,7 +1021,7 @@ describe("the PC agent (setting on)", () => {
       const r = rig({ brain: refuses, scan: [DELETE_ACCOUNT], agent: { turns: [CLICK, answer("Clicked it.")], slots: realSlots } });
       await r.start();
       // Not a grammar command ("click X" would be), and the planner refuses it: the agent takes it, with click offered.
-      expect(parseCommand(PRESS_IT, { screens: 2, head: false, numbersShown: false, awaitingConfirm: false })).toBeNull();
+      expect(parseCommand(PRESS_IT, { screens: 2, numbersShown: false, awaitingConfirm: false })).toBeNull();
       await r.say(PRESS_IT);
       await settle();
       return r;
@@ -1403,7 +1363,6 @@ describe("inject: a command that arrives as audio from outside (the OpenNotch br
     expect(res.ok).toBe(true);
     expect(r.opened).toEqual(["chrome"]);
     expect(r.controller.on).toBe(true);
-    expect(r.changes).toEqual([true]);
   });
 
   it("waits for the agent's answer and returns it, then ends", async () => {
@@ -1724,10 +1683,7 @@ describe("inject: a command that arrives as audio from outside (the OpenNotch br
     }
   });
 
-  it("is not taken when the launcher bar is showing, or the wake word is missing", async () => {
-    const barred = rig({ barVisible: () => true });
-    expect(await inject(barred, "open chrome")).toMatchObject({ ok: false, replies: ["That wasn't taken as a command."] });
-    expect(barred.opened).toEqual([]);
+  it("is not taken when the wake word is missing", async () => {
     const woken = rig({ wakeWord: "jev" });
     expect((await inject(woken, "open chrome")).ok).toBe(false);
     expect(woken.opened).toEqual([]);

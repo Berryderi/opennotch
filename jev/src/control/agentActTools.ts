@@ -33,7 +33,7 @@ export interface AgentActDeps {
   /** Where the user's Desktop, Documents, Downloads, Pictures, Music and Videos folders are (list_folder, make_folder). */
   folders: () => UserFolders;
   log: Logger;
-  /** For timings and the step's `heardAt`. */
+  /** For timings. */
   nowMs?: () => number;
 }
 
@@ -132,7 +132,7 @@ export function agentActTools(deps: AgentActDeps): AgentActRunner {
       return false;
     };
     if (putText(sending)) typed.push(sending);
-    const outcome = await deps.executor.run([made.step], { source: "agent", heardAt: nowMs(), inputGuard });
+    const outcome = await deps.executor.run([made.step], { source: "agent", inputGuard });
     const after = await windows();
     pin = after ? (after.find((w) => w.foreground)?.hwnd ?? UNKNOWN_PIN) : UNKNOWN_PIN;
     if (!outcome.ok) throw new Refusal(sendRefused ? SEND_WINDOW_CHANGED : refusalForModel(outcome.reason));

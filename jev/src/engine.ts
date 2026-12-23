@@ -406,12 +406,9 @@ export async function startJevEngine(options: EngineOptions): Promise<JevEngine>
     now: Date.now,
     every,
     after,
-    // No hotkey in OpenNotch; the controller only quotes it in help texts.
-    hotkey: config.gazeHotkey,
     get idleMs() {
       return controlIdleMs(config);
     },
-    head: false,
     screens: currentScreens,
     spawnHelper: () => spawnHelperProcess(controlHelperScript(options.jevRoot), process.pid, log, profileDir, "control_helper"),
     transcribe: async (samples) => {
@@ -428,9 +425,6 @@ export async function startJevEngine(options: EngineOptions): Promise<JevEngine>
     },
     open: openForVoice,
     openFile: openFileForVoice,
-    showHelp: () => {}, // no help window: the phone page explains itself
-    barVisible: () => false,
-    onChange: () => {},
     notify: (text) => options.notify("Voice control", text),
     wakeWord: null, // only the phone's words come in, so no wake word
     get agent() {

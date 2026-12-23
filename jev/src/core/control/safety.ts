@@ -74,7 +74,7 @@ export function isRiskyName(name: string): boolean {
 
 export const REFUSAL_CODES = [
   "elevated", "blocked", "changed", "password", "gone", "not_found", "unsure_open", "none_open", "launch_failed",
-  "no_window", "cancelled", "mouse", "timeout", "helper", "not_understood", "no_pointer", "moved", "unreadable",
+  "no_window", "cancelled", "mouse", "timeout", "helper", "not_understood", "moved", "unreadable",
   "terminal_line", "focus_moved",
 ] as const;
 
@@ -97,7 +97,6 @@ export const REFUSALS: Readonly<Record<RefusalCode, string>> = {
   timeout: "No answer in time, so I stopped",
   helper: "The control helper isn't responding",
   not_understood: "I didn't understand that",
-  no_pointer: "The head pointer isn't ready yet",
   moved: "What was there changed, so I didn't click",
   focus_moved: "What had the keyboard changed, so I didn't press the key",
   unreadable: "I couldn't check what was there, so I didn't click",

@@ -6,7 +6,7 @@ import type { GrammarContext } from "../src/core/control/grammar";
 import { parseSteps } from "../src/core/control/steps";
 import type { Parsed, Step } from "../src/core/control/steps";
 
-const DEFAULT_CTX: GrammarContext = { screens: 2, head: false, numbersShown: false, awaitingConfirm: false };
+const DEFAULT_CTX: GrammarContext = { screens: 2, numbersShown: false, awaitingConfirm: false };
 
 interface Case {
   say: string;

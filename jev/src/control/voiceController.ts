@@ -16,7 +16,6 @@ import { runningWindow } from "../core/control/windowMatch";
 import type { ScreenInfo } from "../core/control/screens";
 import type { Meta, Parsed, Step } from "../core/control/steps";
 import { normalise, typedPlaceholder } from "../core/control/text";
-import type { CursorCommand } from "../core/screen/commands";
 import { contains, sameRects, type Rect } from "../core/screen/displays";
 import type { Point } from "../core/screen/point";
 import { scrubError, scrubReply } from "../core/screen/scrub";
@@ -108,12 +107,8 @@ export interface VoiceControllerDeps {
   every(ms: number, fn: () => void): () => void;
   /** Calls `fn` once after `ms`, unless the returned function is called first. */
   after(ms: number, fn: () => void): () => void;
-  /** `gazeHotkey`, for messages. */
-  hotkey: string;
   /** `controlIdleMs(config)`. */
   idleMs: number;
-  /** Head mode: the head pointer is on too, so grammar knows pointer phrases ("click it") go to it. */
-  head: boolean;
   /** Every display now, numbered (screen 1 is the main one), in physical px. */
   screens(): ScreenInfo[];
   spawnHelper(): HelperProcess;
@@ -124,15 +119,6 @@ export interface VoiceControllerDeps {
   brain: VoiceBrain | null;
   open(what: string, pick?: number): Promise<OpenResult>;
   openFile(path: string, folder: boolean): Promise<OpenResult>;
-  /** Head mode: acts where the head pointer was before the phrase began; false when it is not ready. */
-  pointerCommand?(command: CursorCommand, heardAt: number): boolean;
-  /** Head mode: a spoken "stop" also drops a click that is waiting on its cue. */
-  cancelPointerCue?(): void;
-  showHelp(): void;
-  /** The launcher bar is showing: what the user says is meant for it. */
-  barVisible(): boolean;
-  /** Voice control went from off to on or back (the tray's check mark). */
-  onChange(on: boolean): void;
   /** Says why voice control turned off with an error, somewhere that the command's reply doesn't reach (the tray's balloon). */
   notify(text: string): void;
   /** Optional: commands must start with this word. Null: every phrase is a command. */
@@ -355,7 +341,7 @@ export class VoiceController {
       return refused("", INJECT_UNREADABLE);
     }
     if (heard === "") return refused("", INJECT_NO_WORDS);
-    // Everything but the head pointer's commands needs the helper, and a phrase the grammar can't read needs the AI's
+    // A command needs the helper, and a phrase the grammar can't read needs the AI's
     // status: both start in the background at turn-on.
     // A clip being checked for "stop" holds the command too: decodes run one at a time, so the stop's words come after
     // the command's, and a quick command would otherwise be done before the stop landed. A tapped stop ends the wait.
@@ -367,8 +353,8 @@ export class VoiceController {
     if (capture.stopped) return refused(heard, REFUSALS.cancelled);
     if (still && !still()) return refused(heard, INJECT_NOT_OPEN); // the question changed while this waited
     const before = s.seq;
-    this.onUtterance(s, heard, this.deps.now());
-    // Only a phrase that was acted on counts (a wake word it lacks, the bar, a question still waiting say no).
+    this.onUtterance(s, heard);
+    // Only a phrase that was acted on counts (a wake word it lacks or a question still waiting says no).
     const acted = s.seq !== before;
     const finished = acted ? await this.waitUntil(() => this.commandDone(s), left()) : true;
     const answer = (done: boolean): InjectResult => this.injectAnswer(s, capture, { heard, acted, finished: done, powerBefore });
@@ -498,8 +484,7 @@ export class VoiceController {
       openFile: (path, folder) => this.deps.openFile(path, folder),
       ground: (target, elements) => this.ground(s, target, elements),
       ui: this.uiFor(s),
-      pointerCommand: this.deps.pointerCommand ? (command, heardAt) => this.deps.pointerCommand!(command, heardAt) : undefined,
-      showHelp: () => this.deps.showHelp(),
+      showHelp: () => {}, // no help window: the phone page explains itself
       after: (ms, fn) => this.deps.after(ms, fn),
       now: () => this.deps.now(),
       log: this.deps.log,
@@ -507,12 +492,11 @@ export class VoiceController {
     s.agent = this.makeAgent(s);
     this.session = s;
     s.stopTick = this.deps.every(TICK_MS, () => this.whenCurrent(s, () => this.onTick(s)));
-    this.deps.log.info("control_on", { head: this.deps.head, screens: screens.length, ai: this.deps.brain !== null });
+    this.deps.log.info("control_on", { screens: screens.length, ai: this.deps.brain !== null });
 
     this.startHelper(s);
     this.startBrain(s);
     this.startSpeech(s);
-    this.deps.onChange(true);
   }
 
   /** Ends the session for `reason` (a fixed code, logged). Safe when already off. */
@@ -531,7 +515,6 @@ export class VoiceController {
       this.deps.brain.unload().catch(() => this.deps.log.warn("control_brain_unload_failed", {}));
     }
     this.deps.log.info("control_off", { reason });
-    this.deps.onChange(false);
   }
 
   /** Turns off because something broke, and says so in a notice as well. */
@@ -649,7 +632,6 @@ export class VoiceController {
   private grammarContext(s: Session): GrammarContext {
     return {
       screens: s.screens.length,
-      head: this.deps.head,
       // A number is also an answer while an unsure "open" lists its choices.
       numbersShown: s.executor.numbersShown || s.executor.awaitingNumber,
       awaitingConfirm: s.executor.awaitingConfirm || (s.agent?.awaitingConfirm ?? false),
@@ -667,11 +649,7 @@ export class VoiceController {
     return words.slice(count).join(" ");
   }
 
-  private onUtterance(s: Session, phrase: string, heardAt: number): void {
-    if (this.deps.barVisible()) {
-      this.deps.log.info("control_ignored", { reason: "bar" });
-      return;
-    }
+  private onUtterance(s: Session, phrase: string): void {
     const woken = this.afterWakeWord(phrase);
     const text = woken ?? phrase;
     if (woken !== null && text.trim() === "") return; // only the wake word was said
@@ -712,16 +690,16 @@ export class VoiceController {
       this.currentScreen(s).then((currentScreen) =>
         this.whenCurrent(s, () => {
           if (this.endPlanning(s, seq)) return; // a newer phrase, or "stop", came while the helper was asked
-          this.act(s, parseCommand(text, { ...this.grammarContext(s), currentScreen }), text, seq, heardAt);
+          this.act(s, parseCommand(text, { ...this.grammarContext(s), currentScreen }), text, seq);
         }),
       );
       return;
     }
-    this.act(s, parsed, text, seq, heardAt);
+    this.act(s, parsed, text, seq);
   }
 
   /** A phrase that is acted on: a meta command, grammar steps, or the AI for anything the grammar did not read. */
-  private act(s: Session, parsed: Parsed | null, text: string, seq: number, heardAt: number): void {
+  private act(s: Session, parsed: Parsed | null, text: string, seq: number): void {
     if (parsed?.kind === "meta") {
       this.onMeta(s, parsed.meta, text);
       return;
@@ -749,10 +727,10 @@ export class VoiceController {
       }
       const into = typeIntoWindow(text);
       if (into && s.helperReady) {
-        this.typeInto(s, parsed.steps, into, text, seq, heardAt);
+        this.typeInto(s, parsed.steps, into, text, seq);
         return;
       }
-      this.runGrammar(s, parsed.steps, heardAt);
+      this.runGrammar(s, parsed.steps);
       return;
     }
     if (repeat) {
@@ -764,7 +742,7 @@ export class VoiceController {
       else this.say(s, NOTHING_TO_REPEAT, "info");
       return;
     }
-    this.askBrain(s, text, seq, heardAt);
+    this.askBrain(s, text, seq);
   }
 
   /** A bare number while numbers are on screen (badges, or an unsure open's choices): the executor's to answer. */
@@ -773,10 +751,10 @@ export class VoiceController {
     return only?.op === "clickNumber" && (s.executor.awaitingNumber || s.executor.numbersShown);
   }
 
-  private runGrammar(s: Session, steps: Step[], heardAt: number): void {
+  private runGrammar(s: Session, steps: Step[]): void {
     this.touch(s);
     this.deps.log.info("control_understood", { via: "grammar", steps: steps.length });
-    this.execute(s, steps, "grammar", heardAt);
+    this.execute(s, steps, "grammar");
   }
 
   /**
@@ -784,16 +762,16 @@ export class VoiceController {
    * names no window ("type see you in the morning"): the AI reads it when it is on ("open notepad, type hello"), and
    * without it the words are typed whole, as before. Counted as planning while the windows are read, like the screen.
    */
-  private typeInto(s: Session, literal: Step[], into: { window: string; steps: Step[] }, text: string, seq: number, heardAt: number): void {
+  private typeInto(s: Session, literal: Step[], into: { window: string; steps: Step[] }, text: string, seq: number): void {
     s.planning = true;
     s.planSeq = seq;
     s.helper.windows().then(
       (wins) =>
         this.whenCurrent(s, () => {
           if (this.endPlanning(s, seq)) return;
-          if (runningWindow(wins, into.window)) this.runGrammar(s, into.steps, heardAt);
-          else if (this.deps.brain && s.brainReady) this.askBrain(s, text, seq, heardAt);
-          else this.runGrammar(s, literal, heardAt);
+          if (runningWindow(wins, into.window)) this.runGrammar(s, into.steps);
+          else if (this.deps.brain && s.brainReady) this.askBrain(s, text, seq);
+          else this.runGrammar(s, literal);
         }),
       () =>
         this.whenCurrent(s, () => {
@@ -844,7 +822,6 @@ export class VoiceController {
         // The agent says "Stopped" (and what ran before) itself.
         s.agent?.stop("voice");
         s.executor.cancel("voice");
-        this.deps.cancelPointerCue?.();
         // A run that was stopped reports "Stopped" itself; with nothing running, say it here.
         if (!wasBusy) this.say(s, REFUSALS.cancelled, "info");
         return;
@@ -857,7 +834,7 @@ export class VoiceController {
   }
 
   /** Not a grammar command: the local AI may turn it into steps. */
-  private askBrain(s: Session, text: string, seq: number, heardAt: number): void {
+  private askBrain(s: Session, text: string, seq: number): void {
     const brain = this.deps.brain;
     // Not ready at the last look: one more look for this phrase, so starting Ollama is enough.
     if (brain && !s.brainReady && s.brainChecked && seq > s.brainLookedFor) {
@@ -867,7 +844,7 @@ export class VoiceController {
       void this.lookAtBrain(s, brain).then(() =>
         this.whenCurrent(s, () => {
           if (this.endPlanning(s, seq)) return;
-          this.askBrain(s, text, seq, heardAt);
+          this.askBrain(s, text, seq);
         }),
       );
       return;
@@ -888,7 +865,7 @@ export class VoiceController {
     s.planning = true;
     s.planSeq = seq;
     const began = this.deps.now();
-    planWithBrain(text, { screens: s.screens.length, head: this.deps.head, layout: s.screens }, brain).then(
+    planWithBrain(text, { screens: s.screens.length, layout: s.screens }, brain).then(
       (steps) =>
         this.whenCurrent(s, () => {
           if (this.endPlanning(s, seq)) return;
@@ -899,7 +876,7 @@ export class VoiceController {
             return;
           }
           this.touch(s);
-          this.execute(s, steps, "ai", heardAt);
+          this.execute(s, steps, "ai");
         }),
       () =>
         this.whenCurrent(s, () => {
@@ -934,13 +911,13 @@ export class VoiceController {
     return s.seq !== seq;
   }
 
-  private execute(s: Session, steps: Step[], source: "grammar" | "ai", heardAt: number): void {
-    // Everything but the head pointer's own commands needs the helper; "Starting up" beats a confusing failure.
+  private execute(s: Session, steps: Step[], source: "grammar" | "ai"): void {
+    // Running anything needs the helper; "Starting up" beats a confusing failure.
     if (!s.helperReady) {
       this.say(s, STARTING_PILL, "info");
       return;
     }
-    s.executor.run(steps, { source, heardAt }).catch((err: unknown) => {
+    s.executor.run(steps, { source }).catch((err: unknown) => {
       // run() reports its own failures as outcomes; this only catches a bug.
       this.deps.log.error("control_run_threw", { error: this.scrub(err) });
     });

@@ -11,7 +11,7 @@ import type { Step } from "../src/core/control/steps";
 type Path = { path: "grammar"; steps: Step[] } | { path: "planner" } | { path: "agent" };
 
 function pathOf(say: string, numbers: boolean): Path {
-  const p = parseCommand(say, { screens: 2, head: false, numbersShown: numbers, awaitingConfirm: false });
+  const p = parseCommand(say, { screens: 2, numbersShown: numbers, awaitingConfirm: false });
   if (p?.kind === "steps") return { path: "grammar", steps: p.steps };
   if (isFileRequest(say) || namedCloseTarget(say) !== null) return { path: "agent" };
   return { path: "planner" };

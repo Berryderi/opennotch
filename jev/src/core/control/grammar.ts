@@ -8,7 +8,6 @@ import { normalise, numberFromWords } from "./text";
 
 export interface GrammarContext {
   screens: number;
-  head: boolean;
   numbersShown: boolean;
   awaitingConfirm: boolean;
   /** The numbered screens, so "left screen" is the one on the left. Without it, screen 1 is taken as the left-most. */

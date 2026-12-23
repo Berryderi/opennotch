@@ -12,7 +12,7 @@ import { KEY_CHORDS, MAX_STEPS, parseSteps, type Step } from "../src/core/contro
 import { typedTextFromUtterance } from "../src/core/control/text";
 import { loadPlanCases, planMatches, type WantStep } from "./plannerEval";
 
-const TWO: PlanContext = { screens: 2, head: false };
+const TWO: PlanContext = { screens: 2 };
 
 type AskReq = Parameters<Brain["ask"]>[0];
 
@@ -44,7 +44,7 @@ describe("planWithBrain: what the model is asked", () => {
   });
 
   it("tells the model the PC has one screen when it does", () => {
-    expect(plannerSystemPrompt({ screens: 1, head: false })).toContain("Never use a screen number");
+    expect(plannerSystemPrompt({ screens: 1 })).toContain("Never use a screen number");
   });
 
   it("lists the allowed keys but never the Windows key or alt+tab (guardrail 5)", () => {
@@ -138,8 +138,7 @@ describe("planWithBrain: valid plans", () => {
 
   it("allows clickHere in either mode", async () => {
     const answer = { steps: [{ op: "clickHere", button: "double" }] };
-    expect(await plan("double click it", answer, { screens: 1, head: true })).toEqual([{ op: "clickHere", button: "double" }]);
-    expect(await plan("double click it", answer, { screens: 1, head: false })).toEqual([{ op: "clickHere", button: "double" }]);
+    expect(await plan("double click it", answer, { screens: 1 })).toEqual([{ op: "clickHere", button: "double" }]);
   });
 });
 
@@ -218,7 +217,7 @@ describe("screens (the model invents 'screen 1')", () => {
 
   it("drops a plan for a screen that does not exist", async () => {
     expect(await plan("open chrome on screen five", { steps: [{ op: "open", what: "chrome", screen: 2 }] })).toBeNull();
-    expect(await plan("open chrome on screen two", { steps: [{ op: "open", what: "chrome" }] }, { screens: 1, head: false })).toBeNull();
+    expect(await plan("open chrome on screen two", { steps: [{ op: "open", what: "chrome" }] }, { screens: 1 })).toBeNull();
   });
 
   it("drops a focusScreen the user never asked for", async () => {
