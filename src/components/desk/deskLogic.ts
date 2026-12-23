@@ -267,3 +267,14 @@ export function tapOutcome(httpStatus: number | null): TapOutcome {
 /** The PC page points out a pairing for this long, so one the owner did not make is noticed. */
 export const NEW_PHONE_MS = 5 * 60 * 1000;
 export const newPhones = <T extends { pairedAt: number }>(devices: T[], now: number): T[] => devices.filter((d) => now - d.pairedAt < NEW_PHONE_MS);
+
+/** The newest clip this phone sent; `open`: its last reply is not here yet. */
+export type Asked = { id: number; open: boolean } | null;
+/** The last reply to clip `sayId` came: that clip, and any sent before it, is answered. */
+export const answered = (asked: Asked, sayId: number): Asked => (asked?.open && sayId >= asked.id ? { id: asked.id, open: false } : asked);
+/** The Stop button: while a command runs or waits on a card, unless that card has its own stop. */
+export function stopShown(asked: Asked, card: ReplyCard | null): boolean {
+  if (!asked) return false;
+  if (card?.kind === "confirm") return card.no !== "stop";
+  return card?.kind === "choices" || asked.open;
+}

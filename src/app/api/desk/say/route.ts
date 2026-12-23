@@ -3,6 +3,8 @@
 // The word must fit that card (confirm / its no-word, or 1..n); the clip then carries {text, expect}: expect = that
 // reply's exact question, which jev checks is still the one open before it acts (a stale card can't answer a new one).
 // 409: that card is gone or the word doesn't answer it.
+// Also {text: "stop", stops} with no replyId: the phone's Stop button, `stops` = the newest clip this phone sent. Only
+// the word stop goes without a card; the PC does nothing when a command newer than `stops` has started.
 // GET  /api/desk/say?after=<id> (host) -> long-poll <= 25 s: 200 audio (original type) or that JSON + x-id, or 204.
 import { afterParam, fail, json, readBytes, refuseUnlessThisMac, requireAuth } from "@/lib/desk/http";
 import { cleanCard, isTapAnswer, tapFits } from "@/lib/desk/jev";
@@ -34,14 +36,18 @@ export async function POST(request: Request) {
     if (body instanceof Response) return body;
     const refused = auth.refuseStore(); // removed on the PC, or a new session, while the body arrived
     if (refused) return refused; // nothing is queued
-    let tap: { text?: unknown; replyId?: unknown } | null;
+    let tap: { text?: unknown; replyId?: unknown; stops?: unknown } | null;
     try {
-      tap = JSON.parse(new TextDecoder().decode(body)) as { text?: unknown; replyId?: unknown } | null;
+      tap = JSON.parse(new TextDecoder().decode(body)) as { text?: unknown; replyId?: unknown; stops?: unknown } | null;
     } catch {
       tap = null;
     }
     const text = tap?.text;
     const replyId = tap?.replyId;
+    const stops = tap?.stops;
+    if (text === "stop" && replyId === undefined && Number.isInteger(stops) && (stops as number) >= 1) {
+      return json({ id: putClip(new TextEncoder().encode(JSON.stringify({ text, stops })), "application/json") });
+    }
     if (!isTapAnswer(text) || !(Number.isInteger(replyId) && (replyId as number) >= 1)) {
       return fail(400, 'Send {"text":"confirm"|"no"|"stop"|"1".."9", "replyId": <the card\'s reply id>}.');
     }

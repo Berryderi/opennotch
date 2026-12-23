@@ -28,9 +28,9 @@ export type DeskScreen = { label: string; width: number; height: number };
 export type DeskFrame = { seq: number; blob: Blob };
 /** at = when the phone sent it (server clock). text: a tapped answer instead of audio ("confirm", "no", "stop", "1".."9");
  *  expect: the exact question of the card it answers (set by the server from the card's reply). */
-export type DeskClip = { id: number; blob: Blob; type: string; at?: number | null; text?: string; expect?: string };
+export type DeskClip = { id: number; blob: Blob; type: string; at?: number | null; text?: string; expect?: string; stops?: number }; // stops: the Stop button, pressed for that clip
 /** VoiceOS's spoken answer recorded on the Mac; sayId = the phone clip it answers (null if unknown). */
-export type DeskReply = DeskClip & { sayId: number | null; text?: string; card?: ReplyCard; reminder?: number }; // text: a text reply (jev), spoken by the phone; card: how to show it
+export type DeskReply = DeskClip & { sayId: number | null; text?: string; card?: ReplyCard; reminder?: number; more?: boolean }; // more: not the clip's last reply; text: a text reply (jev), spoken by the phone; card: how to show it
 
 /** Why a paired phone got a 401: removed on the PC, unused for 90 days, or not paired at all. */
 export type DeskRefusal = "removed" | "expired" | "unknown";
@@ -90,6 +90,11 @@ export async function postSayText(auth: DeskAuth, text: string, replyId: number)
   return (await call("/api/desk/say", auth, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, replyId }) })).json();
 }
 
+/** Phone: the Stop button. `stops`: the newest clip this phone sent. */
+export async function postStop(auth: DeskAuth, stops: number): Promise<{ id: number }> {
+  return (await call("/api/desk/say", auth, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "stop", stops }) })).json();
+}
+
 /** Host: the next clip newer than `after` (long-poll, up to 25 s). null = nothing yet: call again. */
 export async function nextSay(auth: DeskAuth, after: number, signal?: AbortSignal): Promise<DeskClip | null> {
   const res = await call(`/api/desk/say?after=${after}`, auth, { signal });
@@ -99,9 +104,10 @@ export async function nextSay(auth: DeskAuth, after: number, signal?: AbortSigna
   const clip: DeskClip = { id: Number(res.headers.get("x-id")), blob: await res.blob(), type, at: Number.isFinite(at) && at > 0 ? at : null };
   if (type.startsWith("application/json")) {
     try {
-      const tap = JSON.parse(await clip.blob.text()) as { text?: unknown; expect?: unknown };
+      const tap = JSON.parse(await clip.blob.text()) as { text?: unknown; expect?: unknown; stops?: unknown };
       if (typeof tap.text === "string") clip.text = tap.text;
       if (typeof tap.expect === "string") clip.expect = tap.expect;
+      if (typeof tap.stops === "number") clip.stops = tap.stops;
     } catch {
       /* not a tapped answer: the host skips it */
     }
@@ -117,10 +123,10 @@ export async function postReply(auth: DeskAuth, audio: Blob, sayId?: number): Pr
 }
 
 /** Host (jev engine): send the reply as text (<= 4 KB) for the clip `sayId`, with its card (optional, #29). */
-export async function postReplyText(auth: DeskAuth, text: string, sayId?: number, card?: ReplyCard): Promise<{ id: number }> {
+export async function postReplyText(auth: DeskAuth, text: string, sayId?: number, card?: ReplyCard, more?: boolean): Promise<{ id: number }> {
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (sayId !== undefined) headers["x-say-id"] = String(sayId);
-  return (await call("/api/desk/reply", auth, { method: "POST", headers, body: JSON.stringify(card ? { text, card } : { text }) })).json();
+  return (await call("/api/desk/reply", auth, { method: "POST", headers, body: JSON.stringify({ text, ...(card ? { card } : {}), ...(more ? { more } : {}) }) })).json();
 }
 
 /** Host: a due reminder, which answers no clip. */
@@ -137,9 +143,10 @@ export async function nextReply(auth: DeskAuth, after: number, signal?: AbortSig
   const blob = await res.blob();
   const reply: DeskReply = { id: Number(res.headers.get("x-id")), sayId: sayId ? Number(sayId) : null, blob, type };
   if (type.startsWith("application/json")) {
-    const body = JSON.parse(await blob.text()) as { text?: unknown; card?: unknown; reminder?: unknown };
+    const body = JSON.parse(await blob.text()) as { text?: unknown; card?: unknown; reminder?: unknown; more?: unknown };
     if (typeof body.text === "string") reply.text = body.text;
     if (typeof body.reminder === "number") reply.reminder = body.reminder;
+    if (body.more === true) reply.more = true;
     const card = cleanCard(body.card);
     if (card && reply.text !== undefined) reply.card = card;
   }
