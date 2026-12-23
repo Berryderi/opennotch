@@ -25,8 +25,8 @@ const DEFAULT_CONTROL_MODE: ControlModeSetting = "voice";
 
 /**
  * How long each control mode stays on without a command when the user hasn't set gazeIdleMs: voice mode is quiet
- * between requests, so it waits longer than the head pointer (whose camera and pointer are the costlier things to
- * leave running).
+ * between requests, so it waits longer than head mode. Head mode is no longer run here; an old config that names it
+ * still gets its shorter idle time.
  */
 export const CONTROL_IDLE_DEFAULT_MS: Record<ControlModeSetting, number> = { voice: 300_000, head: 120_000 };
 

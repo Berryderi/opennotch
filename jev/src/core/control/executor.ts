@@ -102,7 +102,7 @@ const NO_WINDOW_OPS: ReadonlySet<Step["op"]> = new Set(["open", "focus", "focusS
 export const MOUSE_MOVED_PX = 12;
 /** Side of the ring drawn around the pointer for "click here" in voice mode (physical px). */
 export const HERE_BOX_PX = 56;
-/** Most numbered badges (matches the overlay page). */
+/** Most things numbered at once. */
 export const MAX_NUMBERED = 99;
 /** A list said to the phone names this many, each cut to this many characters. */
 const MAX_SAID_ITEMS = 30;

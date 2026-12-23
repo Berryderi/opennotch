@@ -868,7 +868,7 @@ export class VoiceController {
 
   /**
    * The AI's answer (or failure) for request `seq` is in. Clears `planning` when this was the newest request, even if a
-   * later phrase made the plan stale, so the idle timeout and the wake-word gate never wait on a plan nobody will use.
+   * later phrase made the plan stale, so the idle timeout and a waiting inject() never wait on a plan nobody will use.
    * True when the plan is stale and must be dropped.
    */
   private endPlanning(s: Session, seq: number): boolean {
