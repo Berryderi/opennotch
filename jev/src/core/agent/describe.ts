@@ -480,6 +480,11 @@ function pillFor(
       return withRan("That took too many steps, so I stopped", "warn", steps);
     case "limit_time":
       return withRan("That took too long, so I stopped", "warn", steps);
+    case "repeated_failure": {
+      const last = steps.at(-1)?.call;
+      const what = last ? `: ${cutAtWord(describeCall(last), RAN_ITEM_CHARS)}` : "";
+      return { ...withRan(`I couldn't do this, so I stopped${what}`, "warn", steps), long: true };
+    }
     case "brain_failed":
       return withRan("The local AI didn't answer", "warn", steps);
     case "refused":
