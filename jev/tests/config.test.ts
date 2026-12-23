@@ -46,11 +46,21 @@ describe("loadConfig", () => {
     expect(events).toEqual(["config_invalid"]);
   });
 
+  it("loads an old file with settings that are gone, and saving keeps them as they were", () => {
+    const dir = tmp();
+    const old = { hotkey: "Control+Alt+O", bridgeEnabled: "yes", bridgePort: 99_999 };
+    writeFileSync(path.join(dir, "config.json"), JSON.stringify(old));
+    const { log, events } = recording();
+    expect(loadConfig(dir, log, "win32").config.websites).toEqual(defaultConfig("win32").websites);
+    expect(events).toEqual([]);
+    expect(saveConfigPatch(dir, { controlMode: "head" }, nullLogger)).toBe(true);
+    expect(JSON.parse(readFileSync(path.join(dir, "config.json"), "utf8"))).toEqual({ ...old, controlMode: "head" });
+  });
+
   it("fills keys missing from an older config with defaults", () => {
     const dir = tmp();
     writeFileSync(path.join(dir, "config.json"), JSON.stringify({ hotkey: "Control+Alt+O" }));
     const r = loadConfig(dir, nullLogger, "win32");
-    expect(r.config.hotkey).toBe("Control+Alt+O");
     expect(r.config.websites).toEqual(defaultConfig("win32").websites);
   });
 

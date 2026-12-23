@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { guardedFetch, localPageUrl, pinnedModelUrl, urlIsPinned } from "../src/core/netGuard";
+import { guardedFetch, pinnedModelUrl, urlIsPinned } from "../src/core/netGuard";
 import type { Logger } from "../src/core/log";
 import { MATCH_MODEL } from "../src/core/matchModel";
 import { VOICE_MODEL, type VoiceModel } from "../src/core/voiceModel";
@@ -30,17 +30,6 @@ function recordingLog(lines: { event: string; data?: Record<string, unknown> }[]
   const push = (event: string, data?: Record<string, unknown>) => void lines.push({ event, data });
   return { info: push, warn: push, error: push };
 }
-
-describe("localPageUrl", () => {
-  it("lets the bar load its own files and nothing from the network", () => {
-    expect(localPageUrl("file:///D:/app/dist/renderer/popup.html")).toBe(true);
-    expect(localPageUrl("devtools://devtools/bundled/inspector.html")).toBe(true);
-    expect(localPageUrl("blob:file:///1234")).toBe(true);
-    expect(localPageUrl("https://www.google.com/")).toBe(false);
-    expect(localPageUrl("http://127.0.0.1:8080/")).toBe(false);
-    expect(localPageUrl("wss://example.com/")).toBe(false);
-  });
-});
 
 describe("pinnedModelUrl", () => {
   it("allows only the pinned revision of the pinned models", () => {

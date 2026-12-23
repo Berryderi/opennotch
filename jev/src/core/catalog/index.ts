@@ -7,9 +7,7 @@ import { currentPlatform, type Platform } from "../platform";
 import type { Catalog, Entry } from "../types";
 import { applyProfileRefs, chromeEntries, readChromeProfiles, type Browser } from "./chrome";
 import { readChromePages } from "./chromePages";
-import { applicationDirs, currentDesktops, readDesktopEntries } from "./desktopEntries";
 import { readEpicGames } from "./epic";
-import { heroicInstalledFiles, readHeroicGames } from "./heroic";
 import { readStartApps } from "./startApps";
 import { readSteamGames, steamRoots } from "./steam";
 
@@ -18,14 +16,8 @@ function installedSources(platform: Platform, log: Logger): [string, () => Promi
   const env = process.env;
   const home = os.homedir();
   const steam: [string, () => Promise<Entry[]>] = ["steam", () => readSteamGames(log, steamRoots(platform, env, home))];
-  if (platform === "win32") {
-    return [["epic", () => readEpicGames(log)], steam, ["startApps", () => readStartApps()]];
-  }
-  return [
-    ["heroic", () => readHeroicGames(log, heroicInstalledFiles(env, home))],
-    steam,
-    ["desktopEntries", () => readDesktopEntries(log, applicationDirs(env, home), currentDesktops(env))],
-  ];
+  // Apps and Epic games are found on Windows only, which is all the app runs on.
+  return platform === "win32" ? [["epic", () => readEpicGames(log)], steam, ["startApps", () => readStartApps()]] : [steam];
 }
 
 export async function buildCatalog(config: Config, log: Logger, browser: Browser | null, platform: Platform = currentPlatform()): Promise<Catalog> {

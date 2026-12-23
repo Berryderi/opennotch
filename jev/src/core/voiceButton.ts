@@ -1,8 +1,5 @@
 import path from "node:path";
 
-/** Passed by the "Jev Voice" shortcut (scripts/make-voice-shortcut.ps1): turn voice control on, never off. */
-export const VOICE_FLAG = "--voice";
-
 /** The port the Ollama app listens on; a custom port means a server the user runs some other way, left alone. */
 const OLLAMA_DEFAULT_PORT = 11434;
 /** The Ollama app starts its server in a few seconds; checked this often, this many times (20 s in all) before giving up. */
@@ -25,7 +22,7 @@ export interface OllamaStartDeps {
 
 /**
  * Voice control checks the local AI once, when it turns on, and runs the whole session without it if Ollama does not
- * answer. So the shortcut starts Ollama first: the installed app at its fixed path only, never anything found on PATH.
+ * answer. So the app starts Ollama first: the installed app at its fixed path only, never anything found on PATH.
  */
 export async function ensureOllama(deps: OllamaStartDeps): Promise<OllamaStart> {
   if (await deps.reachable()) return "up";

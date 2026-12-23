@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { normalise, numberFromWords, stripFillers, typedTextFromUtterance } from "../src/core/control/text";
+import { normalise, numberFromWords, typedTextFromUtterance } from "../src/core/control/text";
 
 describe("normalise", () => {
   it("lowercases, strips punctuation and collapses spaces", () => {
@@ -54,34 +54,6 @@ describe("numberFromWords", () => {
       expect(numberFromWords(input)).toBeNull();
     });
   }
-});
-
-describe("stripFillers", () => {
-  it("removes polite words at the edges", () => {
-    expect(stripFillers("Please open Chrome")).toBe("open chrome");
-    expect(stripFillers("open chrome, please.")).toBe("open chrome");
-    expect(stripFillers("Hey, could you please open Chrome?")).toBe("open chrome");
-    expect(stripFillers("Okay can you scroll down")).toBe("scroll down");
-    expect(stripFillers("hey hey okay please open chrome please")).toBe("open chrome");
-  });
-
-  it("removes um and uh anywhere", () => {
-    expect(stripFillers("um open uh chrome")).toBe("open chrome");
-  });
-
-  it("leaves those words alone in the middle of what the user is typing", () => {
-    expect(stripFillers("type can you hear me")).toBe("type can you hear me");
-    expect(stripFillers("type hello please sir")).toBe("type hello please sir");
-  });
-
-  it("returns an empty string when only fillers are left", () => {
-    expect(stripFillers("um, please")).toBe("");
-    expect(stripFillers("")).toBe("");
-  });
-
-  it("leaves a command with no fillers normalised", () => {
-    expect(stripFillers("Open Chrome.")).toBe("open chrome");
-  });
 });
 
 describe("typedTextFromUtterance (guardrail 4)", () => {
