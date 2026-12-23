@@ -48,4 +48,4 @@ Tests: `npm run desk:test` needs a server you start yourself (the commands are a
 
 ## Old Mac version (retired)
 
-OpenNotch began as a Mac hackathon prototype that used VoiceOS and BlackHole. That version is retired, unsupported and removed from the code. Its development setup turned off the protections that remote access needs, so don't expose it through Tailscale or any other proxy. The setup steps are not kept here.
+OpenNotch began as a Mac hackathon prototype that used VoiceOS and BlackHole. That version is retired and unsupported. Its PC page and tools are removed; a few unused parts of it, such as recorded audio replies, are still in the code. Its development setup turned off the protections that remote access needs, so don't expose it through Tailscale or any other proxy. The setup steps are not kept here.
