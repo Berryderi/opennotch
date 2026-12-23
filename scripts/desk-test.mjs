@@ -112,9 +112,10 @@ assert(tapClip.headers.get("content-type") === "application/json" && tapBody.tex
 for (const bad of ["delete everything", "yes", "10", ""]) assert((await req("/api/desk/say", tapJson({ text: bad, replyId: cardId }))).status === 400, `tapped answer ${JSON.stringify(bad)} -> 400`);
 assert((await req("/api/desk/say", tapJson({ text: "confirm" }))).status === 400, "tap without the card's reply id -> 400");
 const pressed = await req("/api/desk/say", tapJson({ text: "stop", stops: tapId }));
+assert(pressed.status === 200, "the Stop button needs no card -> 200");
 const pressedId = (await pressed.json()).id;
 const pressedBody = await (await req(`/api/desk/say?after=${pressedId - 1}`, { code })).json();
-assert(pressed.status === 200 && pressedBody.text === "stop" && pressedBody.stops === tapId, "the Stop button needs no card: host gets {text: stop, stops}");
+assert(pressedBody.text === "stop" && pressedBody.stops === tapId, "the host gets {text: stop, stops}");
 for (const bad of [{ text: "stop" }, { text: "stop", stops: 0 }, { text: "stop", stops: "1" }, { text: "confirm", stops: tapId }, { text: "no", stops: tapId }]) assert((await req("/api/desk/say", tapJson(bad))).status === 400, `no card, not the Stop button: ${JSON.stringify(bad)} -> 400`);
 assert((await req("/api/desk/say", tapJson({ text: "stop", replyId: cardId }))).status === 409, "a word that doesn't answer that card -> 409");
 assert((await req("/api/desk/say", tapJson({ text: "confirm", replyId: 9999 }))).status === 409, "a card that isn't there -> 409");
