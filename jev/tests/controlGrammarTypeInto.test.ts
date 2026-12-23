@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { parseCommand, typeIntoWindow, type GrammarContext } from "../src/core/control/grammar";
 import { typedPlaceholder } from "../src/core/control/text";
 
-const ctx: GrammarContext = { screens: 2, head: false, numbersShown: false, awaitingConfirm: false };
+const ctx: GrammarContext = { screens: 2, numbersShown: false, awaitingConfirm: false };
 const steps = (say: string) => {
   const p = parseCommand(say, ctx);
   return p?.kind === "steps" ? p.steps : p;

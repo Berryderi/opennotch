@@ -25,8 +25,8 @@ const DEFAULT_CONTROL_MODE: ControlModeSetting = "voice";
 
 /**
  * How long each control mode stays on without a command when the user hasn't set gazeIdleMs: voice mode is quiet
- * between requests, so it waits longer than the head pointer (whose camera and pointer are the costlier things to
- * leave running).
+ * between requests, so it waits longer than head mode. Head mode is no longer run here; an old config that names it
+ * still gets its shorter idle time.
  */
 export const CONTROL_IDLE_DEFAULT_MS: Record<ControlModeSetting, number> = { voice: 300_000, head: 120_000 };
 
@@ -67,8 +67,6 @@ export interface Config {
   voiceAiModel: string;
   /** Ollama's loopback port. */
   voiceAiPort: number;
-  /** When set, only phrases that start with it are commands. Absent: every phrase is. */
-  voiceWakeWord?: string;
   /**
    * The PC agent: a phrase the planner can't turn into steps, or any request about files, goes to it (needs voiceAi).
    * On by default (Andrei: "act on anything told to it", 2026-11-11); false turns it off.
@@ -242,10 +240,6 @@ function withValidVoiceKeys(config: Config, defaults: Config, log: Logger): Conf
     log.warn("config_value_invalid", { key: "voiceAgentCloudDailyUsd" });
     out.voiceAgentCloudDailyUsd = defaults.voiceAgentCloudDailyUsd;
   }
-  if (out.voiceWakeWord !== undefined && (typeof out.voiceWakeWord !== "string" || out.voiceWakeWord.trim() === "")) {
-    log.warn("config_value_invalid", { key: "voiceWakeWord" });
-    delete out.voiceWakeWord;
-  }
   return out;
 }
 
@@ -298,7 +292,7 @@ export function loadConfig(dir: string, log: Logger, platform: Platform = curren
 /**
  * Changes only the given keys in config.json (the home window's choices), keeping the user's other keys and the
  * file's 2-space JSON, line endings and final newline. `undefined` removes a key. A file that fails to parse is
- * left exactly as it is: returns false and logs the error; the log carries key names, never values (a wake word
+ * left exactly as it is: returns false and logs the error; the log carries key names, never values (a model name
  * is the user's own).
  */
 export function saveConfigPatch(dir: string, patch: Partial<Config>, log: Logger): boolean {

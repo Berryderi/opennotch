@@ -126,7 +126,7 @@ describe("agentActTools: undoable window tools run as the executor's own steps",
       [{ op: "scroll", direction: "down", amount: "lot" }],
       [{ op: "window", action: "snapLeft" }],
     ]);
-    expect(ran.every((r) => r.opts.source === "agent" && r.opts.heardAt === 1000)).toBe(true);
+    expect(ran.every((r) => r.opts.source === "agent")).toBe(true);
   });
 
   it("answers what happened, read back from the windows after the step", async () => {

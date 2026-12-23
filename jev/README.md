@@ -5,7 +5,7 @@ only from the paired phone: no window of its own, no hotkey, and the PC's microp
 server on `127.0.0.1` with a new token at every start (`bridge.json` in the data folder).
 
 It grew out of jev-launcher, a launcher typed into a bar. That app is gone. Some of its code is still here (the
-catalog of apps and pages, the matching model, parts of voice control made for on-screen use).
+catalog of apps and pages, the matching model).
 
 ## How a command runs
 

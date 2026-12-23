@@ -18,7 +18,6 @@ import { ANSWER_MAX_MS } from "../src/core/agent/describe";
 import { REFUSALS } from "../src/core/control/safety";
 import type { ScreenInfo } from "../src/core/control/screens";
 import type { KeyChord, Step } from "../src/core/control/steps";
-import type { CursorCommand } from "../src/core/screen/commands";
 import type { Rect } from "../src/core/screen/displays";
 import type { Point } from "../src/core/screen/point";
 import type { Logger } from "../src/core/log";
@@ -130,7 +129,7 @@ interface Said {
   tone: string;
 }
 
-function rig(options: { head?: boolean } = {}) {
+function rig() {
   const helper = new FakeHelper();
   let clock = 0;
   const timers: { at: number; fn: () => void; live: boolean }[] = [];
@@ -138,11 +137,9 @@ function rig(options: { head?: boolean } = {}) {
   const cues: { rect: Rect; ms: number }[] = [];
   const badges: ({ n: number; rect: Rect }[] | null)[] = [];
   const logs: string[] = [];
-  const pointerCommands: { command: CursorCommand; heardAt: number }[] = [];
   const state = {
     open: { status: "launched", count: 1, inBrowser: false } as OpenResult,
     ground: ((_t: string, els: UiElement[]) => ({ kind: "one", index: els.length > 0 ? 0 : 0, by: "name" })) as (t: string, e: UiElement[]) => GroundResult,
-    pointerReady: true,
     helps: 0,
     opened: [] as string[],
     picks: [] as [string, number][],
@@ -196,12 +193,6 @@ function rig(options: { head?: boolean } = {}) {
     now: () => clock,
     log,
   };
-  if (options.head) {
-    ports.pointerCommand = (command, heardAt) => {
-      pointerCommands.push({ command, heardAt });
-      return state.pointerReady;
-    };
-  }
   const exec = new Executor(ports);
   const flush = () => new Promise<void>((r) => setImmediate(r));
   /** Moves the clock forward, firing timers in order and letting the run react between them. */
@@ -221,13 +212,13 @@ function rig(options: { head?: boolean } = {}) {
   }
   function start(steps: Step[], source: "grammar" | "ai" | "agent" = "grammar") {
     const box: { outcome?: Outcome } = {};
-    const promise = exec.run(steps, { source, heardAt: 1234 }).then((o) => {
+    const promise = exec.run(steps, { source }).then((o) => {
       box.outcome = o;
       return o;
     });
     return { promise, box };
   }
-  return { exec, helper, state, said, cues, badges, logs, pointerCommands, tick, flush, start };
+  return { exec, helper, state, said, cues, badges, logs, tick, flush, start };
 }
 
 describe("typing, keys and the target window", () => {
@@ -443,7 +434,7 @@ describe("open", () => {
     await r.tick(10);
     expect(r.said.at(-1)).toEqual({ text: "Which one? 1 Notepad, 2 Notepad++. Say a number", tone: "info" });
     expect(r.exec.awaitingNumber).toBe(true);
-    expect(await r.exec.run([{ op: "clickNumber", n: 2, button: "left" }], { source: "grammar", heardAt: 0 })).toEqual({ ok: true });
+    expect(await r.exec.run([{ op: "clickNumber", n: 2, button: "left" }], { source: "grammar" })).toEqual({ ok: true });
     await r.tick(5000);
     expect(await promise).toEqual({ ok: true });
     expect(r.state.picks).toEqual([["no pad", 1]]);
@@ -459,7 +450,7 @@ describe("open", () => {
 
     const wrong = r.start([{ op: "open", what: "no pad" }]);
     await r.tick(10);
-    await r.exec.run([{ op: "clickNumber", n: 3, button: "left" }], { source: "grammar", heardAt: 0 });
+    await r.exec.run([{ op: "clickNumber", n: 3, button: "left" }], { source: "grammar" });
     expect(await wrong.promise).toEqual({ ok: false, reason: "unsure_open" });
     expect(r.state.picks).toEqual([]);
   });
@@ -503,14 +494,14 @@ describe("open", () => {
     const first = r.start([{ op: "open", what: "notes" }]);
     await r.tick(10);
     expect(r.said.at(-1)?.text).toBe("Which one? 1 Notepad, 2 notes.txt (a), 3 notes. Say a number");
-    await r.exec.run([{ op: "clickNumber", n: 3, button: "left" }], { source: "grammar", heardAt: 0 });
+    await r.exec.run([{ op: "clickNumber", n: 3, button: "left" }], { source: "grammar" });
     await r.tick(5000);
     expect(await first.promise).toEqual({ ok: true });
     expect(r.state.files).toEqual([String.raw`D:\notes`]);
 
     const second = r.start([{ op: "open", what: "notes" }]);
     await r.tick(10);
-    await r.exec.run([{ op: "clickNumber", n: 1, button: "left" }], { source: "grammar", heardAt: 0 });
+    await r.exec.run([{ op: "clickNumber", n: 1, button: "left" }], { source: "grammar" });
     await r.tick(5000);
     expect(await second.promise).toEqual({ ok: true });
     expect(r.state.picks).toEqual([["notes", 0]]);
@@ -575,7 +566,7 @@ describe("open", () => {
     const picking = choice.start([{ op: "open", what: "note", screen: 2 }]);
     await choice.tick(10);
     choice.helper.wins.unshift(win(9, { x: 10, y: 10, w: 500, h: 400 }));
-    await choice.exec.run([{ op: "clickNumber", n: 1, button: "left" }], { source: "grammar", heardAt: 0 });
+    await choice.exec.run([{ op: "clickNumber", n: 1, button: "left" }], { source: "grammar" });
     await choice.tick(3000);
     expect(await picking.promise).toEqual({ ok: true });
     expect(choice.state.picks).toEqual([["note", 0]]);
@@ -829,7 +820,7 @@ describe("click", () => {
       { n: 2, rect: { x: 300, y: 100, w: 40, h: 20 } },
     ]);
     expect(r.exec.numbersShown).toBe(true);
-    expect(await r.exec.run([{ op: "clickNumber", n: 2, button: "left" }], { source: "grammar", heardAt: 1 })).toEqual({ ok: true });
+    expect(await r.exec.run([{ op: "clickNumber", n: 2, button: "left" }], { source: "grammar" })).toEqual({ ok: true });
     await r.tick(CUE_MS + 1);
     expect(await promise).toEqual({ ok: true });
     expect(r.helper.clicks).toEqual([{ at: { x: 320, y: 110 }, button: "double" }]);
@@ -1090,20 +1081,6 @@ describe("scrolling", () => {
     expect(r.helper.keyed.map((k) => k.chord)).toEqual(["ctrl+home", "ctrl+end"]);
   });
 
-  it("in head mode the pointer scrolls", async () => {
-    const r = rig({ head: true });
-    await r.start([{ op: "scroll", direction: "down", amount: "normal" }]).promise;
-    expect(r.pointerCommands).toEqual([{ command: "scrollDown", heardAt: 1234 }]);
-    expect(r.helper.scrolls).toEqual([]);
-  });
-
-  it("in head mode 'a little' and 'a lot' turn the wheel where the pointer is, by that amount", async () => {
-    const r = rig({ head: true });
-    await r.start([{ op: "scroll", direction: "up", amount: "lot" }]).promise;
-    await r.start([{ op: "scroll", direction: "down", amount: "little" }]).promise;
-    expect(r.helper.scrolls).toEqual([{ at: null, notches: 30 }, { at: null, notches: -3 }]);
-    expect(r.pointerCommands).toEqual([]);
-  });
 });
 
 describe("click here", () => {
@@ -1117,13 +1094,6 @@ describe("click here", () => {
     expect(r.helper.clickedIn).toEqual([1]);
   });
 
-  it("in head mode goes to the head pointer with the time it was heard", async () => {
-    const r = rig({ head: true });
-    expect(await r.start([{ op: "clickHere", button: "double" }]).promise).toEqual({ ok: true });
-    expect(r.pointerCommands).toEqual([{ command: "double", heardAt: 1234 }]);
-    r.state.pointerReady = false;
-    expect(await r.start([{ op: "clickHere", button: "left" }]).promise).toEqual({ ok: false, reason: "no_pointer" });
-  });
 });
 
 describe("window steps", () => {
@@ -1827,8 +1797,8 @@ describe("Enter in a command window waits for confirm, showing the exact line (f
   it("the agent's keys and text are not asked or prefixed with Esc: its driver confirms them", async () => {
     const r = rig();
     shell(r);
-    expect(await r.exec.run([{ op: "type", text: "dir" }], { source: "agent", heardAt: 0 })).toEqual({ ok: true });
-    expect(await r.exec.run([{ op: "press", keys: "enter" }], { source: "agent", heardAt: 0 })).toEqual({ ok: true });
+    expect(await r.exec.run([{ op: "type", text: "dir" }], { source: "agent" })).toEqual({ ok: true });
+    expect(await r.exec.run([{ op: "press", keys: "enter" }], { source: "agent" })).toEqual({ ok: true });
     expect(r.helper.keyed).toEqual([{ chord: "enter", hwnd: 3 }]);
   });
 });

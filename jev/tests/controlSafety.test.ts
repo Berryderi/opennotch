@@ -85,7 +85,7 @@ describe("isRiskyName", () => {
 describe("REFUSALS", () => {
   const SPEC_CODES = [
     "elevated", "blocked", "changed", "password", "gone", "not_found", "unsure_open", "none_open", "launch_failed",
-    "no_window", "cancelled", "mouse", "timeout", "helper", "not_understood", "no_pointer", "moved", "unreadable",
+    "no_window", "cancelled", "mouse", "timeout", "helper", "not_understood", "moved", "unreadable",
     // Follow-up 2, item 4: Enter in a command window only on a line typed by voice and shown whole.
     "terminal_line",
     // A key waits for "confirm" by the focused thing's name, and goes only while that still has the keyboard.

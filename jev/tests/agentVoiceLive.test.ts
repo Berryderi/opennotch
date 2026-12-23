@@ -42,7 +42,7 @@ describe.skipIf(!process.env.JEV_OLLAMA)(`voice path with the agent on, real loc
     try {
       for (const say of QUESTIONS) {
         const planStart = Date.now();
-        const steps = await planWithBrain(say, { screens: 2, head: false, layout: SCREENS }, planner);
+        const steps = await planWithBrain(say, { screens: 2, layout: SCREENS }, planner);
         const planMs = Date.now() - planStart;
         const ran: string[] = [];
         const result = await new Promise<{ text: string; ms: number; agentMs: number }>((resolve) => {

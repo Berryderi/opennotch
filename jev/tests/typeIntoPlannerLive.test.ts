@@ -13,7 +13,7 @@ const PORT = Number(process.env.JEV_OLLAMA_PORT ?? 11434);
 const MODEL = process.env.JEV_OLLAMA_MODEL ?? "qwen3:8b";
 const TIMEOUT_MS = 30_000;
 const quiet: Logger = { info: () => {}, warn: () => {}, error: () => {} };
-const CTX = { screens: 2, head: false };
+const CTX = { screens: 2 };
 
 /** Phrases the grammar does not read itself, or hands over when no window of that name is open. */
 const PHRASES = [

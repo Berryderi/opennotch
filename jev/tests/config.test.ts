@@ -48,7 +48,7 @@ describe("loadConfig", () => {
 
   it("loads an old file with settings that are gone, and saving keeps them as they were", () => {
     const dir = tmp();
-    const old = { hotkey: "Control+Alt+O", bridgeEnabled: "yes", bridgePort: 99_999 };
+    const old = { hotkey: "Control+Alt+O", bridgeEnabled: "yes", bridgePort: 99_999, voiceWakeWord: "jev" };
     writeFileSync(path.join(dir, "config.json"), JSON.stringify(old));
     const { log, events } = recording();
     expect(loadConfig(dir, log, "win32").config.websites).toEqual(defaultConfig("win32").websites);
@@ -157,7 +157,6 @@ describe("voice control keys", () => {
     expect(c.voiceAi).toBe(true);
     expect(c.voiceAiModel).toBe("qwen3:8b");
     expect(c.voiceAiPort).toBe(11434);
-    expect(c.voiceWakeWord).toBeUndefined();
     expect(c.voiceAgent).toBe(true);
     expect(c.voiceAgentCommands).toBe(false);
     expect(events).toEqual([]);
@@ -181,7 +180,7 @@ describe("voice control keys", () => {
     const dir = tmp();
     writeFileSync(
       path.join(dir, "config.json"),
-      JSON.stringify({ controlMode: "head", voiceAi: false, voiceAiModel: "llama3.2:3b", voiceAiPort: 11500, voiceWakeWord: "jev" }),
+      JSON.stringify({ controlMode: "head", voiceAi: false, voiceAiModel: "llama3.2:3b", voiceAiPort: 11500 }),
     );
     const { log, events } = recording();
     const c = loadConfig(dir, log, "win32").config;
@@ -190,7 +189,6 @@ describe("voice control keys", () => {
     expect(c.voiceAi).toBe(false);
     expect(c.voiceAiModel).toBe("llama3.2:3b");
     expect(c.voiceAiPort).toBe(11500);
-    expect(c.voiceWakeWord).toBe("jev");
     expect(events).toEqual([]);
   });
 
@@ -239,14 +237,6 @@ describe("voice control keys", () => {
     expect(loadConfig(dir, nullLogger, "win32").config.voiceAiPort).toBe(11434);
   });
 
-  it.each([[""], ["  "], [5], [null], [["jev"]], [{}]])("drops an invalid voiceWakeWord %j (no wake word), and says so", (voiceWakeWord) => {
-    const dir = tmp();
-    writeFileSync(path.join(dir, "config.json"), JSON.stringify({ voiceWakeWord }));
-    const { log, events } = recording();
-    expect(loadConfig(dir, log, "win32").config.voiceWakeWord).toBeUndefined();
-    expect(events).toEqual(["config_value_invalid"]);
-  });
-
   it("turns agent commands on only for voiceAgentCommands true; anything else is off, and says so", () => {
     const dir = tmp();
     writeFileSync(path.join(dir, "config.json"), JSON.stringify({ voiceAgentCommands: true }));
@@ -263,18 +253,17 @@ describe("voice control keys", () => {
     const dir = tmp();
     const r = loadConfig(dir, nullLogger, "win32");
     const onDisk = JSON.parse(readFileSync(r.file, "utf8"));
-    for (const key of ["controlMode", "voiceAi", "voiceAiModel", "voiceAiPort", "voiceWakeWord", "voiceAgent", "voiceAgentCommands"]) expect(onDisk).not.toHaveProperty(key);
+    for (const key of ["controlMode", "voiceAi", "voiceAiModel", "voiceAiPort", "voiceAgent", "voiceAgentCommands"]) expect(onDisk).not.toHaveProperty(key);
     expect(r.config.voiceAi).toBe(true);
   });
 
-  it("defaults: voice mode unchosen, AI on, qwen3:8b on Ollama's own port, no wake word, agent on, its commands off", () => {
+  it("defaults: voice mode unchosen, AI on, qwen3:8b on Ollama's own port, agent on, its commands off", () => {
     for (const platform of ["win32", "linux"] as const) {
       const c = defaultConfig(platform);
       expect(c.controlMode).toBeUndefined();
       expect(c.voiceAi).toBe(true);
       expect(c.voiceAiModel).toBe("qwen3:8b");
       expect(c.voiceAiPort).toBe(11434);
-      expect(c.voiceWakeWord).toBeUndefined();
       expect(c.voiceAgent).toBe(true);
       expect(c.voiceAgentCommands).toBe(false);
     }
@@ -325,8 +314,8 @@ describe("saveConfigPatch", () => {
 
   it("removes a key patched to undefined", () => {
     const dir = tmp();
-    writeFileSync(path.join(dir, "config.json"), JSON.stringify({ voiceWakeWord: "jev", hotkey: "x" }));
-    saveConfigPatch(dir, { voiceWakeWord: undefined }, nullLogger);
+    writeFileSync(path.join(dir, "config.json"), JSON.stringify({ voiceAiModel: "llama3.2:3b", hotkey: "x" }));
+    saveConfigPatch(dir, { voiceAiModel: undefined }, nullLogger);
     expect(read(dir)).toEqual({ hotkey: "x" });
   });
 
@@ -380,9 +369,9 @@ describe("saveConfigPatch", () => {
     writeFileSync(path.join(dir, "config.json"), "{}");
     const lines: string[] = [];
     const log: Logger = { info: (e, d) => lines.push(JSON.stringify([e, d])), warn: () => {}, error: () => {} };
-    saveConfigPatch(dir, { voiceWakeWord: "secretword" }, log);
+    saveConfigPatch(dir, { voiceAiModel: "secretword" }, log);
     expect(lines.join("")).not.toContain("secretword");
-    expect(lines.join("")).toContain("voiceWakeWord");
+    expect(lines.join("")).toContain("voiceAiModel");
   });
 
   it("round-trips through loadConfig", () => {

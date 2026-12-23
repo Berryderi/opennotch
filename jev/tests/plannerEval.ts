@@ -10,7 +10,7 @@ export type WantStep = Record<string, unknown> & { op: string };
 
 export interface PlanCase {
   say: string;
-  ctx: { screens: number; head: boolean };
+  ctx: { screens: number };
   /** "none": the request cannot be done with the steps, so no steps is the right answer. Else any one list is right. */
   want: "none" | WantStep[][];
   /** "holdout": written after the prompt was first tuned and never tuned against; report it separately. */

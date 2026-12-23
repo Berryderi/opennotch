@@ -27,7 +27,7 @@ const PRONOUNS: ReadonlySet<string> = new Set(["that", "it", "this", "them", "th
 const ERASE_WORDS: readonly string[] = ["delete", "backspace", "erase", "remove", "clear"];
 
 /** `layout`: the numbered screens, so "left screen" is the one that is on the left, not screen 1. */
-export type PlanContext = { screens: number; head: boolean; layout?: Layout };
+export type PlanContext = { screens: number; layout?: Layout };
 
 export type PlanRejection =
   | "bad_reply" // not {"steps": [...]}

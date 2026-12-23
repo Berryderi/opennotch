@@ -4,7 +4,7 @@
 // Everything that touches time, the desktop or the launcher comes in through `ExecutorPorts`, so this file has no
 // node, electron or DOM imports. Nothing read from the screen (names, titles) is ever logged or put in the pill.
 import type { Rect } from "../screen/displays";
-import { SCROLL_NOTCHES, type CursorCommand } from "../screen/commands";
+import { SCROLL_NOTCHES } from "../screen/commands";
 import type { Point } from "../screen/point";
 import type { Logger } from "../log";
 import { readingMs } from "../agent/describe";
@@ -50,8 +50,6 @@ export interface ExecutorPorts {
   /** Name match, then the AI, composed by the controller. */
   ground(target: string, elements: UiElement[]): Promise<GroundResult>;
   ui: ControlUi;
-  /** Head mode: hands a click or scroll to the head pointer; false when it is not ready. */
-  pointerCommand?(command: CursorCommand, heardAt: number): boolean;
   showHelp(): void;
   /** Calls `fn` once after `ms`, unless the returned function is called first. */
   after(ms: number, fn: () => void): () => void;
@@ -68,7 +66,6 @@ export interface RunOptions {
    * while that window is still in front ("changed" otherwise), so the window checked is the window that gets it.
    */
   inputGuard?: (win: WindowInfo | null, input: "type" | "click" | KeyChord) => boolean;
-  heardAt: number;
 }
 export type CancelReason = "voice" | "mouse" | "off";
 
@@ -105,7 +102,7 @@ const NO_WINDOW_OPS: ReadonlySet<Step["op"]> = new Set(["open", "focus", "focusS
 export const MOUSE_MOVED_PX = 12;
 /** Side of the ring drawn around the pointer for "click here" in voice mode (physical px). */
 export const HERE_BOX_PX = 56;
-/** Most numbered badges (matches the overlay page). */
+/** Most things numbered at once. */
 export const MAX_NUMBERED = 99;
 /** A list said to the phone names this many, each cut to this many characters. */
 const MAX_SAID_ITEMS = 30;
@@ -132,7 +129,7 @@ function numberedList(names: string[]): string {
   if (names.length > MAX_SAID_ITEMS) items.push(`and ${names.length - MAX_SAID_ITEMS} more`);
   return `${items.join(", ")}. Say a number`;
 }
-/** Wheel notches for "a little" and "a lot"; "normal" is the head pointer's SCROLL_NOTCHES. */
+/** Wheel notches for each amount; "normal" is SCROLL_NOTCHES. */
 export const SCROLL_LITTLE_NOTCHES = 3;
 export const SCROLL_LOT_NOTCHES = 30;
 
@@ -230,10 +227,6 @@ function inside(rect: Rect, p: Point): boolean {
 
 function farther(a: Point, b: Point, px: number): boolean {
   return Math.hypot(a.x - b.x, a.y - b.y) > px;
-}
-
-function buttonCommand(button: MouseButton): CursorCommand {
-  return button === "double" ? "double" : button === "right" ? "right" : "click";
 }
 
 export class Executor {
@@ -496,7 +489,7 @@ export class Executor {
         return this.input(s, () => this.ports.helper.keys(step.keys, win ? win.hwnd : null));
       }
       case "scroll":
-        return this.scroll(s, step.direction, step.amount, opts.heardAt);
+        return this.scroll(s, step.direction, step.amount);
       case "window":
         return this.windowStep(s, step.action, step.screen);
       case "help":
@@ -914,11 +907,7 @@ export class Executor {
     return true;
   }
 
-  private async clickHere(s: Session, button: MouseButton, { heardAt, source }: RunOptions): Promise<void> {
-    if (this.ports.pointerCommand) {
-      if (!this.ports.pointerCommand(buttonCommand(button), heardAt)) throw new Stop("no_pointer");
-      return;
-    }
+  private async clickHere(s: Session, button: MouseButton, { source }: RunOptions): Promise<void> {
     const at = await this.call(s, () => this.ports.helper.pointer());
     const half = HERE_BOX_PX / 2;
     const box: Rect = { x: at.x - half, y: at.y - half, w: HERE_BOX_PX, h: HERE_BOX_PX };
@@ -949,19 +938,13 @@ export class Executor {
 
   // ---------- scrolling and windows ----------
 
-  private async scroll(s: Session, direction: "up" | "down", amount: ScrollAmount, heardAt: number): Promise<void> {
+  private async scroll(s: Session, direction: "up" | "down", amount: ScrollAmount): Promise<void> {
     if (amount === "top" || amount === "bottom") {
       const win = await this.optionalTarget(s);
       const chord = amount === "top" ? "ctrl+home" : "ctrl+end";
       return this.input(s, () => this.ports.helper.keys(chord, win ? win.hwnd : null));
     }
     const notches = NOTCHES[amount] * (direction === "up" ? 1 : -1);
-    if (this.ports.pointerCommand) {
-      // The head pointer's own scroll is the normal amount; "a little" and "a lot" turn the wheel where the pointer is.
-      if (amount !== "normal") return this.input(s, () => this.ports.helper.scroll(null, notches));
-      if (!this.ports.pointerCommand(direction === "down" ? "scrollDown" : "scrollUp", heardAt)) throw new Stop("no_pointer");
-      return;
-    }
     const win = await this.targetWindow(s);
     const at = centre(win.rect);
     await this.input(s, () => this.ports.helper.scroll(at, notches));

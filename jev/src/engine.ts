@@ -56,7 +56,7 @@ import { Bridge, BRIDGE_FILE } from "./control/bridge";
 import { Notices } from "./control/notices";
 import { scrubError, scrubReply } from "./core/screen/scrub";
 import { AGENT_CONTEXT_TOKENS, OllamaToolBrain } from "./core/agent/ollamaToolBrain";
-import { VoiceController, type VoiceControllerDeps, type VoiceOverlayPort } from "./control/voiceController";
+import { VoiceController, type VoiceControllerDeps } from "./control/voiceController";
 import { spawnHelperProcess } from "./core/screen/helperProcess";
 
 /** Same limits as main.ts (see there for why). */
@@ -167,20 +167,6 @@ function currentScreens(): ScreenInfo[] {
   );
 }
 
-/**
- * Phone only: voice control's pages are never opened. Each "page" is ready at once and drops what it is sent, so no
- * window appears on any screen and no page can ever open the microphone.
- */
-function noPage(): VoiceOverlayPort {
-  return {
-    send: () => {},
-    on: (channel, listener) => {
-      if (channel === "control:ready") setImmediate(() => listener({}));
-    },
-    close: () => {},
-  };
-}
-
 /** Starts Jev's engine. Call after app.whenReady(). */
 export async function startJevEngine(options: EngineOptions): Promise<JevEngine> {
   const { dataDir } = options;
@@ -259,7 +245,6 @@ export async function startJevEngine(options: EngineOptions): Promise<JevEngine>
     due: (timer) => {
       const text = timerDueText(timer); // the owner's own words: shown, never logged
       options.notify("Reminder", text);
-      controller?.announce(text);
       notices.add(text);
       log.info("agent_timer_due", {});
     },
@@ -421,14 +406,10 @@ export async function startJevEngine(options: EngineOptions): Promise<JevEngine>
     now: Date.now,
     every,
     after,
-    // No hotkey in OpenNotch; the controller only quotes it in help texts.
-    hotkey: config.gazeHotkey,
     get idleMs() {
       return controlIdleMs(config);
     },
-    head: false,
     screens: currentScreens,
-    createOverlay: () => noPage(),
     spawnHelper: () => spawnHelperProcess(controlHelperScript(options.jevRoot), process.pid, log, profileDir, "control_helper"),
     transcribe: async (samples) => {
       try {
@@ -444,11 +425,7 @@ export async function startJevEngine(options: EngineOptions): Promise<JevEngine>
     },
     open: openForVoice,
     openFile: openFileForVoice,
-    showHelp: () => {}, // no help window: the phone page explains itself
-    barVisible: () => false,
-    onChange: () => {},
     notify: (text) => options.notify("Voice control", text),
-    wakeWord: null, // the PC microphone is never on, so no wake word
     get agent() {
       return voiceAgent();
     },
