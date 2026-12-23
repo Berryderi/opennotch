@@ -1,5 +1,5 @@
-// Runs one voice control session in main: overlays (microphone page on screen 1, draw pages on the others), the control
-// helper, the utterance listener, grammar -> local AI planner -> executor, idle / lock / display changes. Everything with
+// Runs one voice control session in main: overlays (one page per screen), the control
+// helper, grammar -> local AI planner -> executor, idle / lock / display changes. Everything with
 // a side effect is injected (main.ts builds the real ones), so this file imports neither electron nor the network.
 //
 // Privacy: what was said, window titles and element names are shown in the pill (on the user's own screen) and never
@@ -10,8 +10,7 @@ import { Executor, type ControlUi, type OpenResult } from "../core/control/execu
 import { isRepeatRequest, needsCurrentScreen, parseCommand, typeIntoWindow, type GrammarContext } from "../core/control/grammar";
 import { groundWithBrain, matchByName, type GroundResult } from "../core/control/ground";
 import { ControlHelper, type HelperProcess, type UiElement } from "../core/control/helper";
-import { UtteranceListener, type Utterance } from "../core/control/listener";
-import { MAX_BANNER_CHARS, MAX_LONG_PILL_CHARS, MAX_PILL_CHARS, parseControlAudio, parseControlError, type ControlDrawPayload, type ControlMainToPage, type ControlPageToMain, type PillTone } from "../core/control/pageProtocol";
+import { MAX_BANNER_CHARS, MAX_LONG_PILL_CHARS, MAX_PILL_CHARS, type ControlDrawPayload, type ControlMainToPage, type ControlPageToMain, type PillTone } from "../core/control/pageProtocol";
 import { namedCloseTarget, planWithBrain } from "../core/control/planner";
 import { REFUSALS } from "../core/control/safety";
 import { runningWindow } from "../core/control/windowMatch";
@@ -37,8 +36,6 @@ const BANNER_MS = 2000;
 /** What was heard is shown cut to this many characters. */
 const HEARD_CHARS = 100;
 
-const LISTENING_PILL = "Listening · say help";
-/** Voice control started by a phone command (OpenNotch): the PC microphone stays off. */
 const PHONE_ONLY_PILL = "Phone commands · PC mic off";
 const BYTES_PER_MB = 1_000_000;
 const DOWNLOADING_PILL = `Downloading the speech model (${Math.round(modelBytes() / BYTES_PER_MB)} MB)…`;
@@ -56,7 +53,6 @@ const NO_AI_TEXT: Partial<Record<string, string>> = {
 };
 const OVERLAY_FAILED = "The voice control overlay stopped.";
 const HELPER_FAILED = "The control helper stopped.";
-const MIC_FAILED = "Couldn't start the microphone.";
 const AGENT_BUSY = "Still working on that · say stop to cancel";
 /** inject(): the OpenNotch bridge's hard limit for one command, and how often a running one is checked. */
 const INJECT_LIMIT_MS = 20_000;
@@ -195,11 +191,8 @@ interface Session {
   helper: ControlHelper;
   helperReady: boolean;
   executor: Executor;
-  listener: UtteranceListener | null;
-  /** The speech model is in and the microphone may open. */
+  /** The speech model is in. */
   listening: boolean;
-  /** The PC microphone is used. False when a phone command turned voice control on: only the phone's words count. */
-  micOn: boolean;
   brainReady: boolean;
   /** Why it isn't, in words for the person; null while ready or not known yet. */
   brainProblem: string | null;
@@ -219,7 +212,6 @@ interface Session {
   lastAnswer: { text: string; tone: PillTone; long: boolean; ms: number } | null;
   /** The executor's last pill: while it waits for an answer, that is the question (follow-up 2, item 1). */
   ask: { text: string; tone: PillTone } | null;
-  speaking: boolean;
   cue: { rect: Rect; ms: number; id: number } | null;
   badges: { n: number; rect: Rect }[];
   /** Screen numbers whose banner is showing. */
@@ -260,9 +252,7 @@ export class VoiceController {
   }
 
   toggle(): void {
-    // Started by a phone command (mic off): the shortcut turns the PC microphone on; the next press turns it all off.
-    if (this.session && !this.session.micOn) this.micOn(this.session);
-    else if (this.session) this.turnOff("toggle");
+    if (this.session) this.turnOff("toggle");
     else this.turnOn();
   }
 
@@ -289,9 +279,8 @@ export class VoiceController {
   }
 
   /**
-   * A command that arrives as audio from outside (the OpenNotch bridge) instead of the PC's microphone: turns voice
-   * control on if it is off, transcribes, and runs the text through onUtterance, the path a microphone phrase takes
-   * (grammar, then the AI, then the agent). Collects every text shown to the user until the command is finished (no
+   * A command that arrives as audio from outside (the OpenNotch bridge): turns voice control on if it is off,
+   * transcribes, and runs the text through onUtterance (grammar, then the AI, then the agent). Collects every text shown to the user until the command is finished (no
    * planning, run or agent pending, or one waiting for "confirm" or a number) or INJECT_LIMIT_MS passes. One at a time.
    */
   async inject(samples: Float32Array): Promise<InjectResult> {
@@ -410,7 +399,7 @@ export class VoiceController {
     const limitAt = this.deps.now() + INJECT_LIMIT_MS;
     const left = (): number => Math.max(0, limitAt - this.deps.now());
     const refused = (heard: string, reply: string): InjectResult => ({ heard, replies: [reply], ok: false });
-    if (!this.session) this.turnOn(false); // phone only: the PC microphone stays off (Andrei, 2026-11-29)
+    if (!this.session) this.turnOn();
     const s = this.session;
     if (!s) return refused("", INJECT_NOT_ON);
     const powerBefore = s.helper.powerAsked;
@@ -423,7 +412,7 @@ export class VoiceController {
     }
     if (heard === "") return refused("", INJECT_NO_WORDS);
     // Everything but the head pointer's commands needs the helper, and a phrase the grammar can't read needs the AI's
-    // status: both start in the background at turn-on, and a microphone user takes seconds to speak, so they're ready.
+    // status: both start in the background at turn-on.
     // A clip being checked for "stop" holds the command too: decodes run one at a time, so the stop's words come after
     // the command's, and a quick command would otherwise be done before the stop landed. A tapped stop ends the wait.
     await this.waitUntil(
@@ -435,7 +424,7 @@ export class VoiceController {
     if (still && !still()) return refused(heard, INJECT_NOT_OPEN); // the question changed while this waited
     capture.echo = `“${clip(heard, HEARD_CHARS)}”`;
     const before = s.seq;
-    this.onUtterance(s, { text: heard, startedAt: this.deps.now(), endedAt: this.deps.now() });
+    this.onUtterance(s, heard, this.deps.now());
     // Only a phrase that was acted on counts (a wake word it lacks, the bar, a question still waiting say no).
     const acted = s.seq !== before;
     const finished = acted ? await this.waitUntil(() => this.commandDone(s), left()) : true;
@@ -526,7 +515,7 @@ export class VoiceController {
     return scrubError(String(err), "", this.deps.profileDir);
   }
 
-  private turnOn(mic = true): void {
+  private turnOn(): void {
     const screens = this.deps.screens();
     if (screens.length === 0) {
       this.deps.log.error("control_start_failed", { reason: "no_screens" });
@@ -544,9 +533,7 @@ export class VoiceController {
       ),
       helperReady: false,
       executor: undefined as unknown as Executor,
-      listener: null,
       listening: false,
-      micOn: mic,
       brainReady: false,
       brainProblem: null,
       brainLookedFor: 0,
@@ -555,7 +542,6 @@ export class VoiceController {
       stopTick: () => {},
       stopTimers: new Set(),
       message: null,
-      speaking: false,
       cue: null,
       badges: [],
       banners: new Set(),
@@ -611,9 +597,7 @@ export class VoiceController {
     s.stopTick();
     for (const stop of s.stopTimers) stop();
     s.stopTimers.clear();
-    s.listener?.stop();
     s.helper.stop();
-    // Closing the windows releases the microphone.
     for (const overlay of s.overlays.values()) overlay.port.close();
     if (s.brainTouched && this.deps.brain) {
       this.deps.brain.unload().catch(() => this.deps.log.warn("control_brain_unload_failed", {}));
@@ -663,30 +647,13 @@ export class VoiceController {
   // ---------- parts ----------
 
   private openOverlays(s: Session): void {
-    // Screen 1 first: its page has the microphone and sets the shared session's rules.
+    // Screen 1 first: its page sets the shared session's rules.
     for (const screen of [...s.screens].sort((a, b) => a.number - b.number)) {
       const role: VoiceOverlayRole = screen.number === 1 ? "audio" : "draw";
       const port = this.deps.createOverlay(screen, role, () => this.whenCurrent(s, () => this.fail(s, "overlay_failed", OVERLAY_FAILED)));
       const overlay: Overlay = { port, screen, ready: false };
       s.overlays.set(screen.number, overlay);
       port.on("control:ready", () => this.whenCurrent(s, () => this.onPageReady(s, overlay, role)));
-      // A draw page only draws: nothing else it might send is listened to.
-      if (role === "draw") continue;
-      port.on("control:error", (raw) =>
-        this.whenCurrent(s, () => {
-          const e = parseControlError(raw);
-          if (!e) return this.deps.log.warn("control_message_invalid", { channel: "control:error" });
-          this.deps.log.error("control_page_error", { stage: e.stage, error: this.scrub(e.error) });
-          this.fail(s, "mic_failed", MIC_FAILED);
-        }),
-      );
-      port.on("control:audio", (raw) =>
-        this.whenCurrent(s, () => {
-          const samples = parseControlAudio(raw);
-          if (!samples) return this.deps.log.warn("control_message_invalid", { channel: "control:audio" });
-          s.listener?.feed(samples);
-        }),
-      );
     }
   }
 
@@ -694,7 +661,6 @@ export class VoiceController {
     overlay.ready = true;
     s.drawn.delete(overlay.screen.number);
     this.deps.log.info("control_page_ready", { role });
-    overlay.port.send("control:init", { mic: role === "audio" && s.listening && s.micOn });
     this.showBanner(s, overlay.screen.number);
     this.redraw(s);
   }
@@ -763,7 +729,7 @@ export class VoiceController {
     );
   }
 
-  /** The microphone opens once the speech model is in; a missing one is downloaded first. */
+  /** Commands are taken once the speech model is in; a missing one is downloaded first. */
   private startSpeech(s: Session): void {
     if (this.deps.speechModel.ready()) {
       this.beginListening(s);
@@ -792,33 +758,6 @@ export class VoiceController {
     s.lastCommandAt = this.deps.now();
     // Loading takes about a second, and longer on a busy PC: do it now, not when the first phrase ends.
     this.deps.speechModel.warm?.();
-    s.listener = new UtteranceListener({
-      transcribe: (samples) => this.deps.transcribe(samples),
-      now: () => this.deps.now(),
-      onUtterance: (u) => this.whenCurrent(s, () => this.onUtterance(s, u)),
-      onSpeaking: (speaking) =>
-        this.whenCurrent(s, () => {
-          s.speaking = speaking;
-          this.redraw(s);
-        }),
-      log: this.deps.log,
-    });
-    // A page that is already up opens its microphone now; one still loading is told when it is ready.
-    if (s.micOn) this.openMic(s);
-    this.redraw(s);
-  }
-
-  private openMic(s: Session): void {
-    for (const overlay of s.overlays.values()) {
-      if (overlay.ready && overlay.screen.number === 1) overlay.port.send("control:init", { mic: true });
-    }
-  }
-
-  /** The voice shortcut while a phone command had voice control on: the PC microphone joins in. */
-  private micOn(s: Session): void {
-    s.micOn = true;
-    this.deps.log.info("control_mic_on", {});
-    if (s.listening) this.openMic(s);
     this.redraw(s);
   }
 
@@ -845,13 +784,13 @@ export class VoiceController {
     return words.slice(count).join(" ");
   }
 
-  private onUtterance(s: Session, utterance: Utterance): void {
+  private onUtterance(s: Session, phrase: string, heardAt: number): void {
     if (this.deps.barVisible()) {
       this.deps.log.info("control_ignored", { reason: "bar" });
       return;
     }
-    const woken = this.afterWakeWord(utterance.text);
-    const text = woken ?? utterance.text;
+    const woken = this.afterWakeWord(phrase);
+    const text = woken ?? phrase;
     if (woken !== null && text.trim() === "") return; // only the wake word was said
     const ctx = this.grammarContext(s);
     const parsed = parseCommand(text, ctx);
@@ -891,12 +830,12 @@ export class VoiceController {
       this.currentScreen(s).then((currentScreen) =>
         this.whenCurrent(s, () => {
           if (this.endPlanning(s, seq)) return; // a newer phrase, or "stop", came while the helper was asked
-          this.act(s, parseCommand(text, { ...this.grammarContext(s), currentScreen }), text, seq, utterance.startedAt);
+          this.act(s, parseCommand(text, { ...this.grammarContext(s), currentScreen }), text, seq, heardAt);
         }),
       );
       return;
     }
-    this.act(s, parsed, text, seq, utterance.startedAt);
+    this.act(s, parsed, text, seq, heardAt);
   }
 
   /** A phrase that is acted on: a meta command, grammar steps, or the AI for anything the grammar did not read. */
@@ -1223,7 +1162,7 @@ export class VoiceController {
     // The agent's question stays until it is answered or its time is up (issue #27).
     const asking = s.agent?.askingText ?? null;
     if (asking !== null) return pillOf({ text: asking, tone: "info", long: true });
-    return { text: !s.listening ? DOWNLOADING_PILL : s.micOn ? LISTENING_PILL : PHONE_ONLY_PILL, tone: "idle" };
+    return { text: s.listening ? PHONE_ONLY_PILL : DOWNLOADING_PILL, tone: "idle" };
   }
 
   /** Where `r` goes in a screen's page: DIP px from the screen's own corner. */
@@ -1243,7 +1182,6 @@ export class VoiceController {
       const here = (r: Rect): boolean => contains(overlay.screen.bounds, centreOf(r));
       const payload: ControlDrawPayload = {
         pill: n === 1 ? pill : null,
-        speaking: n === 1 && s.speaking,
         cue: s.cue && here(s.cue.rect) ? { rect: this.toPage(overlay, s.cue.rect), ms: s.cue.ms, id: s.cue.id } : null,
         badges: s.badges.filter((b) => here(b.rect)).map((b) => ({ n: b.n, rect: this.toPage(overlay, b.rect) })),
         banner: s.banners.has(n) ? clip(String(n), MAX_BANNER_CHARS) : null,

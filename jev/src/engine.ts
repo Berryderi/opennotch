@@ -169,7 +169,7 @@ function currentScreens(): ScreenInfo[] {
 
 /**
  * Phone only: voice control's pages are never opened. Each "page" is ready at once and drops what it is sent, so no
- * window appears on any screen and no page can ever open the microphone.
+ * window appears on any screen.
  */
 function noPage(): VoiceOverlayPort {
   return {
@@ -448,7 +448,7 @@ export async function startJevEngine(options: EngineOptions): Promise<JevEngine>
     barVisible: () => false,
     onChange: () => {},
     notify: (text) => options.notify("Voice control", text),
-    wakeWord: null, // the PC microphone is never on, so no wake word
+    wakeWord: null, // only the phone's words come in, so no wake word
     get agent() {
       return voiceAgent();
     },

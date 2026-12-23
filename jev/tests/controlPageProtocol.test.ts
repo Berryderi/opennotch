@@ -1,86 +1,25 @@
 import { describe, expect, it } from "vitest";
 import {
-  MAX_AUDIO_SAMPLES,
   MAX_BADGES,
   MAX_BANNER_CHARS,
   MAX_LONG_PILL_CHARS,
   MAX_PILL_CHARS,
-  parseControlAudio,
   parseControlDraw,
-  parseControlError,
-  parseControlInit,
 } from "../src/core/control/pageProtocol";
 
 const rect = { x: 10, y: 20, w: 30, h: 40 };
-const draw = { pill: { text: "Listening", tone: "idle" }, speaking: false, cue: null, badges: [], banner: null };
-
-describe("parseControlAudio", () => {
-  it("accepts a 100 ms batch", () => {
-    const batch = new Float32Array(1600).fill(0.1);
-    expect(parseControlAudio(batch)).toBe(batch);
-  });
-
-  it("accepts up to a second and refuses more", () => {
-    expect(parseControlAudio(new Float32Array(MAX_AUDIO_SAMPLES))).not.toBeNull();
-    expect(parseControlAudio(new Float32Array(MAX_AUDIO_SAMPLES + 1))).toBeNull();
-  });
-
-  it.each([
-    ["an empty batch", new Float32Array(0)],
-    ["a plain array", [0.1, 0.2]],
-    ["a typed array of the wrong kind", new Int16Array(10)],
-    ["a string", "audio"],
-    ["null", null],
-    ["a batch with NaN in it", new Float32Array([0.1, Number.NaN])],
-    ["a batch with infinity in it", new Float32Array([Number.POSITIVE_INFINITY])],
-  ])("refuses %s", (_what, raw) => {
-    expect(parseControlAudio(raw)).toBeNull();
-  });
-});
-
-describe("parseControlError", () => {
-  it("reads a microphone error", () => {
-    expect(parseControlError({ stage: "mic", error: "NotAllowedError" })).toEqual({ stage: "mic", error: "NotAllowedError" });
-  });
-
-  it("keeps only stage and error, and cuts a runaway message to a line", () => {
-    const parsed = parseControlError({ stage: "mic", error: "x".repeat(5000), extra: 1 });
-    expect(parsed).toEqual({ stage: "mic", error: "x".repeat(300) });
-  });
-
-  it.each([
-    ["the camera (voice control has none)", { stage: "camera", error: "x" }],
-    ["an unknown stage", { stage: "disk", error: "x" }],
-    ["no error text", { stage: "mic" }],
-    ["a non-string error", { stage: "mic", error: 5 }],
-    ["an array", []],
-    ["null", null],
-  ])("refuses %s", (_what, raw) => {
-    expect(parseControlError(raw)).toBeNull();
-  });
-});
-
-describe("parseControlInit", () => {
-  it("reads the microphone flag", () => {
-    expect(parseControlInit({ mic: true })).toEqual({ mic: true });
-    expect(parseControlInit({ mic: false, extra: 1 })).toEqual({ mic: false });
-  });
-
-  it.each([{}, { mic: "yes" }, null, "mic"])("refuses %j", (raw) => {
-    expect(parseControlInit(raw)).toBeNull();
-  });
-});
+const draw = { pill: { text: "Listening", tone: "idle" }, cue: null, badges: [], banner: null };
 
 describe("parseControlDraw", () => {
   it("reads a quiet screen: no pill, nothing drawn", () => {
-    const quiet = { pill: null, speaking: false, cue: null, badges: [], banner: null };
+    const quiet = { pill: null, cue: null, badges: [], banner: null };
     expect(parseControlDraw(quiet)).toEqual(quiet);
   });
 
   it("reads a full picture", () => {
     const full = {
       pill: { text: "Opening chrome", tone: "doing" },
-      speaking: true,
+     
       cue: { rect, ms: 600, id: 4 },
       badges: [
         { n: 1, rect },
@@ -133,12 +72,10 @@ describe("parseControlDraw", () => {
   it.each([
     ["a non-object", "draw"],
     ["null", null],
-    ["no speaking flag", { pill: null, cue: null, badges: [], banner: null }],
-    ["a non-boolean speaking flag", { ...draw, speaking: 1 }],
     ["an unknown tone", { ...draw, pill: { text: "x", tone: "loud" } }],
     ["a pill without text", { ...draw, pill: { tone: "ok" } }],
     ["a non-string pill text", { ...draw, pill: { text: 5, tone: "ok" } }],
-    ["a missing badges list", { pill: null, speaking: false, cue: null, banner: null }],
+    ["a missing badges list", { pill: null, cue: null, banner: null }],
     ["badges that are not a list", { ...draw, badges: {} }],
     ["a badge without a rectangle", { ...draw, badges: [{ n: 1 }] }],
     ["badge number 0", { ...draw, badges: [{ n: 0, rect }] }],
@@ -152,7 +89,7 @@ describe("parseControlDraw", () => {
     ["a negative cue length", { ...draw, cue: { rect, ms: -1, id: 1 } }],
     ["a runaway cue length", { ...draw, cue: { rect, ms: 1e9, id: 1 } }],
     ["a numeric banner", { ...draw, banner: 2 }],
-    ["an undefined banner", { pill: null, speaking: false, cue: null, badges: [] }],
+    ["an undefined banner", { pill: null, cue: null, badges: [] }],
   ])("refuses %s", (_what, raw) => {
     expect(parseControlDraw(raw)).toBeNull();
   });

@@ -1,21 +1,12 @@
 /**
- * Messages between voice control's overlay pages (src/control/page/voice.ts) and main. One page runs on the
- * primary display with the microphone (role "audio"); one more per other display only draws (role "draw").
- * Every display's page draws what main sends it. Main validates every page -> main payload before acting on it.
+ * Messages between voice control's overlay pages and main: every display's page draws what main sends it.
  *
  * Browser-safe (no node or electron imports), so the page bundle may use the validators too.
  */
 import type { Rect } from "../screen/displays";
-import { SAMPLE_RATE } from "../voice";
 
 /** Far beyond any real virtual desktop: a rectangle past this is malformed. */
 const MAX_COORD = 1_000_000;
-const MS_PER_SECOND = 1000;
-/** The page sends ~100 ms batches; this leaves room for a slow frame without letting a bad page flood main. */
-const MAX_AUDIO_BATCH_MS = 1000;
-export const MAX_AUDIO_SAMPLES = (MAX_AUDIO_BATCH_MS / MS_PER_SECOND) * SAMPLE_RATE;
-/** The page is untrusted: its error text is kept to a line. */
-const MAX_ERROR_CHARS = 300;
 /** A pill line is a short sentence (it can quote what was heard); anything longer is cut by the sender, so refuse it. */
 export const MAX_PILL_CHARS = 200;
 /**
@@ -34,11 +25,6 @@ const MAX_CUE_MS = 10_000;
 export type PillTone = "idle" | "info" | "doing" | "ok" | "warn";
 export const PILL_TONES: readonly PillTone[] = ["idle", "info", "doing", "ok", "warn"];
 
-export interface ControlInitPayload {
-  /** Open the microphone (the audio page only; false for a draw page). */
-  mic: boolean;
-}
-
 export interface BadgeDraw {
   n: number;
   rect: Rect;
@@ -48,8 +34,6 @@ export interface BadgeDraw {
 export interface ControlDrawPayload {
   /** `long`: wraps over a few lines up to MAX_LONG_PILL_CHARS instead of being cut to one (left out otherwise). */
   pill: { text: string; tone: PillTone; long?: true } | null;
-  /** Speech is being picked up right now. */
-  speaking: boolean;
   /** The "clicking..." cue: `id` changes with each new cue, so the page restarts its fill only then. */
   cue: { rect: Rect; ms: number; id: number } | null;
   badges: BadgeDraw[];
@@ -59,32 +43,20 @@ export interface ControlDrawPayload {
 
 /** main -> page. */
 export interface ControlMainToPage {
-  "control:init": ControlInitPayload;
   "control:draw": ControlDrawPayload;
 }
 
-export type ControlErrorStage = "mic";
-export interface ControlErrorPayload {
-  stage: ControlErrorStage;
-  error: string;
-}
 export type ControlEmptyPayload = Record<string, never>;
 
-/** page -> main. A draw page sends only control:ready. */
+/** page -> main. */
 export interface ControlPageToMain {
-  /** The page has loaded and is listening for control:init. */
+  /** The page has loaded and is listening. */
   "control:ready": ControlEmptyPayload;
-  "control:error": ControlErrorPayload;
-  /** Microphone at SAMPLE_RATE, batched ~100 ms. */
-  "control:audio": Float32Array;
 }
 
-/** `window.voiceControl` in the page (src/control/preload.ts): one function per message, nothing on an arbitrary channel. */
+/** `window.voiceControl` in the page: one function per message, nothing on an arbitrary channel. */
 export interface ControlBridge {
   ready(): void;
-  error(payload: ControlErrorPayload): void;
-  audio(samples: Float32Array): void;
-  onInit(callback: (payload: ControlInitPayload) => void): void;
   onDraw(callback: (payload: ControlDrawPayload) => void): void;
 }
 
@@ -97,30 +69,7 @@ function parseRect(raw: unknown): Rect | null {
   return { x: r.x, y: r.y, w: r.w, h: r.h };
 }
 
-// ---------- page -> main ----------
-
-/** `control:audio`: a non-empty batch of finite samples, at most a second long. */
-export function parseControlAudio(raw: unknown): Float32Array | null {
-  if (!(raw instanceof Float32Array) || raw.length === 0 || raw.length > MAX_AUDIO_SAMPLES) return null;
-  // One NaN would poison the endpointer's energy estimate for the rest of the session.
-  for (const sample of raw) if (!Number.isFinite(sample)) return null;
-  return raw;
-}
-
-/** `control:error`: only the microphone can fail on this page; the text is cut to a line. */
-export function parseControlError(raw: unknown): ControlErrorPayload | null {
-  const r = record(raw);
-  if (!r || r.stage !== "mic" || typeof r.error !== "string") return null;
-  return { stage: "mic", error: r.error.slice(0, MAX_ERROR_CHARS) };
-}
-
 // ---------- main -> page ----------
-
-export function parseControlInit(raw: unknown): ControlInitPayload | null {
-  const r = record(raw);
-  if (!r || typeof r.mic !== "boolean") return null;
-  return { mic: r.mic };
-}
 
 function parsePill(raw: unknown): ControlDrawPayload["pill"] | undefined {
   if (raw === null) return null;
@@ -162,7 +111,7 @@ export function parseControlDraw(raw: unknown): ControlDrawPayload | null {
   const cue = parseCue(r.cue);
   const badges = parseBadges(r.badges);
   const banner = r.banner;
-  if (pill === undefined || cue === undefined || badges === null || typeof r.speaking !== "boolean") return null;
+  if (pill === undefined || cue === undefined || badges === null) return null;
   if (!(banner === null || (typeof banner === "string" && banner.length <= MAX_BANNER_CHARS))) return null;
-  return { pill, speaking: r.speaking, cue, badges, banner };
+  return { pill, cue, badges, banner };
 }

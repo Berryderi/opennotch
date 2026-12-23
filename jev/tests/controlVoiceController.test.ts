@@ -17,19 +17,13 @@ import { VoiceController, type VoiceBrain, type VoiceControllerDeps, type VoiceO
 const MS_PER_SECOND = 1000;
 const IDLE_MS = 300_000;
 const BATCH_MS = 100;
-const SPEECH_AMPLITUDE = 0.2;
-const ROOM_AMPLITUDE = 0.001;
 const PROFILE = "C:\\Users\\casey";
-/** Longer than the listener's pause, so the phrase ends inside the call. */
-const LEAD_SILENCE_MS = 300;
-const SPEECH_MS = 700;
-const TRAIL_SILENCE_MS = 1100;
 /** How long saying a phrase takes on the fake clock. */
-/** What is left of the listener's pause once a phrase is out, so timed steps behave as they did. */
+const SPOKEN_MS = 2100;
+/** Time left after a phrase for quick steps to run. */
 const AFTER_MS = 400;
 /** Long enough for an open and its answer. */
 const OPEN_MS = 10_000;
-const SPOKEN_MS = LEAD_SILENCE_MS + SPEECH_MS + TRAIL_SILENCE_MS;
 const WINDOW_HWND = 100;
 
 /** Screen 1 is the primary display; screen 2 sits to its left. */
@@ -142,30 +136,6 @@ class FakeOverlay implements VoiceOverlayPort {
   pill(): string | null | undefined {
     return this.draws().at(-1)?.pill?.text;
   }
-  inits(): unknown[] {
-    return this.sent.filter(([c]) => c === "control:init").map(([, p]) => p);
-  }
-}
-
-function random(seed: number): () => number {
-  let a = seed;
-  return () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-const samplesFor = (ms: number) => Math.round((ms / MS_PER_SECOND) * SAMPLE_RATE);
-function silence(ms: number): Float32Array {
-  const next = random(1);
-  return Float32Array.from({ length: samplesFor(ms) }, () => (next() * 2 - 1) * ROOM_AMPLITUDE);
-}
-function burst(ms: number): Float32Array {
-  return silence(ms).map((n, i) => {
-    const t = i / SAMPLE_RATE;
-    return n + SPEECH_AMPLITUDE * (0.55 + 0.45 * Math.sin(2 * Math.PI * 4 * t)) * Math.sin(2 * Math.PI * 180 * t);
-  });
 }
 
 const settle = async () => {
@@ -321,20 +291,6 @@ function rig(options: RigOptions = {}) {
     await settle();
   }
 
-  /** PC path: the user says `text`: audio goes to the audio page, the fake recogniser answers with `text`. */
-  async function pcSay(text: string): Promise<void> {
-    transcripts.push(text);
-    const audio = [silence(LEAD_SILENCE_MS), burst(SPEECH_MS), silence(TRAIL_SILENCE_MS)];
-    for (const part of audio) {
-      const batch = samplesFor(BATCH_MS);
-      for (let at = 0; at < part.length; at += batch) {
-        overlays[0]!.emit("control:audio", part.slice(at, at + batch));
-        timers.advance(BATCH_MS);
-      }
-    }
-    await settle();
-  }
-
   /** Every text the phone was told, in order. */
   const told: string[] = [];
   const heard: string[] = [];
@@ -378,7 +334,7 @@ function rig(options: RigOptions = {}) {
 
   const logged = () => JSON.stringify(events);
   const written = () => procs.flatMap((p) => p.written);
-  return { agentCalls, controller, timers, events, told, heard, last, wait, pcStart, pcSay, overlays, procs, transcripts, changes, notices, opened, brainCalls, download, warmed, pointerCommands, logged, written, start, say, cancelledCue: () => cancelledCue, helped: () => helped };
+  return { agentCalls, controller, timers, events, told, heard, last, wait, pcStart, overlays, procs, transcripts, changes, notices, opened, brainCalls, download, warmed, pointerCommands, logged, written, start, say, cancelledCue: () => cancelledCue, helped: () => helped };
 }
 
 const AUDIO = new Float32Array(SAMPLE_RATE);
@@ -405,9 +361,7 @@ describe("turning on and off", () => {
     expect(r.controller.on).toBe(true);
     expect(r.changes).toEqual([true]);
     expect(r.overlays.map((o) => [o.screen.number, o.role])).toEqual([[1, "audio"], [2, "draw"]]);
-    expect(r.overlays[0]!.inits()).toEqual([{ mic: true }]);
-    expect(r.overlays[1]!.inits()).toEqual([{ mic: false }]);
-    expect(r.overlays[0]!.draws().at(-1)).toMatchObject({ banner: "1", pill: { text: "Listening · say help", tone: "idle" } });
+    expect(r.overlays[0]!.draws().at(-1)).toMatchObject({ banner: "1", pill: { text: "Phone commands · PC mic off", tone: "idle" } });
     expect(r.overlays[1]!.draws().at(-1)).toMatchObject({ banner: "2", pill: null });
     r.timers.advance(2000);
     expect(r.overlays[0]!.draws().at(-1)!.banner).toBeNull();
@@ -415,7 +369,7 @@ describe("turning on and off", () => {
     expect(r.events.map((e) => e.event)).toContain("control_on");
   });
 
-  it("turning it off stops everything: helper, listener, and unloads the AI", async () => {
+  it("turning it off stops everything: helper, and unloads the AI", async () => {
     const r = rig({ brain: { status: { ok: true, model: "qwen3:8b" } } });
     await r.start();
     expect(r.brainCalls.warm).toBe(1);
@@ -474,7 +428,7 @@ describe("turning on and off", () => {
     expect(r.events).toContainEqual({ level: "info", event: "control_off", data: { reason: "idle" } });
   });
 
-  it("turns off with a notice when a page fails, the helper dies or the microphone fails", async () => {
+  it("turns off with a notice when a page fails or the helper dies", async () => {
     const page = rig();
     await page.start();
     page.overlays[1]!.onFailed("render process gone");
@@ -486,17 +440,11 @@ describe("turning on and off", () => {
     helper.procs[0]!.exit(1);
     expect(helper.controller.on).toBe(false);
     expect(helper.notices).toEqual(["The control helper stopped."]);
-
-    const mic = rig();
-    await mic.start();
-    mic.overlays[0]!.emit("control:error", { stage: "mic", error: "Permission denied" });
-    expect(mic.controller.on).toBe(false);
-    expect(mic.notices).toEqual(["Couldn't start the microphone."]);
   });
 });
 
 describe("the speech model", () => {
-  it("starts loading as the microphone opens, so the first command does not wait for it", async () => {
+  it("starts loading as voice control comes up, so the first command does not wait for it", async () => {
     const r = rig();
     await r.start();
     expect(r.warmed.n).toBe(1);
@@ -754,24 +702,6 @@ describe("the AI planner", () => {
     await settle();
   });
 
-  it("a plan made stale by a later grammar command still ends the AI's turn, so idle turns the mode off", async () => {
-    let release: (v: unknown) => void = () => {};
-    const r = rig({ brain: { status: { ok: true, model: "qwen3:8b" }, answer: null } });
-    const brain = (r.controller as unknown as { deps: VoiceControllerDeps }).deps.brain!;
-    brain.ask = () => new Promise((resolve) => (release = resolve));
-    await r.pcStart();
-    await r.pcSay(PHRASE); // A: goes to the AI
-    await r.pcSay("help"); // B: a grammar command while A is still thinking
-    release({ steps: [{ op: "window", action: "close" }] }); // A comes back, stale
-    await settle();
-    r.timers.advance(PLAN_PREVIEW_MS + 50);
-    await settle();
-    expect(r.written().filter((l) => / winop /.test(l))).toEqual([]);
-    r.timers.advance(IDLE_MS + 2000);
-    expect(r.controller.on).toBe(false);
-    expect(r.events).toContainEqual({ level: "info", event: "control_off", data: { reason: "idle" } });
-  });
-
   it("a bare 'stop' cancels a phrase that is still asking which screen is 'the other one'", async () => {
     const r = rig({ wakeWord: "jev" });
     await r.start();
@@ -791,19 +721,6 @@ describe("the AI planner", () => {
     expect(r.written().some((l) => / movewin /.test(l))).toBe(false);
   });
 
-  it("a phrase ignored for lacking the wake word neither drops the plan nor strands the AI's turn", async () => {
-    let release: (v: unknown) => void = () => {};
-    const r = rig({ brain: { status: { ok: true, model: "qwen3:8b" }, answer: null }, wakeWord: "jev" });
-    const brain = (r.controller as unknown as { deps: VoiceControllerDeps }).deps.brain!;
-    brain.ask = () => new Promise((resolve) => (release = resolve));
-    await r.pcStart();
-    await r.pcSay(`jev ${PHRASE}`);
-    await r.pcSay("something on the television");
-    release({ steps: [] });
-    await settle();
-    r.timers.advance(IDLE_MS + 2000);
-    expect(r.controller.on).toBe(false);
-  });
 });
 
 describe("the PC agent (setting on)", () => {
@@ -1342,19 +1259,8 @@ describe("drawing", () => {
   it("keeps the pill within the page's limit even for a long phrase", async () => {
     const r = rig();
     await r.pcStart();
-    await r.pcSay(`type ${"word ".repeat(80)}`);
+    await inject(r, `type ${"word ".repeat(80)}`);
     for (const d of r.overlays[0]!.draws()) expect((d.pill?.text.length ?? 0) <= 200).toBe(true);
-  });
-});
-
-describe("a bad page message", () => {
-  it("is dropped and logged without text", async () => {
-    const r = rig();
-    await r.pcStart();
-    r.overlays[0]!.emit("control:audio", "not audio");
-    r.overlays[0]!.emit("control:error", { stage: "camera", error: "x" });
-    expect(r.controller.on).toBe(true);
-    expect(r.events.filter((e) => e.event === "control_message_invalid")).toHaveLength(2);
   });
 });
 
@@ -1947,7 +1853,7 @@ describe("inject: a command that arrives as audio from outside (the OpenNotch br
     }
   });
 
-  it("is not taken when the launcher bar is showing, or the wake word is missing (the microphone's own rules)", async () => {
+  it("is not taken when the launcher bar is showing, or the wake word is missing", async () => {
     const barred = rig({ barVisible: () => true });
     expect(await inject(barred, "open chrome")).toMatchObject({ ok: false, replies: ["That wasn't taken as a command."] });
     expect(barred.opened).toEqual([]);
@@ -1958,47 +1864,12 @@ describe("inject: a command that arrives as audio from outside (the OpenNotch br
     expect(woken.opened).toEqual(["chrome"]);
   });
 
-  it("turns voice control on with the PC microphone OFF: only the phone's words count (Andrei: the PC mic heard the room)", async () => {
+  it("a phone command turns voice control on, and the screens say the PC microphone is off", async () => {
     const r = rig();
     const res = await inject(r, "open chrome", 30_000, true);
     expect(res.ok).toBe(true);
     expect(r.controller.on).toBe(true);
-    const mics = (): unknown[] => r.overlays.flatMap((o) => o.inits()).map((i) => (i as { mic: boolean }).mic);
-    expect(mics().length).toBeGreaterThan(0);
-    expect(mics().every((m) => m === false)).toBe(true);
-    // A second phone command doesn't open it either.
-    await inject(r, "open spotify");
-    expect(mics().every((m) => m === false)).toBe(true);
-    r.timers.advance(10_000); // the reply goes; the idle pill says the PC mic is off
+    r.timers.advance(10_000); // the reply goes; the idle pill is left
     expect(r.overlays[0]!.pill()).toBe("Phone commands · PC mic off");
-  });
-
-  it("keeps the microphone as it was when voice control was already on at the PC", async () => {
-    const r = rig();
-    await r.pcStart();
-    await inject(r, "open chrome");
-    expect(r.overlays[0]!.inits()).toEqual([{ mic: true }]);
-  });
-
-  it("the voice shortcut after a phone command turns the PC microphone on (it doesn't turn voice control off)", async () => {
-    const r = rig();
-    await inject(r, "open chrome", 30_000, true);
-    expect(r.overlays[0]!.inits()).toEqual([{ mic: false }]);
-    r.controller.toggle();
-    await settle();
-    expect(r.controller.on).toBe(true);
-    expect(r.overlays[0]!.inits().at(-1)).toEqual({ mic: true });
-    r.controller.toggle(); // and the next press turns it off, as always
-    await settle();
-    expect(r.controller.on).toBe(false);
-  });
-
-  it("leaves the microphone path as it was: a spoken phrase after an injected one is handled the same", async () => {
-    const r = rig();
-    await r.pcStart();
-    await inject(r, "open chrome");
-    await r.pcSay("open spotify");
-    expect(r.opened).toEqual(["chrome", "spotify"]);
-    expect(r.overlays[0]!.draws().some((d) => d.pill?.text === "“open spotify”")).toBe(true); // the mic path still shows its echo
   });
 });
