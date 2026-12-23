@@ -71,10 +71,17 @@ export function offeredTools(say: string, all: readonly string[]): string[] {
   return route === null ? all.filter((name) => !ROUTED_ONLY_TOOLS.includes(name)) : all.filter((name) => name === "answer" || route.includes(name));
 }
 
+/** A change to a screenshot that exists ("move this screenshot"), with no word asking for a new one. */
+const CHANGES_A_FILE = /\b(move|rename|delete|remove|trash|recycle|get rid of)\b/;
+const TAKES_A_PICTURE = /\b(take|capture|grab|snap)\b|\b(save|make|get) (me )?(a |another )(new )?screen ?shot|\bnew screen ?shot|^(please )?screen ?shot\b/;
+
 /** The tools to offer for this request (answer is added by the loop), or null for all of them. */
 export function routeTools(say: string): string[] | null {
   const text = lowered(say);
-  const groups = WORDS.filter(([, re]) => re.test(text)).map(([g]) => g);
+  // Offered beside the file tools, save_screenshot was picked for "move this screenshot" (video run 2026-12-22).
+  const existing = CHANGES_A_FILE.test(text) && !TAKES_A_PICTURE.test(text);
+  const heard = WORDS.filter(([, re]) => re.test(text)).map(([g]) => g);
+  const groups = existing && heard.includes("screenshot") ? [...heard.filter((g) => g !== "screenshot"), "files" as const] : heard;
   if (groups.length === 0) return null;
   return [...new Set(groups.flatMap((g) => TOOL_GROUPS[g]))];
 }

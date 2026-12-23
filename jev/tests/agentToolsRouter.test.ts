@@ -139,3 +139,19 @@ describe("isFileRequest: with the agent on, file requests skip the planner (real
     expect(diverted).toEqual(["delete all my files"]);
   });
 });
+
+// Video run 2026-12-22: "Move this screenshot to my Desktop" was offered save_screenshot and the model took a new one.
+describe("routeTools: a screenshot that already exists is a file, not a new picture", () => {
+  it("offers the file tools and not save_screenshot for moving, renaming or deleting one", () => {
+    for (const say of ["Move this screenshot to my Desktop.", "rename that screen shot", "delete my last screenshot", "get rid of the screenshots on my desktop", "move that screenshot into a new folder"]) {
+      has(say, "find_files", "move_file");
+      lacks(say, "save_screenshot");
+    }
+  });
+
+  it("still offers save_screenshot when a new one is asked for", () => {
+    for (const say of ["take a screenshot", "screenshot this", "take a screenshot and move it to my desktop", "capture my screen", "save a screen shot and rename it homework", "grab a screenshot and delete the old one", "take a screenshot and put it in a new folder"]) {
+      has(say, "save_screenshot");
+    }
+  });
+});
