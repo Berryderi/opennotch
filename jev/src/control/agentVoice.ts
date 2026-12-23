@@ -61,12 +61,16 @@ export interface VoiceAgentDeps {
   brain: AgentBrain;
   /** The tool runners for one voice session, on its control helper. */
   slots(helper: ControlHelper, executor: Executor): AgentSlots;
+  /** Whether read_file asks before reading this path (secretNames.ts readAsks). */
+  readAsks(path: string): boolean | Promise<boolean>;
 }
 
 export interface AgentDriverPorts {
   brain: AgentBrain;
   /** The runners, and the act runner's start-of-request call (newRequest clears its window pin). */
   slots: AgentSlots;
+  /** Whether read_file asks before reading this path. A throw asks. */
+  readAsks(path: string): boolean | Promise<boolean>;
   helper: Pick<ControlHelperPort, "windows" | "pointer">;
   screens(): ScreenInfo[];
   /** The session executor's running total of time spent on its questions (loop.ts, AgentPorts.askedMs). */
@@ -413,10 +417,13 @@ export class AgentDriver {
   }
 
   /**
-   * The loop's callNeedsConfirm: would this read or undoable call send something, from the window in front right now?
-   * A failed window read counts as yes (the loop also takes a throw as yes).
+   * The loop's callNeedsConfirm: does read_file ask before this file, or would this read or undoable call send
+   * something from the window in front right now? A failed window read counts as yes (the loop also takes a throw as
+   * yes).
    */
   private async isSend(req: Request, call: ToolCall, say: string, earlier: readonly ToolCall[]): Promise<boolean> {
+    // Not a send: req.send stays unset, so the question is the plain "Read <path>" and no window is named.
+    if (call.name === "read_file") return this.ports.readAsks(String(call.args.path ?? ""));
     let front: FrontWindow | null;
     let window: { hwnd: number; title: string } | null;
     try {

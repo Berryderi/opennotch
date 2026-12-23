@@ -50,6 +50,7 @@ describe.skipIf(!process.env.JEV_OLLAMA)(`voice path with the agent on, real loc
           const driver = new AgentDriver({
             brain: agentBrain,
             slots: { read: readSlot(async (name): Promise<ToolResult> => (ran.push(name), { ok: true, text: FAKE_FACTS[name] ?? "Nothing found." })) },
+            readAsks: () => false,
             helper: {
               windows: async () => [{ hwnd: 1, pid: 1, process: "Code", title: "main.ts - jev-launcher", rect: { x: 0, y: 0, w: 1900, h: 1000 }, minimized: false, maximized: true, elevated: false, foreground: true }],
               pointer: async () => ({ x: 5, y: 5 }),
