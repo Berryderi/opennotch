@@ -21,7 +21,6 @@ npm packages. The licence is what each package declares in its own `package.json
 | [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 1.13.8 (`sherpa-onnx-node`) | speech to text and text to speech, on the PC | Apache-2.0 for sherpa-onnx itself. Its prebuilt native binaries may contain other third-party components with their own licences. What the Windows binaries contain, and what redistributing them requires, has not been checked |
 | [node-llama-cpp](https://github.com/withcatai/node-llama-cpp) 3.22.4 | runs the small matching model | MIT |
 | [Anthropic TypeScript SDK](https://github.com/anthropics/anthropic-sdk-typescript) 1.14.0 | the optional Claude model | Apache-2.0 |
-| [node-qrcode](https://github.com/soldair/node-qrcode) 1.5.4 | QR codes | MIT |
 
 Development tools include TypeScript (Apache-2.0), ESLint, esbuild and Vitest (MIT). The full dependency tree is in `package-lock.json`.
 

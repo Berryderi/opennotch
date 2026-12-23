@@ -1,7 +1,4 @@
 /* Desk phone page: mobile-first, full-screen. Warm light palette (issue #79), scoped to .desk: globals.css is untouched. */
-body:has(.desk) .brainbar,
-body:has(.desk) .captions,
-body:has(.desk) .voiceos-toasts { display: none; }
 body:has(.desk) { background: #f3f0e8; color-scheme: light; overscroll-behavior: none; overflow-x: hidden; }
 
 /* ---- #79 stage 1: scoped theme. The shared token names are re-pointed inside .desk only, so every rule below picks them up. ---- */

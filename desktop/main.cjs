@@ -334,8 +334,8 @@ if (!app.requestSingleInstanceLock()) {
   app.on("second-instance", showWindow);
   app.whenReady().then(async () => {
     log("app_start", { version: app.getVersion(), electron: process.versions.electron, userDataMove });
-    // The PC page in jev mode only captures screens: video capture for our page only, never the microphone (phone only:
-    // the PC mic stays off even if a page asked for it, e.g. the VoiceOS audio mode opened in this window).
+    // The PC page only captures screens: video capture for our page only, never the microphone (phone only:
+    // the PC mic stays off even if a page asked for it).
     // Electron's desktop capture (chromeMediaSource "desktop") asks with an empty list: anything but audio is fine.
     const videoOnly = (types) => Array.isArray(types) && types.every((t) => t === "video");
     session.defaultSession.setPermissionRequestHandler((wc, permission, done, details) => {

@@ -15,7 +15,7 @@
 .desk-code { font-family: var(--font-display); font-size: clamp(3.5rem, 2rem + 4vw, 6.5rem); font-weight: 700; line-height: 1; letter-spacing: 0.04em; font-variant-numeric: tabular-nums; color: var(--color-accent-strong); }
 .desk-link { font-family: var(--font-mono); font-size: var(--text-xl); font-weight: 600; overflow-wrap: anywhere; color: var(--color-text); }
 .desk-field { display: flex; flex-direction: column; gap: var(--space-1); width: 100%; }
-.desk-field input, .desk-field select { min-height: var(--touch-target); padding: 0 var(--space-3); font: inherit; color: var(--color-text); background: var(--color-surface); border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm); width: 100%; }
+.desk-field input { min-height: var(--touch-target); padding: 0 var(--space-3); font: inherit; color: var(--color-text); background: var(--color-surface); border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm); width: 100%; }
 
 .desk-share { display: grid; gap: var(--space-4); grid-template-columns: 1fr; }
 @media (min-width: 900px) { .desk-share { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); align-items: start; } }
@@ -30,22 +30,6 @@
 .desk-dots li { display: flex; align-items: center; gap: var(--space-3); font-weight: 600; }
 .desk-dot { width: 14px; height: 14px; flex-shrink: 0; border-radius: 50%; background: var(--color-text-muted); }
 .desk-dots li[data-on="true"] .desk-dot { background: var(--color-live); }
-
-.desk-clips { list-style: none; display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-3); }
-.desk-clips li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space-3); align-items: baseline; padding: var(--space-2) var(--space-3); background: var(--color-surface-raised); border-left: 4px solid var(--color-border-strong); border-radius: var(--radius-sm); }
-.desk-clips li[data-state="played"] { border-left-color: var(--color-live); }
-.desk-clips li[data-state="error"] { border-left-color: var(--color-danger); }
-.desk-clips__state { font-weight: 600; white-space: nowrap; }
-.desk-clips li[data-state="played"] .desk-clips__state { color: var(--color-live); }
-.desk-clips li[data-state="error"] .desk-clips__state { color: var(--color-danger); }
-
-/* VoiceOS reply back to the phone */
-.desk-reply { padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); background: var(--color-surface-raised); border-left: 4px solid var(--color-accent); font-weight: 600; }
-.desk-reply[data-state="recording"] { border-left-color: var(--color-danger); }
-.desk-reply[data-state="sending"] { border-left-color: var(--color-warn); }
-.desk-reply[data-state="sent"] { border-left-color: var(--color-live); color: var(--color-live); }
-.desk-reply[data-state="silent"] { border-left-color: var(--color-border-strong); color: var(--color-text-muted); }
-.desk-reply[data-state="error"] { border-left-color: var(--color-danger); color: var(--color-danger); }
 
 /* ==== OpenNotch host polish (#79 stage 5): same warm, light palette as the phone page.
    Scoped to this route only (body:has(.desk-host)); shared tokens in globals.css are untouched. ==== */
@@ -72,7 +56,6 @@ body:has(.desk-host) {
 .desk-host .desk-preview { background: #EAE7DF; border-radius: 12px; box-shadow: 0 1px 2px rgba(48,47,43,.06), 0 8px 24px rgba(48,47,43,.08); }
 .desk-host .desk-preview[data-on="true"] { border: 1px solid var(--color-border); }
 .desk-host .desk-dot { width: 12px; height: 12px; }
-.desk-host .desk-clips li, .desk-host .desk-reply { border-radius: 10px; border: 1px solid var(--color-border); border-left-width: 3px; background: var(--color-surface); }
 
 /* ==== Host revamp: a 10-second setup. One Start button, then the code huge; the rest folds into Details.
    Same palette tokens as above (scoped to this route); no new colours. ==== */
