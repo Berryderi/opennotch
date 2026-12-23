@@ -7,6 +7,7 @@ import { isKeyChord, type Step } from "../control/steps";
 import { typedPlaceholder, typedTextFromUtterance } from "../control/text";
 import type { Logger } from "../log";
 import { AGENT_RESULT_CHARS, fitHistory, historyBudget } from "./budget";
+import { unusableTo } from "./compose";
 import { capText, checkArgs, type ToolImage, type ToolRunner } from "./readTools";
 import { refusalFor } from "./refuse";
 import { CLAUDE_WORDS } from "./router";
@@ -76,7 +77,7 @@ export interface AgentStep {
 }
 
 /** refused: the request was one the agent never takes on (refuse.ts); the model was not asked. */
-export type AgentOutcome = "answered" | "refused" | "limit_calls" | "limit_time" | "stopped" | "brain_failed";
+export type AgentOutcome = "answered" | "refused" | "limit_calls" | "limit_time" | "stopped" | "brain_failed" | "repeated_failure";
 export interface AgentResult {
   outcome: AgentOutcome;
   answer?: string;
@@ -124,6 +125,10 @@ function ruleBroken(c: ToolCall, say: string, ran: readonly AgentStep[]): string
   }
   if (c.name === "type_text" && typedPlaceholder(String(c.args.text))) {
     return `"${String(c.args.text)}" stands for text the owner did not say: answer asking for the exact words to type.`;
+  }
+  if (c.name === "compose_email") {
+    const unusable = unusableTo(c.args.to, say);
+    if (unusable !== null) return unusable;
   }
   // A reminder shows later as the launcher's own note (more-tools item 10): text from a page or a file must not get to
   // speak with the launcher's voice ("call this number, your PC is infected").
@@ -302,6 +307,15 @@ export async function runAgent(
     messages.push({ role: "tool", name, content: capText(content, AGENT_RESULT_CHARS), ...(image ? { image } : {}) });
   };
 
+  /** The last step when it failed (tool, arguments and error), to end a call the model only repeats. */
+  let failed: string | null = null;
+  const failedAgain = (call: ToolCall, error: string): boolean => {
+    const key = JSON.stringify([call.name, call.args, error]);
+    const again = key === failed;
+    failed = key;
+    return again;
+  };
+
   for (;;) {
     if (signal?.aborted) return finish("stopped");
     if (steps.length >= limits.maxCalls) return finish("limit_calls");
@@ -331,6 +345,7 @@ export async function runAgent(
       steps.push({ call: turn.call, status: "invalid", brainMs });
       log.info("agent_step", { tool: spec ? turn.call.name : "unknown", status: "invalid", ms: brainMs });
       tell(turn.call.name, `error: ${checked.reason}`);
+      if (failedAgain(turn.call, checked.reason)) return finish("repeated_failure");
       continue;
     }
     // From here on only the checked arguments exist: they are what is confirmed and what runs.
@@ -350,6 +365,7 @@ export async function runAgent(
         log.info("agent_step", { tool: c.name, status: "declined", ms: brainMs });
         const why = yes.kind === "done" ? refusedReason(yes.value) : null;
         tell(c.name, why !== null ? `error: ${why}` : "error: the owner said no to this. Do not try it again.");
+        failed = null;
         continue;
       }
     }
@@ -372,5 +388,7 @@ export async function runAgent(
     steps.push({ call: c, status, brainMs });
     log.info("agent_step", { tool: c.name, status, ms: brainMs });
     tell(c.name, shown, image);
+    if (status !== "failed") failed = null;
+    else if (failedAgain(c, shown)) return finish("repeated_failure");
   }
 }
