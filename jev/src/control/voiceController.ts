@@ -637,6 +637,7 @@ export class VoiceController {
       brain: agent.brain,
       // The session's own executor: the agent's steps and the spoken ones share its confirm and its stop.
       slots: agent.slots(s.helper, s.executor),
+      readAsks: (path) => agent.readAsks(path),
       helper: s.helper,
       screens: () => s.screens,
       askedMs: () => s.executor.askedMs,

@@ -51,6 +51,7 @@ import { AgentWrites } from "./control/agentWrites";
 import { AgentTimers, timerDueText } from "./core/agent/timers";
 import { appSlots } from "./control/agentRunner";
 import type { VoiceAgentDeps } from "./control/agentVoice";
+import { readNeedsConfirm } from "./core/agent/secretNames";
 import { Bridge, BRIDGE_FILE } from "./control/bridge";
 import { Notices } from "./control/notices";
 import { scrubError, scrubReply } from "./core/screen/scrub";
@@ -323,6 +324,7 @@ export async function startJevEngine(options: EngineOptions): Promise<JevEngine>
     if (!config.voiceAi || !config.voiceAgent) return null;
     return {
       brain: agentBrainSwitch,
+      readAsks: (path) => readNeedsConfirm(path, userFolders()),
       slots: (helper, executor) =>
         appSlots({
           read: agentReadTools({ helper, apps: async () => (await index.current()).catalog.entries, screens: currentScreens, log }),

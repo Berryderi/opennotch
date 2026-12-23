@@ -218,14 +218,15 @@ function errorKind(err: unknown): string {
 async function readFile(filePath: string): Promise<string> {
   const kind = readKind(filePath);
   if (!kind.ok) throw new Refusal(kind.reason);
-  const stat = await lstat(filePath).catch(() => null);
+  // Big integers: a file's number (ino) does not fit a double exactly, and it is compared again once open.
+  const stat = await lstat(filePath, { bigint: true }).catch(() => null);
   if (!stat) throw new Refusal("No such file. find_files gives full paths.");
   if (stat.isSymbolicLink()) throw new Refusal("That is a link: links are not followed.");
   if (!stat.isFile()) throw new Refusal("That is a folder, not a file.");
-  if (stat.size > MAX_READ_BYTES) throw new Refusal("The file is over 2 MB: too big to read.");
+  if (stat.size > BigInt(MAX_READ_BYTES)) throw new Refusal("The file is over 2 MB: too big to read.");
   const real = await realpath(filePath).catch(() => null);
   if (!real || real.toLowerCase() !== filePath.toLowerCase()) throw new Refusal("The path goes through a link or junction: it is not followed.");
-  const bytes = await readAtMost(filePath, MAX_READ_BYTES);
+  const bytes = await readAtMost(filePath, MAX_READ_BYTES, stat.ino);
   if (!bytes) throw new Refusal("The file is over 2 MB: too big to read.");
   let text: string | null;
   if (kind.kind === "text") {
@@ -242,10 +243,16 @@ async function readFile(filePath: string): Promise<string> {
   return `${fileLabel(filePath)}, ${size}:\n${text}`;
 }
 
-/** The whole file, or null when it holds more than `max` bytes. */
-async function readAtMost(filePath: string, max: number): Promise<Buffer | null> {
+/**
+ * The whole file, or null when it holds more than `max` bytes. `ino`: the file the checks above looked at; a link or
+ * another file put at the path since then is refused, so what is read is what the owner was asked about.
+ */
+async function readAtMost(filePath: string, max: number, ino: bigint): Promise<Buffer | null> {
   const handle = await open(filePath, "r");
   try {
+    const opened = await handle.stat({ bigint: true });
+    // 0: the drive has no file numbers, so there is nothing to compare.
+    if (ino !== 0n && opened.ino !== 0n && opened.ino !== ino) throw new Refusal("The file changed while it was being opened: nothing was read.");
     const buf = Buffer.alloc(max + 1);
     let filled = 0;
     while (filled < buf.length) {
