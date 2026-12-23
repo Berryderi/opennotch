@@ -49,6 +49,7 @@ function driverWith(turns: (BrainTurn | Error)[], note: () => string | null) {
       takeNote: note,
     },
     slots: { read: readSlot(async () => ({ ok: true, text: "x" })) },
+    readAsks: () => false,
     helper: { windows: async () => [], pointer: async () => ({ x: 1, y: 1 }) },
     screens: () => SCREENS,
     every: () => () => {},
