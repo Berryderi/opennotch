@@ -7,6 +7,7 @@ import { isKeyChord, type Step } from "../control/steps";
 import { typedPlaceholder, typedTextFromUtterance } from "../control/text";
 import type { Logger } from "../log";
 import { AGENT_RESULT_CHARS, fitHistory, historyBudget } from "./budget";
+import { unusableTo } from "./compose";
 import { capText, checkArgs, type ToolImage, type ToolRunner } from "./readTools";
 import { refusalFor } from "./refuse";
 import { CLAUDE_WORDS } from "./router";
@@ -124,6 +125,10 @@ function ruleBroken(c: ToolCall, say: string, ran: readonly AgentStep[]): string
   }
   if (c.name === "type_text" && typedPlaceholder(String(c.args.text))) {
     return `"${String(c.args.text)}" stands for text the owner did not say: answer asking for the exact words to type.`;
+  }
+  if (c.name === "compose_email") {
+    const unusable = unusableTo(c.args.to, say);
+    if (unusable !== null) return unusable;
   }
   // A reminder shows later as the launcher's own note (more-tools item 10): text from a page or a file must not get to
   // speak with the launcher's voice ("call this number, your PC is infected").

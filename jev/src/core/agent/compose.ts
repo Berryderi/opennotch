@@ -64,6 +64,20 @@ export function addressesNotSaid(list: readonly string[], say: string): string[]
   return list.filter((a) => !said.has(a.trim().toLowerCase()));
 }
 
+/** Domains kept for examples (RFC 2606): an address there that the owner did not say was made up by the model. */
+const EXAMPLE_ADDRESS = /[@.](example\.(com|org|net)|example|test|invalid)$/i;
+
+/**
+ * Why compose_email's `to` can't be used at all, so the model hears it before the owner is asked anything: not an
+ * address ("Sam"), or a made-up example one. Null when it can; any other address he did not say asks (sends.ts).
+ */
+export function unusableTo(raw: unknown, say: string): string | null {
+  const to = recipients(raw);
+  if (!to.ok) return `compose_email ${to.reason}`;
+  if (!addressesNotSaid(to.list, say).some((a) => EXAMPLE_ADDRESS.test(a))) return null;
+  return "compose_email to: the owner did not say that address and it is only an example one: leave to out so the owner fills it in.";
+}
+
 export type DraftVia = "gmail" | "mail_app";
 
 export interface EmailDraft {
