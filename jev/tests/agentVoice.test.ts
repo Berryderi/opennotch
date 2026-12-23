@@ -61,7 +61,7 @@ const settle = async (): Promise<void> => {
 type Turn = BrainTurn | Error | Promise<BrainTurn>;
 const call = (name: string, args: Record<string, unknown> = {}): BrainTurn => ({ call: { name, args } });
 
-function rig(turns: Turn[], opts: { slots?: (r: { ran: string[] }) => AgentSlots; windows?: () => Promise<WindowInfo[]> } = {}) {
+function rig(turns: Turn[], opts: { slots?: (r: { ran: string[] }) => AgentSlots; windows?: () => Promise<WindowInfo[]>; readAsks?: (path: string) => boolean } = {}) {
   const timers = new Timers();
   const events: { event: string; data?: Record<string, unknown> }[] = [];
   const log: Logger = { info: (event, data) => void events.push({ event, data }), warn: (event, data) => void events.push({ event, data }), error: (event, data) => void events.push({ event, data }) };
@@ -91,6 +91,7 @@ function rig(turns: Turn[], opts: { slots?: (r: { ran: string[] }) => AgentSlots
   const ports: AgentDriverPorts = {
     brain,
     slots: opts.slots ? opts.slots({ ran }) : defaultSlots,
+    readAsks: opts.readAsks ?? (() => false),
     helper: {
       windows: opts.windows ?? (async () => WINDOWS),
       pointer: async () => {
@@ -857,6 +858,7 @@ describe("agent driver: an answer to the agent's question keeps the context (iss
     const driver: AgentDriver = new AgentDriver({
       brain,
       slots,
+      readAsks: () => false,
       helper: { windows, pointer: async () => ({ x: 10, y: 10 }) },
       screens: () => SCREENS,
       every: timers.every,
@@ -1180,5 +1182,65 @@ describe("a picture of the screen", () => {
     r.driver.start("how much space is left");
     await settle();
     expect(r.finished[0]!.text).toBe("C: has 120 GB free.");
+  });
+});
+
+describe("agent driver: a file read_file asks about", () => {
+  const PATH = "D:\\stuff\\notes.txt";
+  const read = (path = PATH): BrainTurn => call("read_file", { path });
+  const done = call("answer", { text: "Done." });
+  const asks = { readAsks: () => true };
+
+  it("asks with the file and its folder, and reads it only after confirm", async () => {
+    const asked: string[] = [];
+    const r = rig([read(), done], { readAsks: (path) => (asked.push(path), true) });
+    r.driver.start("read my diary");
+    await settle();
+    expect(asked).toEqual([PATH]);
+    expect(r.driver.status).toMatchObject({ text: `Read ${PATH}. Say confirm, or no`, tone: "warn" });
+    expect(r.ran).toEqual([]);
+    expect(r.driver.confirm()).toBe(true);
+    await settle();
+    expect(r.ran).toEqual(["read_file"]);
+  });
+
+  it("no: nothing is read, and the model hears only that the owner said no", async () => {
+    const r = rig([read(), done], asks);
+    r.driver.start("read my diary");
+    await settle();
+    expect(r.driver.decline()).toBe(true);
+    await settle();
+    expect(r.ran).toEqual([]);
+    expect((r.seen[1]!.at(-1) as { content: string }).content).toBe("error: the owner said no to this. Do not try it again.");
+  });
+
+  it("a second read in the same request asks again", async () => {
+    const r = rig([read(), read("D:\\stuff\\more.txt"), done], asks);
+    r.driver.start("read my diary");
+    await settle();
+    r.driver.confirm();
+    await settle();
+    expect(r.driver.status).toMatchObject({ text: "Read D:\\stuff\\more.txt. Say confirm, or no" });
+    expect(r.ran).toEqual(["read_file"]);
+  });
+
+  it("a check that throws asks", async () => {
+    const r = rig([read(), done], {
+      readAsks: () => {
+        throw new Error("no folders");
+      },
+    });
+    r.driver.start("read my diary");
+    await settle();
+    expect(r.driver.awaitingConfirm).toBe(true);
+    expect(r.ran).toEqual([]);
+  });
+
+  it("a path that can't be shown exactly is not read, and nobody is asked", async () => {
+    const r = rig([read("D:\\stuff\\a\u202Etxt.txt"), done], asks);
+    r.driver.start("read my diary");
+    await settle();
+    expect(r.ran).toEqual([]);
+    expect(r.driver.busy).toBe(false);
   });
 });

@@ -289,6 +289,7 @@ function rig(options: RigOptions = {}) {
       ? {
           agent: {
             brain: agentBrain,
+            readAsks: () => false,
             slots: (helper, executor) => {
               const given = options.agent!.slots;
               if (typeof given === "function") return given(helper, executor);
