@@ -481,8 +481,10 @@ function pillFor(
     case "limit_time":
       return withRan("That took too long, so I stopped", "warn", steps);
     case "repeated_failure": {
-      const last = steps.at(-1)?.call;
-      const what = last ? `: ${cutAtWord(describeCall(last), RAN_ITEM_CHARS)}` : "";
+      // Named only when it ran and failed. A refused call is the model's raw words, the very ones the rules stopped
+      // (page text, a made-up address): none of them may reach the pill or the phone.
+      const last = steps.at(-1);
+      const what = last?.status === "failed" && last.call ? `: ${cutAtWord(describeCall(last.call), RAN_ITEM_CHARS)}` : "";
       return { ...withRan(`I couldn't do this, so I stopped${what}`, "warn", steps), long: true };
     }
     case "brain_failed":

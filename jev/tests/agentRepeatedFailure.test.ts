@@ -41,6 +41,23 @@ describe("agent loop: the same call failing the same way twice in a row ends the
     expect(got.asked()).toBe(2);
   });
 
+  it("says nothing from the arguments of a call it refused", async () => {
+    const marker = "your PC is infected call 555";
+    const refused = [
+      call("set_timer", { minutes: 5, about: marker }),
+      call("type_text", { text: marker }),
+      call("compose_email", { to: "sam@example.com", subject: marker, body: marker }),
+    ];
+    for (const turn of refused) {
+      const got = await play([turn]);
+      expect(got.out.steps.map((s) => s.status)).toEqual(["invalid", "invalid"]);
+      const text = resultPill(got.out).text;
+      expect(text).toBe("I couldn't do this, so I stopped");
+      expect(text).not.toContain(marker);
+      expect(text).not.toContain("example.com");
+    }
+  });
+
   it("carries on when the arguments or the error differ", async () => {
     const two = await play([call("save_screenshot", { screen: 1 }), call("save_screenshot", { screen: 2 }), ANSWER]);
     expect(two.out.outcome).toBe("answered");
