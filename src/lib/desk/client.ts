@@ -1,4 +1,4 @@
-// Desk (VoiceOS from your phone): typed browser helpers for the /api/desk/* contract in
+// Desk (your PC from your phone): typed browser helpers for the /api/desk/* contract in
 // notes/briefs/desk-lock.md. The host page (/desk/host, on the PC) and the phone page (/desk) both import these.
 // Every call except createSession() needs the 6-digit pairing code, or PAIRED from a phone that paired once (its
 // HttpOnly cookie goes with the request; this file never sees it). A wrong code or a removed phone throws DeskError(401).
@@ -15,7 +15,7 @@ export type DeskAuth = string | Paired;
 export type DeskDevice = { id: string; name: string; pairedAt: number; lastSeenAt: number | null; online: boolean };
 
 export type DeskStatus = {
-  engine?: "mac" | "jev"; // who answers the clips: VoiceOS on the Mac (default) or jev on the PC
+  engine?: "mac" | "jev"; // who answers the clips: jev on the PC; "mac" is the server's default, which the PC page never asks for
   hostOnline: boolean; phoneOnline: boolean; fps: number;
   lastFrameAt: number | null; lastSayAt: number | null; lastPlayedAt: number | null; lastReplyAt: number | null; // epoch ms
   screens?: DeskScreen[]; // the computer's monitors, left to right (desktop app); missing or empty = one screen
@@ -35,7 +35,7 @@ export type DeskReply = DeskClip & { sayId: number | null; text?: string; card?:
 /** Why a paired phone got a 401: removed on the PC, unused for 90 days, or not paired at all. */
 export type DeskRefusal = "removed" | "expired" | "unknown";
 /** status 401 = wrong/expired code or a removed phone (go back to pairing; `reason` says which for a phone),
- *  403 = not from the Mac, 409 = too many phones, 410 = a new session started while an upload arrived, 413 = too big. */
+ *  403 = not from the PC itself, 409 = too many phones, 410 = a new session started while an upload arrived, 413 = too big. */
 export class DeskError extends Error {
   constructor(public status: number, message: string, public reason?: DeskRefusal) {
     super(message);
@@ -62,7 +62,7 @@ async function call(path: string, auth: DeskAuth | null, init: RequestInit = {})
   return res;
 }
 
-/** Mac only (the server refuses other hosts): starts a new session and returns its pairing code. */
+/** PC only (the server refuses other hosts): starts a new session and returns its pairing code. */
 export async function createSession(engine?: "jev"): Promise<{ code: string }> {
   return (await call(engine ? `/api/desk/session?engine=${engine}` : "/api/desk/session", null, { method: "POST" })).json();
 }
@@ -165,7 +165,7 @@ export async function fetchSpeech(auth: DeskAuth, id: number, signal?: AbortSign
   }
 }
 
-/** Host: the clip finished playing on the Mac (the phone then shows "Mac heard you"). */
+/** Host: the clip has been dealt with (the phone then says it is done). */
 export async function markPlayed(auth: DeskAuth, id: number): Promise<{ ok: true }> {
   return (await call("/api/desk/played", auth, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }) })).json();
 }
