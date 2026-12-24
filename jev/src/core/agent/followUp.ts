@@ -123,6 +123,11 @@ function listedChoices(step: FollowUpStep): Choice[] {
   return out;
 }
 
+/** The full paths a find_files or list_folder result returned; any other tool's text gives none. */
+export function listedPaths(step: { name: string; result: string }): string[] {
+  return step.name === "find_files" || step.name === "list_folder" ? listedChoices({ ...step, args: {} }).map((c) => c.value) : [];
+}
+
 /** A display name, at most (a choice is shown by its last part only). */
 const NAME_CHARS = 60;
 

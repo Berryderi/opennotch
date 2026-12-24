@@ -7,7 +7,7 @@
 // Logs: the tool's name, whether it worked and how long it took; never an argument or anything read.
 import { lstat, realpath } from "node:fs/promises";
 import { lstat as lstatOne, mkdir, readdir } from "node:fs/promises";
-import { folderName, folderWord, relativePathReason, userPath, USER_FOLDER_NAMES, type InsidePath, type UserFolderName, type UserFolders } from "../core/agent/actPaths";
+import { folderName, folderWord, relativePathReason, userPath, MAX_AGENT_PATH, USER_FOLDER_NAMES, type InsidePath, type UserFolderName, type UserFolders } from "../core/agent/actPaths";
 import { actDoneText, actStep, ACT_STEP_TOOLS, refusalForModel, type ActStepTool } from "../core/agent/actSteps";
 import { folderNameProblem, formatFolder, knownFolder, listTarget, type FolderItem } from "../core/agent/folders";
 import { commandOpenRefusal, inputRefusal } from "../core/agent/actWindows";
@@ -15,7 +15,8 @@ import { capText, checkArgs, type ToolResult, type ToolRunner } from "../core/ag
 import { toolByName } from "../core/agent/tools";
 import type { ToolCall } from "../core/agent/loop";
 import { putText, sendNeedsConfirm } from "../core/agent/sends";
-import { isFullPath } from "../core/control/files";
+import { isFullPath, openablePath } from "../core/control/files";
+import { listedPaths } from "../core/agent/followUp";
 import type { Executor } from "../core/control/executor";
 import type { ControlHelper, ControlHelperPort, ThemeFacts, ThemeMode, WindowInfo } from "../core/control/helper";
 import type { ScreenInfo } from "../core/control/screens";
@@ -34,6 +35,10 @@ export interface AgentActDeps {
   /** Where the user's Desktop, Documents, Downloads, Pictures, Music and Videos folders are (list_folder, make_folder). */
   folders: () => UserFolders;
   log: Logger;
+  /** For open by path: what is at a path, not following a link. */
+  pathKind?: (path: string) => Promise<"file" | "folder" | "link" | null>;
+  /** The path with every junction and link resolved, or null. */
+  realPath?: (path: string) => Promise<string | null>;
   /** For timings. */
   nowMs?: () => number;
 }
@@ -70,7 +75,16 @@ export interface ConfirmedWindow {
  * call after the owner said yes to a send (a key or click sends.ts flags): that call, and only it, may send to that
  * window, once.
  */
-export type AgentActRunner = ToolRunner & { newRequest(): void; confirmedWindow(call: ToolCall, win: ConfirmedWindow): void };
+export type AgentActRunner = ToolRunner & {
+  /** `earlier`: the results of the request a follow-up answer continues. */
+  newRequest(earlier?: readonly { name: string; result: string }[]): void;
+  confirmedWindow(call: ToolCall, win: ConfirmedWindow): void;
+  /** A tool's result, for the paths open may then take. */
+  listed(name: string, result: string): void;
+};
+
+/** Why open turned a path down: the same words whatever was wrong, with what to do instead. */
+export const PATH_NOT_LISTED = "That path wasn't opened: open takes a full path only as find_files or list_folder returned it in this request, to a file or folder that is not a link. Call find_files first.";
 
 /** Why a send was refused at the executor's read (follow-up 4.3). */
 const SEND_WINDOW_CHANGED = "The window in front changed after it was checked, so nothing was sent: look again first (list_windows).";
@@ -98,11 +112,41 @@ export function agentActTools(deps: AgentActDeps): AgentActRunner {
   /** The calls this request sent to the executor that put text in a window (typing, a paste): Enter in a browser after them is a send (sends.ts). */
   let typed: ToolCall[] = [];
 
+  /** The paths find_files and list_folder returned in this request, lower case. */
+  const paths = new Set<string>();
+  const listed = (name: string, result: string): void => {
+    for (const p of listedPaths({ name, result })) paths.add(p.toLowerCase());
+  };
+  const pathKind =
+    deps.pathKind ??
+    (async (p: string) => {
+      const st = await lstatOne(p).catch(() => null);
+      return !st ? null : st.isSymbolicLink() ? "link" : st.isDirectory() ? "folder" : st.isFile() ? "file" : null;
+    });
+  const realPath = deps.realPath ?? ((p: string) => realpath(p).catch(() => null));
+
+  /**
+   * open with a full path: only one the agent's own search returned, so words read out of a file or a page, or made up
+   * by the model, open nothing. Then it must be openable, there, no link, and reached through no junction.
+   */
+  const openByPath = async (path: string, screen: unknown): Promise<ReturnType<typeof actStep>> => {
+    const made = actStep("open", { what: "file", screen });
+    if (!made.ok || made.step.op !== "open") return made;
+    const refused = { ok: false as const, reason: PATH_NOT_LISTED };
+    if (path.length > MAX_AGENT_PATH || !paths.has(path.toLowerCase())) return refused;
+    const kind = await pathKind(path);
+    if (kind === null || kind === "link" || !openablePath(path, kind === "folder")) return refused;
+    // A junction anywhere on the way would send the open somewhere else.
+    if ((await realPath(path))?.replace(/\\+$/, "").toLowerCase() !== path.replace(/\\+$/, "").toLowerCase()) return refused;
+    return { ok: true, step: { ...made.step, what: path, file: { folder: kind === "folder" } } };
+  };
+
   const step = async (name: ActStepTool, args: Record<string, unknown>, allowed: ConfirmedWindow | null): Promise<string> => {
-    const made = actStep(name, args);
+    const path = name === "open" && typeof args.what === "string" && isFullPath(args.what.trim()) ? args.what.trim() : null;
+    const made = path === null ? actStep(name, args) : await openByPath(path, args.screen);
     if (!made.ok) throw new Refusal(made.reason);
     // A full path opens only a document, a picture, media or a folder (openablePath), whatever words are in it.
-    if (made.step.op === "open" && !isFullPath(made.step.what)) {
+    if (made.step.op === "open" && !made.step.file) {
       const refused = commandOpenRefusal(made.step.what);
       if (refused) throw new Refusal(refused);
     }
@@ -250,7 +294,10 @@ export function agentActTools(deps: AgentActDeps): AgentActRunner {
     return result;
   };
   return Object.assign(run, {
-    newRequest: (): void => {
+    listed,
+    newRequest: (earlier: readonly { name: string; result: string }[] = []): void => {
+      paths.clear();
+      for (const e of earlier) listed(e.name, e.result);
       pin = null;
       confirmed = null;
       typed = [];

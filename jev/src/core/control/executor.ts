@@ -9,7 +9,7 @@ import type { Point } from "../screen/point";
 import type { Logger } from "../log";
 import { readingMs } from "../agent/describe";
 import { clickAsk, keyAsk } from "./askText";
-import { fileLabel, fileQueryWords, isFullPath, nameHoldsAll, openablePath } from "./files";
+import { fileLabel, fileQueryWords, nameHoldsAll, openablePath } from "./files";
 import type { GroundResult } from "./ground";
 import type { ControlHelperPort, FocusReply, HitReply, InputReply, UiElement, WindowInfo } from "./helper";
 import { HIDDEN_CHARS, isRiskyName, refusalText, type RefusalCode } from "./safety";
@@ -433,7 +433,7 @@ export class Executor {
     if (s.line !== null && step.op !== "type" && step.op !== "press") s.line = { hwnd: s.line.hwnd, text: null };
     switch (step.op) {
       case "open":
-        return this.open(s, step.what, step.screen, next !== undefined && !NO_WINDOW_OPS.has(next.op), next === undefined);
+        return this.open(s, step.what, step.screen, next !== undefined && !NO_WINDOW_OPS.has(next.op), next === undefined, step.file);
       case "focus":
         return this.focus(s, step.what);
       case "focusScreen":
@@ -582,12 +582,11 @@ export class Executor {
    * also waits for its window and brings it to the front: with no recent keyboard or mouse input (voice only),
    * Windows keeps a newly launched app behind the window in front, and the next "close window" would close that one.
    */
-  private async open(s: Session, what: string, screenNumber: number | undefined, follow: boolean, last: boolean): Promise<void> {
+  private async open(s: Session, what: string, screenNumber: number | undefined, follow: boolean, last: boolean, file?: { folder: boolean }): Promise<void> {
     const screen = screenNumber === undefined ? null : this.screenNumbered(screenNumber);
     const watch = screen !== null || follow || last;
     const before = await this.windowsBeforeOpen(s, watch);
-    const path = isFullPath(what);
-    const running = path ? null : runningWindow(before, what);
+    const running = file ? null : runningWindow(before, what);
     if (running) {
       // Already open (behind other windows, or minimized): that window comes forward instead of a launch that would
       // reuse it and leave it behind. Matched by whole words of its app name or title (windowMatch.ts).
@@ -596,8 +595,8 @@ export class Executor {
       if (s.note === ALREADY_OPEN) s.note = running.foreground ? `${ALREADY_OPEN} and in front` : `${ALREADY_OPEN}: brought it to the front`;
       return;
     }
-    let result = path ? await this.openPath(s, what) : await this.call(s, () => this.ports.open(what));
-    if (!path && (result.status === "unsure" || result.status === "none")) {
+    let result = file ? await this.openPath(s, what, file.folder) : await this.call(s, () => this.ports.open(what));
+    if (!file && (result.status === "unsure" || result.status === "none")) {
       // Not a sure app. A file or folder whose name holds every spoken word beats the launcher's unsure guesses: one is
       // opened, several are the card. With none, other found files join the guesses (apps first).
       const apps = result.status === "unsure" ? result.choices.slice(0, MAX_OPEN_CHOICES) : [];
@@ -667,13 +666,9 @@ export class Executor {
     }
   }
 
-  /**
-   * A full path (find_files gave it): that file, else that folder. The port checks which it is, that it exists and
-   * that it may be opened. Never a name search or a card.
-   */
-  private async openPath(s: Session, path: string): Promise<OpenResult> {
-    let result = await this.call(s, () => this.ports.openFile(path, false));
-    if (result.status === "none") result = await this.call(s, () => this.ports.openFile(path, true));
+  /** A path the agent's file search returned, already checked: the port checks it again. Never a name search or a card. */
+  private async openPath(s: Session, path: string, folder: boolean): Promise<OpenResult> {
+    const result = await this.call(s, () => this.ports.openFile(path, folder));
     if (result.status === "launched") s.note = `Opened ${fileLabel(path)}`;
     return result;
   }

@@ -256,7 +256,7 @@ export class AgentDriver {
       line: null,
     };
     this.req = req;
-    this.ports.slots.newRequest?.();
+    this.ports.slots.newRequest?.(earlier?.steps);
     // A request the loop refuses before the model (refuse.ts) never thinks: its sentence is the only pill.
     if (refusalFor(say) === null) this.show(req, THINKING, "doing");
     this.watchMouse(req);

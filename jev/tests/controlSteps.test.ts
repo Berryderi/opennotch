@@ -4,7 +4,7 @@ import {
   MAX_NUMBER,
   MAX_STEPS,
   MAX_TYPE_CHARS,
-  MAX_PATH_CHARS, MAX_WHAT_CHARS,
+  MAX_WHAT_CHARS,
   describeStep,
   isKeyChord,
   parseSteps,
@@ -205,12 +205,8 @@ describe("describeStep", () => {
   });
 });
 
-describe("parseSteps: a full path to open", () => {
-  const long = "C:\\Users\\a\\OneDrive\\Documents\\" + "a".repeat(MAX_WHAT_CHARS) + ".txt";
-
-  it("may be longer than a name, up to Windows' path length", () => {
-    expect(parseSteps([{ op: "open", what: long }])).toEqual([{ op: "open", what: long }]);
-    expect(parseSteps([{ op: "open", what: "C:\\" + "a".repeat(MAX_PATH_CHARS) }])).toBeNull();
-    expect(parseSteps([{ op: "focus", what: long }])).toBeNull();
+describe("parseSteps: the file mark", () => {
+  it("is refused: only the agent glue may open by path", () => {
+    expect(parseSteps([{ op: "open", what: "C:\\a\\b.txt", file: { folder: false } }])).toBeNull();
   });
 });

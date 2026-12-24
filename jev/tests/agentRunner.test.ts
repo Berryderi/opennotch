@@ -75,7 +75,7 @@ describe("appSlots: the app's runners in their slots (main.ts)", () => {
   const parts = (seen: string[], commands: boolean) => {
     let fresh = 0;
     const handed: unknown[] = [];
-    const act = Object.assign(echo("act", seen), { newRequest: () => void fresh++, confirmedWindow: (call: unknown, win: unknown) => void handed.push([call, win]) });
+    const act = Object.assign(echo("act", seen), { listed: () => {}, newRequest: () => void fresh++, confirmedWindow: (call: unknown, win: unknown) => void handed.push([call, win]) });
     const perm = Object.assign(echo("perm", seen), { windowToClose: (call: unknown, win: unknown) => void handed.push(["close", call, win]) });
     return { slots: appSlots({ read: echo("read", seen), act, perm, more: echo("more", seen), commands }), fresh: () => fresh, handed };
   };

@@ -32,7 +32,7 @@ const RISKS: readonly ToolRisk[] = ["read", "undoable", "permanent"];
  * the owner confirmed a send for (agentActTools' confirmedWindow).
  */
 export type AgentSlots = RunnerSlots & {
-  newRequest?: () => void;
+  newRequest?: (earlier?: readonly { name: string; result: string }[]) => void;
   confirmedWindow?: (call: ToolCall, win: ConfirmedWindow) => void;
   /** The permanent runner's hand-over of the window close_window's confirm showed (agentPermTools). */
   windowToClose?: (call: ToolCall, win: ShownWindow) => void;
@@ -46,7 +46,13 @@ export type AgentSlots = RunnerSlots & {
 export function appSlots(p: { read: ToolRunner; act: AgentActRunner; perm: AgentPermRunner; more: ToolRunner; commands: boolean }): AgentSlots {
   const act: ToolRunner = (name, args) => p.act(name, args);
   const toMore = (names: readonly string[], other: ToolRunner): ToolRunner => (name, args) => (names.includes(name) ? p.more(name, args) : other(name, args));
-  const read: ToolRunner = toMore(MORE_READ_TOOLS, (name, args) => ((ACT_READ_TOOLS as readonly string[]).includes(name) ? act(name, args) : p.read(name, args)));
+  const reads: ToolRunner = toMore(MORE_READ_TOOLS, (name, args) => ((ACT_READ_TOOLS as readonly string[]).includes(name) ? act(name, args) : p.read(name, args)));
+  // What find_files and list_folder return is what open may then take by path (agentActTools).
+  const read: ToolRunner = async (name, args) => {
+    const result = await reads(name, args);
+    if (result.ok) p.act.listed?.(name, result.text);
+    return result;
+  };
   const slots = agentSlots(
     {
       read: { tools: [...READ_TOOL_NAMES, ...ACT_READ_TOOLS, ...MORE_READ_TOOLS], run: read },
@@ -57,7 +63,7 @@ export function appSlots(p: { read: ToolRunner; act: AgentActRunner; perm: Agent
   );
   return {
     ...slots,
-    newRequest: () => p.act.newRequest(),
+    newRequest: (earlier) => p.act.newRequest(earlier),
     confirmedWindow: (call, win) => p.act.confirmedWindow(call, win),
     windowToClose: (call, win) => p.perm.windowToClose(call, win),
   };

@@ -1,8 +1,6 @@
 // The fixed menu of things voice control can do (guardrail 1), and the strict validator for step lists that come from
 // anywhere we do not control (the AI planner's JSON). Pure: no node, electron or DOM imports.
 
-import { isFullPath } from "./files";
-
 export type MouseButton = "left" | "right" | "double";
 export type WindowAction = "close" | "minimize" | "maximize" | "restore" | "move" | "snapLeft" | "snapRight";
 export type ScrollAmount = "little" | "normal" | "lot" | "top" | "bottom";
@@ -22,7 +20,9 @@ export const KEY_CHORDS = [
 export type KeyChord = (typeof KEY_CHORDS)[number];
 
 export type Step =
-  | { op: "open"; what: string; screen?: number } // screen: 1-based user number
+  // screen: 1-based user number. file: `what` is a path to open as it is. Only the agent glue sets it, for a path its own
+  // file search returned (agentActTools); parseStep refuses the key, so no spoken phrase or planner step can.
+  | { op: "open"; what: string; screen?: number; file?: { folder: boolean } }
   | { op: "focus"; what: string }
   | { op: "focusScreen"; screen: number }
   | { op: "click"; what: string; button: MouseButton }
@@ -45,8 +45,6 @@ export const MAX_STEPS = 10;
 export const MAX_TYPE_CHARS = 500;
 /** Longest app, window or element name in a step (what the user asked for, not what is on screen). */
 export const MAX_WHAT_CHARS = 120;
-/** A full path given to "open" (find_files' results) may be as long as a Windows path. */
-export const MAX_PATH_CHARS = 260;
 /** Screens are numbered 1..9 by the user. */
 export const MAX_SCREEN = 9;
 /** Largest number badge a "click <n>" step may name. */
@@ -104,7 +102,7 @@ function parseStep(raw: unknown): Step | null {
   switch (raw.op) {
     case "open": {
       if (!hasOnly(raw, ["what"], ["screen"])) return null;
-      const what = cleanString(raw.what, typeof raw.what === "string" && isFullPath(raw.what.trim()) ? MAX_PATH_CHARS : MAX_WHAT_CHARS);
+      const what = cleanString(raw.what, MAX_WHAT_CHARS);
       const screen = optionalScreen(raw);
       if (what === null || screen === null) return null;
       return screen === undefined ? { op: "open", what } : { op: "open", what, screen };
