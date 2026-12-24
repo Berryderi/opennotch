@@ -198,12 +198,14 @@ export function siteOf(url: string): string {
 /** Words in a request that do not say which page is meant. */
 const PAGE_FILLER = new Set(["my", "the", "a", "an", "please", "that", "this", "open", "page", "site", "website", "tab", "of", "for", "to", "in", "on"]);
 const MIN_PAGE_WORD = 2;
+/** The last " - …" or " | …" of a title, where sites put their own name ("Budget - Google Sheets"). */
+const TITLE_SUFFIX = /\s[-–—|]\s(?!.*\s[-–—|]\s).*$/;
 
 /**
  * Whether an entry may be listed for what was said. Lists are read out on the phone, which others may see, and can go
  * to the cloud, so a page known from history is listed only when its title and one of its sites together hold every
- * word that says which one, and at least one of those words is in the title and not in that site: a site's name alone
- * ("docs", "youtube", which titles often end in) lists nothing. Everything else is listed as it is. A sure open does
+ * word that says which one, and at least one of those words is in the title before its last suffix and not in that
+ * site: a site's name alone ("docs", "sheets", "youtube", which titles often end in) lists nothing. Everything else is listed as it is. A sure open does
  * not go through here.
  */
 export function mayList(entry: Entry, said: string): boolean {
@@ -214,10 +216,12 @@ export function mayList(entry: Entry, said: string): boolean {
     .split(/[^\p{L}\p{N}]+/u)
     .filter((w) => w.length >= MIN_PAGE_WORD && !PAGE_FILLER.has(w));
   const title = label.slice(PAGE_PREFIX.length);
+  // The address does not always say the site's name as the title does (spreadsheets, "Google Sheets").
+  const own = title.replace(TITLE_SUFFIX, "");
   // One source at a time: words are never pooled over two sites.
   return launch.sources.some((s) => {
     const site = siteOf(s.url);
-    return holdsAll(`${title} ${site}`, words) && words.some((w) => holdsAll(title, [w]) && !holdsAll(site, [w]));
+    return holdsAll(`${title} ${site}`, words) && words.some((w) => holdsAll(own, [w]) && !holdsAll(site, [w]));
   });
 }
 

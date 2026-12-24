@@ -119,6 +119,13 @@ describe("mayList: a site's name alone lists no history page", () => {
     expect(mayList(draft, "my lease docs")).toBe(true);
   });
 
+  it("does not count the title's own suffix, which the address may spell differently", () => {
+    const budget = entryOf(page("Budget - Google Sheets", "https://docs.google.com/spreadsheets/d/1"));
+    expect(mayList(budget, "sheets")).toBe(false);
+    expect(mayList(budget, "google sheets")).toBe(false);
+    expect(mayList(budget, "budget sheets")).toBe(true);
+  });
+
   it("decides by one source at a time", () => {
     const [both] = pageEntries([
       { profileDir: "Default", pages: [{ title: "Lease draft", url: "https://docs.example/", score: 3 }] },
