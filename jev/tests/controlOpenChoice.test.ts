@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { pageEntries } from "../src/core/catalog/chromePages";
 import { decideOpen } from "../src/core/control/openChoice";
 import type { Option, Resolution, Status } from "../src/core/types";
 
@@ -52,5 +53,46 @@ describe("decideOpen", () => {
     expect(decideOpen([res("no pad", "amber", ["Notepad"])], 3)).toEqual({ kind: "unsure", choices: [] });
     expect(decideOpen([res("a", "amber", ["A"]), res("b", "amber", ["B"])], 0)).toEqual({ kind: "unsure", choices: [] });
     expect(decideOpen([res("no pad", "amber", ["Notepad"])], -1)).toEqual({ kind: "unsure", choices: [] });
+  });
+});
+
+// Made-up pages. The card is read out on the phone, which others may see.
+const page = (title: string, url: string, score = 3): Option => {
+  const entry = pageEntries([{ profileDir: "Default", pages: [{ title, url, score }] }])[0]!;
+  return { label: entry.label, targets: [{ entry, profileDir: "Default" }] };
+};
+const weak = (item: string, options: Option[]): Resolution => ({ item, status: "amber", options, source: "local", confidence: 0.6 });
+
+describe("decideOpen: history pages on the card", () => {
+  const app = option("Demo Player");
+  const unrelated = page("Fern care tips", "https://plants.example/ferns");
+  const titled = page("Lease demo notes", "https://notes.example/a");
+  const sited = page("Welcome", "https://lease.demo.example/");
+  const half = page("Lease prices", "https://prices.example/");
+
+  it("offers a history page only when its title or its site holds every spoken word", () => {
+    expect(decideOpen([weak("open the lease demo page", [unrelated, titled, half, sited, app])])).toEqual({
+      kind: "unsure",
+      choices: ["Page: Lease demo notes", "Page: Welcome", "Demo Player"],
+    });
+  });
+
+  it("a pick counts along the list that was read out", () => {
+    const d = decideOpen([weak("lease demo", [unrelated, app, titled])], 1);
+    expect(d.kind === "launch" && d.targets.map((t) => t.entry.label)).toEqual(["Page: Lease demo notes"]);
+  });
+
+  it("nothing left to offer is not found, never an empty card", () => {
+    expect(decideOpen([weak("lease demo", [unrelated, half])])).toEqual({ kind: "none" });
+  });
+
+  it("a bookmark is offered as before", () => {
+    const saved = page("Fern care tips", "https://plants.example/ferns", Infinity);
+    expect(decideOpen([weak("lease demo", [saved])])).toEqual({ kind: "unsure", choices: ["Page: Fern care tips"] });
+  });
+
+  it("a sure match still opens a history page", () => {
+    const d = decideOpen([{ ...weak("plants", [unrelated]), status: "green" }]);
+    expect(d.kind).toBe("launch");
   });
 });

@@ -13,8 +13,8 @@ export type LaunchSpec =
   | { type: "chrome"; profileDir: string }
   | { type: "website"; url: string; defaultProfile?: string }
   | { type: "folder"; path: string }
-  /** Sources are ordered best-used first. */
-  | { type: "page"; sources: PageSource[] };
+  /** Sources are ordered best-used first. `saved`: bookmarked; without it the page is known from history only. */
+  | { type: "page"; sources: PageSource[]; saved?: true };
 
 /** One thing the launcher can open. `label` is what the judge matches and the chip shows. */
 export interface Entry {

@@ -212,7 +212,8 @@ export function pageEntries(perProfile: { profileDir: string; pages: Page[] }[])
       kind: "page",
       label: `${PAGE_PREFIX}${title}`,
       description: `A web page on ${siteOf(ordered[0]!.url)}`,
-      launch: { type: "page", sources: ordered },
+      // selectPages scores bookmarks Infinity.
+      launch: { type: "page", sources: ordered, ...(sources.some((s) => s.score === Infinity) ? { saved: true as const } : {}) },
     };
   });
 }
