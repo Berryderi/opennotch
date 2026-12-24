@@ -7,6 +7,7 @@
 // Privacy: what was said, window titles, tool results and the model's answer go to the pill only. The log gets
 // counts, tool names, outcome codes and times.
 import { contextWindows, pcContext } from "../core/agent/context";
+import { APP_NOT_NAMED, appNamed } from "../core/agent/actSteps";
 import { askedText, asksOwner, type Exchange, FOLLOW_UP_MS, followUpChoices, followUpRoute, followUpText, type FollowUpStep, resolveChoices } from "../core/agent/followUp";
 import { closeConfirmText, confirmText, type DeclineReason, readingMs, resultPill, type ResultPill, sendConfirmText, workingText } from "../core/agent/describe";
 import { AGENT_LIMITS, type AgentLimits, type AgentResult, type AgentStep, type BrainTurn, type ConfirmAnswer, runAgent, type ToolBrain, type ToolCall } from "../core/agent/loop";
@@ -129,6 +130,7 @@ interface Request {
   carriedLook: boolean;
   /** The phrase that started it. */
   say: string;
+  heard: string;
   asked: number;
   approved: number;
   declined: DeclineReason | null;
@@ -242,6 +244,8 @@ export class AgentDriver {
       carriedRead,
       carriedLook,
       say,
+      // What the owner said, with the request a follow-up answers.
+      heard: earlier ? `${earlier.say} ${say}` : say,
       asked: 0,
       approved: 0,
       declined: null,
@@ -379,7 +383,9 @@ export class AgentDriver {
     try {
       // A stop does not wait for this: stop() has already ended the request and shown its pill; when a slow tool
       // returns, the loop sees the abort and ends without asking the model again. (composeRunner never rejects.)
-      result = await this.run(name, args);
+      // open_with picks a program: only one the owner named (a .txt's usual program is what open uses).
+      const unnamed = name === "open_with" && !appNamed(String((args as { app?: unknown } | null)?.app ?? ""), req.heard);
+      result = unnamed ? { ok: false, reason: APP_NOT_NAMED } : await this.run(name, args);
     } finally {
       req.inTool -= 1;
       req.epoch += 1;

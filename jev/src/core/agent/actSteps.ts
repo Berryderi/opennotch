@@ -30,6 +30,18 @@ function oneLine(s: string): string {
   return s.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").trim();
 }
 
+/** Words of an app's name that do not tell one app from another. */
+const APP_COMMON = new Set(["microsoft", "windows", "google", "app", "the"]);
+const appWords = (s: string): string[] => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 2);
+
+/** Whether the owner named the app: a telling word of its name is among their words ("vs code": Visual Studio Code). */
+export function appNamed(app: string, said: string): boolean {
+  const heard = new Set(appWords(said));
+  return appWords(app).some((w) => !APP_COMMON.has(w) && heard.has(w));
+}
+
+export const APP_NOT_NAMED = "The owner did not name that app: use open, which opens the file with its usual program.";
+
 type StepResult = { ok: true; step: Step } | { ok: false; reason: string };
 
 /** Why the executor's validator turned a step down, per tool. */
