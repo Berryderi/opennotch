@@ -203,14 +203,14 @@ const TITLE_SUFFIX = /\s[-–—|]\s(?!.*\s[-–—|]\s).*$/;
 
 /**
  * Whether an entry may be listed for what was said. Lists are read out on the phone, which others may see, and can go
- * to the cloud, so a page known from history is listed only when its title and one of its sites together hold every
+ * to the cloud, so a browser page, bookmarked or from history, is listed only when its title and one of its sites together hold every
  * word that says which one, and at least one of those words is in the title before its last suffix and not in that
  * site: a site's name alone ("docs", "sheets", "youtube", which titles often end in) lists nothing. Everything else is listed as it is. A sure open does
  * not go through here.
  */
 export function mayList(entry: Entry, said: string): boolean {
   const { label, launch } = entry;
-  if (launch.type !== "page" || launch.saved) return true;
+  if (launch.type !== "page") return true;
   const words = said
     .toLowerCase()
     .split(/[^\p{L}\p{N}]+/u)
@@ -243,8 +243,7 @@ export function pageEntries(perProfile: { profileDir: string; pages: Page[] }[])
       kind: "page",
       label: `${PAGE_PREFIX}${title}`,
       description: `A web page on ${siteOf(ordered[0]!.url)}`,
-      // selectPages scores bookmarks Infinity.
-      launch: { type: "page", sources: ordered, ...(sources.some((s) => s.score === Infinity) ? { saved: true as const } : {}) },
+      launch: { type: "page", sources: ordered },
     };
   });
 }

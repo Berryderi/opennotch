@@ -194,19 +194,17 @@ describe("matchApps", () => {
     expect(matchApps("  ", entries)).toEqual([]);
   });
 
-  it("lists a history page only when its title and site hold every word asked for, not for the site's name alone", () => {
+  it("lists a browser page only when its title and site hold every word asked for, not for the site's name alone", () => {
     // Made-up pages: these lines reach the phone and, with a Claude key, the cloud.
-    const page = (title: string, url: string, saved?: true): Entry => ({ id: `page:${title}`, kind: "page", label: `Page: ${title}`, launch: { type: "page", sources: [{ profileDir: "Default", url }], ...(saved ? { saved } : {}) } });
+    const page = (title: string, url: string): Entry => ({ id: `page:${title}`, kind: "page", label: `Page: ${title}`, launch: { type: "page", sources: [{ profileDir: "Default", url }] } });
     const titled = page("Lease demo notes", "https://notes.example/a");
     const sited = page("Lease portal", "https://demo.example/");
     const half = page("Lease prices", "https://prices.example/");
-    const kept = page("Lease calculator", "https://calc.example/", true);
-    const found = matchApps("the lease demo page", [half, titled, sited, kept]);
+    const found = matchApps("the lease demo page", [half, titled, sited]);
     expect(found).not.toContain(half);
     expect(matchApps("lease demo", [titled])).toEqual([titled]);
     expect(matchApps("example", [titled, sited, half])).toEqual([]);
-    expect(matchApps("lease", [half, kept])).toEqual(expect.arrayContaining([half, kept]));
-    expect(matchApps("lease calculater", [kept])).toEqual([kept]);
+    expect(matchApps("lease", [half, sited])).toEqual(expect.arrayContaining([half, sited]));
   });
 
   it("formats each as its kind and name", () => {

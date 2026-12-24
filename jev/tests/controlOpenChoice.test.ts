@@ -63,7 +63,7 @@ const page = (title: string, url: string, score = 3): Option => {
 };
 const weak = (item: string, options: Option[]): Resolution => ({ item, status: "amber", options, source: "local", confidence: 0.6 });
 
-describe("decideOpen: history pages on the card", () => {
+describe("decideOpen: browser pages on the card", () => {
   const app = option("Demo Player");
   const unrelated = page("Fern care tips", "https://plants.example/ferns");
   const titled = page("Lease demo notes", "https://notes.example/a");
@@ -86,9 +86,10 @@ describe("decideOpen: history pages on the card", () => {
     expect(decideOpen([weak("lease demo", [unrelated, half])])).toEqual({ kind: "none" });
   });
 
-  it("a bookmark is offered as before", () => {
+  it("a bookmark follows the same rule", () => {
     const saved = page("Fern care tips", "https://plants.example/ferns", Infinity);
-    expect(decideOpen([weak("lease demo", [saved])])).toEqual({ kind: "unsure", choices: ["Page: Fern care tips"] });
+    expect(decideOpen([weak("lease demo", [saved])])).toEqual({ kind: "none" });
+    expect(decideOpen([weak("fern tips", [saved])])).toEqual({ kind: "unsure", choices: ["Page: Fern care tips"] });
   });
 
   it("a sure match by a learned word still opens, though neither title nor site holds the word", () => {
