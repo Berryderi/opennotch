@@ -204,3 +204,9 @@ describe("describeStep", () => {
     expect(describeStep({ op: "click", what: long, button: "left" }).length).toBeLessThan(60);
   });
 });
+
+describe("parseSteps: the file mark", () => {
+  it("is refused: only the agent glue may open by path", () => {
+    expect(parseSteps([{ op: "open", what: "C:\\a\\b.txt", file: { folder: false } }])).toBeNull();
+  });
+});

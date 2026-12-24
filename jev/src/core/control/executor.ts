@@ -9,7 +9,7 @@ import type { Point } from "../screen/point";
 import type { Logger } from "../log";
 import { readingMs } from "../agent/describe";
 import { clickAsk, keyAsk } from "./askText";
-import { fileLabel, fileQueryWords, openablePath } from "./files";
+import { fileLabel, fileQueryWords, holdsAll, nameHoldsAll, openablePath } from "./files";
 import type { GroundResult } from "./ground";
 import type { ControlHelperPort, FocusReply, HitReply, InputReply, UiElement, WindowInfo } from "./helper";
 import { HIDDEN_CHARS, isRiskyName, refusalText, type RefusalCode } from "./safety";
@@ -17,6 +17,8 @@ import type { ScreenInfo } from "./screens";
 import { describeStep, type KeyChord, type MouseButton, type ScrollAmount, type Step } from "./steps";
 import { normalise } from "./text";
 import { isBrowser } from "../agent/sends";
+import { KIND_PREFIX } from "../fuzzy";
+import { PAGE_PREFIX } from "../types";
 import { CLEAR_KEY, escClearsLine, isTerminal, mayPaste, pasteAsk, RUN_KEY, runLineAsk, untypedLineAsk } from "./terminals";
 import { runningWindow } from "./windowMatch";
 
@@ -433,7 +435,7 @@ export class Executor {
     if (s.line !== null && step.op !== "type" && step.op !== "press") s.line = { hwnd: s.line.hwnd, text: null };
     switch (step.op) {
       case "open":
-        return this.open(s, step.what, step.screen, next !== undefined && !NO_WINDOW_OPS.has(next.op), next === undefined);
+        return this.open(s, step.what, step.screen, next !== undefined && !NO_WINDOW_OPS.has(next.op), next === undefined, step.file);
       case "focus":
         return this.focus(s, step.what);
       case "focusScreen":
@@ -582,11 +584,11 @@ export class Executor {
    * also waits for its window and brings it to the front: with no recent keyboard or mouse input (voice only),
    * Windows keeps a newly launched app behind the window in front, and the next "close window" would close that one.
    */
-  private async open(s: Session, what: string, screenNumber: number | undefined, follow: boolean, last: boolean): Promise<void> {
+  private async open(s: Session, what: string, screenNumber: number | undefined, follow: boolean, last: boolean, file?: { folder: boolean }): Promise<void> {
     const screen = screenNumber === undefined ? null : this.screenNumbered(screenNumber);
     const watch = screen !== null || follow || last;
     const before = await this.windowsBeforeOpen(s, watch);
-    const running = runningWindow(before, what);
+    const running = file ? null : runningWindow(before, what);
     if (running) {
       // Already open (behind other windows, or minimized): that window comes forward instead of a launch that would
       // reuse it and leave it behind. Matched by whole words of its app name or title (windowMatch.ts).
@@ -595,12 +597,20 @@ export class Executor {
       if (s.note === ALREADY_OPEN) s.note = running.foreground ? `${ALREADY_OPEN} and in front` : `${ALREADY_OPEN}: brought it to the front`;
       return;
     }
-    let result = await this.call(s, () => this.ports.open(what));
-    if (result.status === "unsure" || result.status === "none") {
-      // Not a sure app: files and folders with that name join the launcher's own readings (apps first).
+    let result = file ? await this.openPath(s, what, file.folder) : await this.call(s, () => this.ports.open(what));
+    if (!file && (result.status === "unsure" || result.status === "none")) {
+      // Not a sure app. A file or folder whose name holds every spoken word beats the launcher's unsure guesses: one is
+      // opened, several are the card. A guess that is itself named so (a website with no default profile is "unsure"
+      // though its name is exact) stays in front of them; a browser page does not. With no such file, other found files
+      // join the guesses (apps first).
       const apps = result.status === "unsure" ? result.choices.slice(0, MAX_OPEN_CHOICES) : [];
       const files = await this.findFiles(s, what);
-      const options = [...apps.map((label, i) => ({ label, app: i, file: null })), ...files.map((f) => ({ label: fileLabel(f.path), app: -1, file: f }))].slice(0, MAX_OPEN_CHOICES);
+      const asFile = (f: { path: string; folder: boolean }) => ({ label: fileLabel(f.path), app: -1, file: f });
+      const named = files.filter((f) => nameHoldsAll(f.path, what));
+      const guesses = apps.map((label, i) => ({ label, app: i, file: null }));
+      const words = fileQueryWords(what) ?? [];
+      const exact = guesses.filter((g) => !g.label.startsWith(PAGE_PREFIX) && holdsAll(g.label.replace(KIND_PREFIX, ""), words));
+      const options = (named.length > 0 ? [...exact, ...named.map(asFile)] : [...guesses, ...files.map(asFile)]).slice(0, MAX_OPEN_CHOICES);
       if (options.length > 0) {
         // One file and nothing else: it is opened, and the pill says which.
         const chosen = options.length === 1 && options[0]!.file ? options[0]! : options[await this.chooseOpen(s, options.map((o) => o.label))]!;
@@ -660,6 +670,13 @@ export class Executor {
       if (!watch && err instanceof Stop && err.code === "helper") return [];
       throw err;
     }
+  }
+
+  /** A path the agent's file search returned, already checked: the port checks it again. Never a name search or a card. */
+  private async openPath(s: Session, path: string, folder: boolean): Promise<OpenResult> {
+    const result = await this.call(s, () => this.ports.openFile(path, folder));
+    if (result.status === "launched") s.note = `Opened ${fileLabel(path)}`;
+    return result;
   }
 
   /** Openable files and folders named like `what` (none when the search is off or refuses; never a program). */

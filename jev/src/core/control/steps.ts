@@ -20,7 +20,9 @@ export const KEY_CHORDS = [
 export type KeyChord = (typeof KEY_CHORDS)[number];
 
 export type Step =
-  | { op: "open"; what: string; screen?: number } // screen: 1-based user number
+  // screen: 1-based user number. file: `what` is a path to open as it is. Only the agent glue sets it, for a path its own
+  // file search returned (agentActTools); parseStep refuses the key, so no spoken phrase or planner step can.
+  | { op: "open"; what: string; screen?: number; file?: { folder: boolean } }
   | { op: "focus"; what: string }
   | { op: "focusScreen"; screen: number }
   | { op: "click"; what: string; button: MouseButton }

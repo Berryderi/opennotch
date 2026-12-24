@@ -289,3 +289,9 @@ describe("free text may hold doubled plain spaces; commands and paths may not", 
     expect(ok("run_command", { command: " dir " })).toBe(true);
   });
 });
+
+describe("describeCall: open with a full path", () => {
+  it("names the file and its folder, never the whole path", () => {
+    expect(describeCall({ name: "open", args: { what: "C:\\Users\\a\\Documents\\Lease (demo).txt" } })).toBe("Open “Lease (demo).txt (Documents)”");
+  });
+});

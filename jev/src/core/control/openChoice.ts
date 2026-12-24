@@ -1,4 +1,5 @@
 // What a spoken "open X" launches, given the launcher matcher's answer. Pure, so the rule is tested apart from Electron.
+import { mayList } from "../catalog/chromePages";
 import type { Resolution, Target } from "../types";
 import { MAX_OPEN_CHOICES } from "./executor";
 
@@ -16,15 +17,19 @@ export type OpenDecision =
  */
 export function decideOpen(resolutions: Resolution[], pick?: number): OpenDecision {
   if (resolutions.length === 0 || resolutions.every((r) => r.status === "none")) return { kind: "none" };
+  // What a card may list, for reading it out and for counting a pick along it.
+  const listed = (r: Resolution) => r.options.filter((o) => o.targets.every((t) => mayList(t.entry, r.item)));
   if (pick !== undefined) {
     const only = resolutions.length === 1 ? resolutions[0]! : null;
-    const chosen = only && only.status !== "none" && Number.isInteger(pick) && pick >= 0 && pick < MAX_OPEN_CHOICES ? only.options[pick] : undefined;
+    const chosen = only && only.status !== "none" && Number.isInteger(pick) && pick >= 0 && pick < MAX_OPEN_CHOICES ? listed(only)[pick] : undefined;
     if (!only || !chosen) return { kind: "unsure", choices: [] };
     return { kind: "launch", targets: chosen.targets, taught: { item: only.item, targets: chosen.targets } };
   }
   if (resolutions.some((r) => r.status !== "green")) {
     const only = resolutions.length === 1 ? resolutions[0]! : null;
-    const choices = only && only.status === "amber" ? only.options.slice(0, MAX_OPEN_CHOICES).map((o) => o.label) : [];
+    const choices = only && only.status === "amber" ? listed(only).slice(0, MAX_OPEN_CHOICES).map((o) => o.label) : [];
+    // Every reading was held back: "not found", never an empty card.
+    if (only?.status === "amber" && only.options.length > 0 && choices.length === 0) return { kind: "none" };
     return { kind: "unsure", choices };
   }
   return { kind: "launch", targets: resolutions.flatMap((r) => r.options[0]?.targets ?? []), taught: null };

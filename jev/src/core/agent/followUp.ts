@@ -123,6 +123,15 @@ function listedChoices(step: FollowUpStep): Choice[] {
   return out;
 }
 
+/** capText's note with the line before it, which the cut may have left half a name. */
+const CUT_TAIL = /\n[^\n]*\n… \(cut; \d+ more characters\)$/;
+
+/** The full paths a find_files or list_folder result returned; any other tool's text gives none. */
+export function listedPaths(step: { name: string; result: string }): string[] {
+  if (step.name !== "find_files" && step.name !== "list_folder") return [];
+  return listedChoices({ name: step.name, args: {}, result: step.result.replace(CUT_TAIL, "") }).map((c) => c.value);
+}
+
 /** A display name, at most (a choice is shown by its last part only). */
 const NAME_CHARS = 60;
 

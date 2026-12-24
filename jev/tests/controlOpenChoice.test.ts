@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { mayList, pageEntries } from "../src/core/catalog/chromePages";
 import { decideOpen } from "../src/core/control/openChoice";
 import type { Option, Resolution, Status } from "../src/core/types";
 
@@ -52,5 +53,86 @@ describe("decideOpen", () => {
     expect(decideOpen([res("no pad", "amber", ["Notepad"])], 3)).toEqual({ kind: "unsure", choices: [] });
     expect(decideOpen([res("a", "amber", ["A"]), res("b", "amber", ["B"])], 0)).toEqual({ kind: "unsure", choices: [] });
     expect(decideOpen([res("no pad", "amber", ["Notepad"])], -1)).toEqual({ kind: "unsure", choices: [] });
+  });
+});
+
+// Made-up pages. The card is read out on the phone, which others may see.
+const page = (title: string, url: string, score = 3): Option => {
+  const entry = pageEntries([{ profileDir: "Default", pages: [{ title, url, score }] }])[0]!;
+  return { label: entry.label, targets: [{ entry, profileDir: "Default" }] };
+};
+const weak = (item: string, options: Option[]): Resolution => ({ item, status: "amber", options, source: "local", confidence: 0.6 });
+
+describe("decideOpen: browser pages on the card", () => {
+  const app = option("Demo Player");
+  const unrelated = page("Fern care tips", "https://plants.example/ferns");
+  const titled = page("Lease demo notes", "https://notes.example/a");
+  const sited = page("Lease portal", "https://demo.example/");
+  const half = page("Lease prices", "https://prices.example/");
+
+  it("offers a history page only when its title and its site hold every spoken word", () => {
+    expect(decideOpen([weak("open the lease demo page", [unrelated, titled, half, sited, app])])).toEqual({
+      kind: "unsure",
+      choices: ["Page: Lease demo notes", "Page: Lease portal", "Demo Player"],
+    });
+  });
+
+  it("a pick counts along the list that was read out", () => {
+    const d = decideOpen([weak("lease demo", [unrelated, app, titled])], 1);
+    expect(d.kind === "launch" && d.targets.map((t) => t.entry.label)).toEqual(["Page: Lease demo notes"]);
+  });
+
+  it("nothing left to offer is not found, never an empty card", () => {
+    expect(decideOpen([weak("lease demo", [unrelated, half])])).toEqual({ kind: "none" });
+  });
+
+  it("a bookmark follows the same rule", () => {
+    const saved = page("Fern care tips", "https://plants.example/ferns", Infinity);
+    expect(decideOpen([weak("lease demo", [saved])])).toEqual({ kind: "none" });
+    expect(decideOpen([weak("fern tips", [saved])])).toEqual({ kind: "unsure", choices: ["Page: Fern care tips"] });
+  });
+
+  it("a sure match by a learned word still opens, though neither title nor site holds the word", () => {
+    const d = decideOpen([{ ...weak("homeroom", [unrelated]), status: "green", learned: [{ word: "homeroom", sites: ["plants.example"] }] }]);
+    expect(d.kind === "launch" && d.targets.map((t) => t.entry.label)).toEqual(["Page: Fern care tips"]);
+  });
+
+  it("a sure match still opens a history page", () => {
+    const d = decideOpen([{ ...weak("plants", [unrelated]), status: "green" }]);
+    expect(d.kind).toBe("launch");
+  });
+});
+
+describe("mayList: a site's name alone lists no history page", () => {
+  const entryOf = (o: Option) => o.targets[0]!.entry;
+  const draft = entryOf(page("Lease draft - Google Docs", "https://docs.google.com/document/d/1"));
+
+  it.each([
+    ["in the site only", entryOf(page("Lease draft", "https://docs.example/")), "docs"],
+    ["in the title and the site", draft, "docs"],
+    ["both of the site's names", draft, "google docs"],
+  ])("not listed for a site word %s", (_case, entry, said) => {
+    expect(mayList(entry, said)).toBe(false);
+  });
+
+  it("listed for a title word, alone or with a site word", () => {
+    expect(mayList(draft, "lease")).toBe(true);
+    expect(mayList(draft, "my lease docs")).toBe(true);
+  });
+
+  it("does not count the title's own suffix, which the address may spell differently", () => {
+    const budget = entryOf(page("Budget - Google Sheets", "https://docs.google.com/spreadsheets/d/1"));
+    expect(mayList(budget, "sheets")).toBe(false);
+    expect(mayList(budget, "google sheets")).toBe(false);
+    expect(mayList(budget, "budget sheets")).toBe(true);
+  });
+
+  it("decides by one source at a time", () => {
+    const [both] = pageEntries([
+      { profileDir: "Default", pages: [{ title: "Lease draft", url: "https://docs.example/", score: 3 }] },
+      { profileDir: "Profile 1", pages: [{ title: "Lease draft", url: "https://files.example/", score: 2 }] },
+    ]);
+    expect(mayList(both!, "lease docs files")).toBe(false);
+    expect(mayList(both!, "lease files")).toBe(true);
   });
 });

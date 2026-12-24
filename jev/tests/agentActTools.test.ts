@@ -7,7 +7,7 @@ import type { Step } from "../src/core/control/steps";
 import type { Point } from "../src/core/screen/point";
 import { HelperError } from "../src/core/helperClient";
 import type { Logger } from "../src/core/log";
-import { agentActTools, type AgentActHelper } from "../src/control/agentActTools";
+import { agentActTools, PATH_NOT_LISTED, type AgentActHelper } from "../src/control/agentActTools";
 
 const rect = (x: number, y: number, w = 800, h = 600) => ({ x, y, w, h });
 const screens: ScreenInfo[] = [{ number: 1, id: 1, primary: true, bounds: rect(0, 0, 1920, 1080), work: rect(0, 0, 1920, 1040) }];
@@ -554,5 +554,85 @@ describe("the agent's open when the app is already running (item 1, 2026-11-25)"
     expect(r).toEqual({ ok: true, text: 'Opened "notepad". In front now: notepad "notes.txt - Notepad".' });
     expect(opened).toEqual([]);
     expect(desk.inputs).toEqual(["focus 1"]);
+  });
+});
+
+describe("open by path: only what find_files or list_folder returned", () => {
+  const LEASE = String.raw`C:\Users\a\Documents\Lease (demo).txt`;
+  const found = (...paths: string[]) => `${paths.length} found, newest first:\n${paths.join("\n")}`;
+
+  function rig(disk: { kind?: "file" | "folder" | "link" | null; real?: (p: string) => string | null } = {}) {
+    const ran: Step[][] = [];
+    const executor = { run: async (steps: Step[]) => (ran.push(steps), { ok: true } as Outcome) };
+    const run = agentActTools({
+      executor,
+      helper: new FakeDesktop(),
+      screens: () => screens,
+      folders: () => NO_FOLDERS,
+      log: logger().log,
+      pathKind: async () => (disk.kind === undefined ? "file" : disk.kind),
+      realPath: async (p) => (disk.real ? disk.real(p) : p),
+    });
+    return { run, ran };
+  }
+
+  it("does not take a path from the line a cut may have halved", async () => {
+    const r = rig();
+    r.run.listed("find_files", `${found(LEASE, "C:\\Users\\a\\Documents\\hal")}\n… (cut; 40 more characters)`);
+    expect(await r.run("open", { what: "C:\\Users\\a\\Documents\\hal" })).toEqual({ ok: false, reason: PATH_NOT_LISTED });
+    expect(await r.run("open", { what: LEASE })).toMatchObject({ ok: true });
+  });
+
+  it("opens a returned path, letter case aside, marked as a file", async () => {
+    const r = rig();
+    r.run.listed("find_files", found(LEASE));
+    const result = await r.run("open", { what: LEASE.toLowerCase() });
+    expect(result).toMatchObject({ ok: true });
+    expect(r.ran).toEqual([[{ op: "open", what: LEASE, file: { folder: false } }]]);
+    expect(result.ok && result.text).toContain("Lease (demo).txt (Documents)");
+    expect(result.ok && result.text).not.toContain("Users");
+  });
+
+  it("opens a returned path longer than a name may be", async () => {
+    const long = `C:\\Users\\a\\${"x".repeat(190)}.txt`;
+    const r = rig();
+    r.run.listed("find_files", found(long));
+    expect(await r.run("open", { what: long })).toMatchObject({ ok: true });
+  });
+
+  it.each([
+    LEASE,
+    String.raw`C:\x\..\y.txt`,
+    "C:/x/y.txt",
+    String.raw`C:\a/..\..`,
+    "Z:\\",
+    String.raw`C:\Users\a\AppData\Roaming\x.txt`,
+    String.raw`\\server\share\a.txt`,
+  ])("refuses a path nothing returned: %s", async (path) => {
+    const r = rig();
+    // A path read out of a file's text is not a returned one.
+    r.run.listed("read_file", `Open ${path}\n${path}`);
+    expect(await r.run("open", { what: path })).toEqual({ ok: false, reason: PATH_NOT_LISTED });
+    expect(r.ran).toEqual([]);
+  });
+
+  it.each([
+    ["gone", { kind: null }],
+    ["a link", { kind: "link" as const }],
+    ["behind a junction", { real: () => String.raw`D:\elsewhere\Lease (demo).txt` }],
+  ])("refuses a returned path that is %s", async (_case, disk) => {
+    const r = rig(disk);
+    r.run.listed("find_files", found(LEASE));
+    expect(await r.run("open", { what: LEASE })).toEqual({ ok: false, reason: PATH_NOT_LISTED });
+    expect(r.ran).toEqual([]);
+  });
+
+  it("forgets the paths at a new request, and keeps those a follow-up continues", async () => {
+    const r = rig();
+    r.run.listed("find_files", found(LEASE));
+    r.run.newRequest();
+    expect(await r.run("open", { what: LEASE })).toEqual({ ok: false, reason: PATH_NOT_LISTED });
+    r.run.newRequest([{ name: "find_files", result: found(LEASE) }]);
+    expect(await r.run("open", { what: LEASE })).toMatchObject({ ok: true });
   });
 });

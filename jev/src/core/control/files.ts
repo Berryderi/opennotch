@@ -28,6 +28,20 @@ export function fileQueryWords(what: string): string[] | null {
   return words.length === 0 || words.length > MAX_QUERY_WORDS ? null : words;
 }
 
+/** Whether every word is a whole word of `text`, in any order and case. No words: false. */
+export function holdsAll(text: string, words: readonly string[]): boolean {
+  const held = new Set(text.toLowerCase().split(/[^\p{L}\p{N}]+/u));
+  return words.length > 0 && words.every((w) => held.has(w));
+}
+
+/** Whether the file or folder's own name (not the folders above it) holds every spoken word. */
+export function nameHoldsAll(path: string, what: string): boolean {
+  return holdsAll(path.slice(path.lastIndexOf("\\") + 1), fileQueryWords(what) ?? []);
+}
+
+/** A drive or network path rather than a name. What may be opened of it is openablePath's call. */
+export const isFullPath = (what: string): boolean => /^(?:[A-Za-z]:[\\/]|\\\\)/.test(what);
+
 /** Types a file search may open with their default app. Macro-enabled Office types are left out on purpose. */
 const OPENABLE = new Set([
   "pdf", "doc", "docx", "odt", "rtf", "txt", "md", "csv", "xls", "xlsx", "ods", "ppt", "pptx", "odp",

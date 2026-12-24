@@ -108,6 +108,10 @@ describe("actDoneText: what really happened, read back from the windows after th
     expect(actDoneText({ op: "open", what: "chrome", screen: 2 }, before, after, screens)).toBe('Opened "chrome" on screen 2. In front now: chrome "New Tab - Google Chrome".');
   });
 
+  it("open by full path names the file and its folder, never the whole path", () => {
+    expect(actDoneText({ op: "open", what: "C:\\Users\\a\\Documents\\Lease (demo).txt" }, before, null, screens)).toBe('Opened "Lease (demo).txt (Documents)".');
+  });
+
   it("says so when the front window could not be read back", () => {
     expect(actDoneText({ op: "focus", what: "spotify" }, before, null, screens)).toBe('Switched to "spotify".');
   });

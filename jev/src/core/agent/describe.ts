@@ -3,6 +3,7 @@
 // the checked arguments and the loop's own record of what ran, never from the model's claim about what it did (in the
 // eval it said "closed Spotify" after closing something else). For a question, the model's answer is the result.
 // Pure: none of this text is ever logged.
+import { fileLabel, isFullPath } from "../control/files";
 import { REFUSALS } from "../control/safety";
 import { MAX_LONG_PILL_CHARS } from "../control/pageProtocol";
 import type { AgentOutcome, AgentStep, ToolCall } from "./loop";
@@ -94,7 +95,7 @@ export function describeCall(call: ToolCall): string {
     case "read_screen":
       return text(a.window) === "" ? "Read the front window" : `Read the window ${quoted(a.window)}`;
     case "open":
-      return `Open ${quoted(a.what)}${typeof a.screen === "number" ? ` on screen ${a.screen}` : ""}`;
+      return `Open ${quoted(isFullPath(text(a.what)) ? fileLabel(text(a.what)) : a.what)}${typeof a.screen === "number" ? ` on screen ${a.screen}` : ""}`;
     case "focus_window":
       return `Bring ${quoted(a.window)} to the front`;
     case "click": {

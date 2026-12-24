@@ -1244,3 +1244,22 @@ describe("agent driver: a file read_file asks about", () => {
     expect(r.driver.busy).toBe(false);
   });
 });
+
+describe("agent driver: open_with only when the owner names the app", () => {
+  const path = String.raw`C:\a\Lease (demo).txt`;
+  const withOpenWith = (used: string[]) => (): RunnerSlots => ({
+    read: readSlot(async () => ({ ok: true, text: "1 found, newest first:\n" + path })),
+    undoable: { tools: ["open_with"], run: async (_name, args) => (used.push(String((args as { app: string }).app)), { ok: true, text: "Opened." }) },
+  });
+
+  it.each([
+    ["open my lease demo file", "Visual Studio Code", []],
+    ["open my lease demo file in vs code", "Visual Studio Code", ["Visual Studio Code"]],
+  ])("%s", async (say, app, expected) => {
+    const used: string[] = [];
+    const r = rig([call("open_with", { path, app }), call("answer", { text: "ok" })], { slots: withOpenWith(used) });
+    r.driver.start(say);
+    await settle();
+    expect(used).toEqual(expected);
+  });
+});
