@@ -598,14 +598,14 @@ export class Executor {
     }
     let result = path ? await this.openPath(s, what) : await this.call(s, () => this.ports.open(what));
     if (!path && (result.status === "unsure" || result.status === "none")) {
-      // Not a sure app: files and folders with that name join the launcher's own readings. One whose name holds every
-      // spoken word goes first, so unsure guesses cannot push it off the cut list; other files follow the apps.
+      // Not a sure app. A file or folder whose name holds every spoken word beats the launcher's unsure guesses: one is
+      // opened, several are the card. With none, other found files join the guesses (apps first).
       const apps = result.status === "unsure" ? result.choices.slice(0, MAX_OPEN_CHOICES) : [];
       const files = await this.findFiles(s, what);
       const asFile = (f: { path: string; folder: boolean }) => ({ label: fileLabel(f.path), app: -1, file: f });
       const named = files.filter((f) => nameHoldsAll(f.path, what));
-      const others = files.filter((f) => !named.includes(f));
-      const options = [...named.map(asFile), ...apps.map((label, i) => ({ label, app: i, file: null })), ...others.map(asFile)].slice(0, MAX_OPEN_CHOICES);
+      const guesses = [...apps.map((label, i) => ({ label, app: i, file: null })), ...files.map(asFile)];
+      const options = (named.length > 0 ? named.map(asFile) : guesses).slice(0, MAX_OPEN_CHOICES);
       if (options.length > 0) {
         // One file and nothing else: it is opened, and the pill says which.
         const chosen = options.length === 1 && options[0]!.file ? options[0]! : options[await this.chooseOpen(s, options.map((o) => o.label))]!;
