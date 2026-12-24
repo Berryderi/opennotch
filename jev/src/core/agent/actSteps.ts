@@ -5,6 +5,7 @@
 // the executor's refusal codes, never from screen text. The glue is src/control/agentActTools.ts.
 import { centre } from "../screen/displays";
 import type { WindowInfo } from "../control/helper";
+import { fileLabel, isFullPath } from "../control/files";
 import { REFUSALS, isRefusalCode, type RefusalCode } from "../control/safety";
 import type { ScreenInfo } from "../control/screens";
 import { KEY_CHORDS, MAX_SCREEN, MAX_TYPE_CHARS, MAX_WHAT_CHARS, parseSteps, type Step } from "../control/steps";
@@ -132,7 +133,7 @@ export function actDoneText(step: Step, before: readonly WindowInfo[] | null, af
   const target = before?.find((w) => w.foreground);
   switch (step.op) {
     case "open":
-      return `Opened "${echo(step.what)}"${step.screen === undefined ? "" : ` on screen ${step.screen}`}.${frontLine(after)}`;
+      return `Opened "${echo(isFullPath(step.what) ? fileLabel(step.what) : step.what)}"${step.screen === undefined ? "" : ` on screen ${step.screen}`}.${frontLine(after)}`;
     case "focus":
       return `Switched to "${echo(step.what)}".${frontLine(after)}`;
     case "click":

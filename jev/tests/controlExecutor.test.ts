@@ -144,6 +144,8 @@ function rig() {
     opened: [] as string[],
     picks: [] as [string, number][],
     files: [] as string[],
+    /** What the file port answers for a path: by default it opens it. */
+    fileAnswer: (_path: string, _folder: boolean): OpenResult => ({ status: "launched", count: 1, inBrowser: false }),
     /** Each launch makes a new window (not in front), as a real app does. */
     launchWindow: false,
   };
@@ -168,10 +170,13 @@ function rig() {
       if (state.open.status === "launched") launched();
       return state.open;
     },
-    openFile: async (path) => {
-      state.files.push(path);
-      launched();
-      return { status: "launched", count: 1, inBrowser: false };
+    openFile: async (path, folder) => {
+      const answer = state.fileAnswer(path, folder);
+      if (answer.status === "launched") {
+        state.files.push(path);
+        launched();
+      }
+      return answer;
     },
     ground: async (t, els) => state.ground(t, els),
     ui: {
@@ -569,6 +574,43 @@ describe("open", () => {
     expect(r.said.at(-1)?.text).toBe("Which one? 1 Notepad, 2 Notepad++. Say a number");
     r.exec.cancel("voice");
     await choosing.promise;
+  });
+
+  it("a full path, as find_files gives it, opens that file and never searches names", async () => {
+    const r = rig();
+    r.state.launchWindow = true;
+    const path = String.raw`C:\Users\a\OneDrive\Documents\Lease (demo).txt`;
+    const { promise } = r.start([{ op: "open", what: path }], "agent");
+    await r.tick(5000);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.state.files).toEqual([path]);
+    expect(r.state.opened).toEqual([]);
+    expect(r.helper.finds).toEqual([]);
+    expect(r.said.at(-1)).toEqual({ text: "Opened Lease (demo).txt (Documents)", tone: "ok" });
+  });
+
+  it("a full path to a folder opens as a folder", async () => {
+    const r = rig();
+    const asked: boolean[] = [];
+    r.state.fileAnswer = (_path, folder) => {
+      asked.push(folder);
+      return folder ? { status: "launched", count: 1, inBrowser: false } : { status: "none" };
+    };
+    const { promise } = r.start([{ op: "open", what: String.raw`D:\notes` }], "agent");
+    await r.tick(OPEN_WINDOW_WAIT_MS + 1000);
+    expect(await promise).toEqual({ ok: true });
+    expect(asked).toEqual([false, true]);
+  });
+
+  it("a path the file port refuses or cannot find is not found: no name search, no card", async () => {
+    const r = rig();
+    r.state.fileAnswer = () => ({ status: "none" });
+    r.state.open = { status: "unsure", choices: ["Notepad"] };
+    for (const what of [String.raw`C:\a\setup.exe`, String.raw`\\server\share\a.txt`, "C:/a/b.txt"]) {
+      expect(await r.start([{ op: "open", what }], "agent").promise).toEqual({ ok: false, reason: "none_open" });
+    }
+    expect(r.state.opened).toEqual([]);
+    expect(r.helper.finds).toEqual([]);
   });
 
   it("with a screen waits for the new window and moves it onto the screen's work area", async () => {

@@ -39,6 +39,9 @@ export function nameHoldsAll(path: string, what: string): boolean {
   return holdsAll(path.slice(path.lastIndexOf("\\") + 1), fileQueryWords(what) ?? []);
 }
 
+/** A drive or network path rather than a name. What may be opened of it is openablePath's call. */
+export const isFullPath = (what: string): boolean => /^(?:[A-Za-z]:[\\/]|\\\\)/.test(what);
+
 /** Types a file search may open with their default app. Macro-enabled Office types are left out on purpose. */
 const OPENABLE = new Set([
   "pdf", "doc", "docx", "odt", "rtf", "txt", "md", "csv", "xls", "xlsx", "ods", "ppt", "pptx", "odp",

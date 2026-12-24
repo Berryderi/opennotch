@@ -15,6 +15,7 @@ import { capText, checkArgs, type ToolResult, type ToolRunner } from "../core/ag
 import { toolByName } from "../core/agent/tools";
 import type { ToolCall } from "../core/agent/loop";
 import { putText, sendNeedsConfirm } from "../core/agent/sends";
+import { isFullPath } from "../core/control/files";
 import type { Executor } from "../core/control/executor";
 import type { ControlHelper, ControlHelperPort, ThemeFacts, ThemeMode, WindowInfo } from "../core/control/helper";
 import type { ScreenInfo } from "../core/control/screens";
@@ -100,7 +101,8 @@ export function agentActTools(deps: AgentActDeps): AgentActRunner {
   const step = async (name: ActStepTool, args: Record<string, unknown>, allowed: ConfirmedWindow | null): Promise<string> => {
     const made = actStep(name, args);
     if (!made.ok) throw new Refusal(made.reason);
-    if (made.step.op === "open") {
+    // A full path opens only a document, a picture, media or a folder (openablePath), whatever words are in it.
+    if (made.step.op === "open" && !isFullPath(made.step.what)) {
       const refused = commandOpenRefusal(made.step.what);
       if (refused) throw new Refusal(refused);
     }

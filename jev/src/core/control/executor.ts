@@ -9,7 +9,7 @@ import type { Point } from "../screen/point";
 import type { Logger } from "../log";
 import { readingMs } from "../agent/describe";
 import { clickAsk, keyAsk } from "./askText";
-import { fileLabel, fileQueryWords, nameHoldsAll, openablePath } from "./files";
+import { fileLabel, fileQueryWords, isFullPath, nameHoldsAll, openablePath } from "./files";
 import type { GroundResult } from "./ground";
 import type { ControlHelperPort, FocusReply, HitReply, InputReply, UiElement, WindowInfo } from "./helper";
 import { HIDDEN_CHARS, isRiskyName, refusalText, type RefusalCode } from "./safety";
@@ -586,7 +586,8 @@ export class Executor {
     const screen = screenNumber === undefined ? null : this.screenNumbered(screenNumber);
     const watch = screen !== null || follow || last;
     const before = await this.windowsBeforeOpen(s, watch);
-    const running = runningWindow(before, what);
+    const path = isFullPath(what);
+    const running = path ? null : runningWindow(before, what);
     if (running) {
       // Already open (behind other windows, or minimized): that window comes forward instead of a launch that would
       // reuse it and leave it behind. Matched by whole words of its app name or title (windowMatch.ts).
@@ -595,8 +596,8 @@ export class Executor {
       if (s.note === ALREADY_OPEN) s.note = running.foreground ? `${ALREADY_OPEN} and in front` : `${ALREADY_OPEN}: brought it to the front`;
       return;
     }
-    let result = await this.call(s, () => this.ports.open(what));
-    if (result.status === "unsure" || result.status === "none") {
+    let result = path ? await this.openPath(s, what) : await this.call(s, () => this.ports.open(what));
+    if (!path && (result.status === "unsure" || result.status === "none")) {
       // Not a sure app: files and folders with that name join the launcher's own readings. One whose name holds every
       // spoken word goes first, so unsure guesses cannot push it off the cut list; other files follow the apps.
       const apps = result.status === "unsure" ? result.choices.slice(0, MAX_OPEN_CHOICES) : [];
@@ -664,6 +665,17 @@ export class Executor {
       if (!watch && err instanceof Stop && err.code === "helper") return [];
       throw err;
     }
+  }
+
+  /**
+   * A full path (find_files gave it): that file, else that folder. The port checks which it is, that it exists and
+   * that it may be opened. Never a name search or a card.
+   */
+  private async openPath(s: Session, path: string): Promise<OpenResult> {
+    let result = await this.call(s, () => this.ports.openFile(path, false));
+    if (result.status === "none") result = await this.call(s, () => this.ports.openFile(path, true));
+    if (result.status === "launched") s.note = `Opened ${fileLabel(path)}`;
+    return result;
   }
 
   /** Openable files and folders named like `what` (none when the search is off or refuses; never a program). */
