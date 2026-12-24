@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pageEntries } from "../src/core/catalog/chromePages";
+import { mayList, pageEntries } from "../src/core/catalog/chromePages";
 import { decideOpen } from "../src/core/control/openChoice";
 import type { Option, Resolution, Status } from "../src/core/types";
 
@@ -67,13 +67,13 @@ describe("decideOpen: history pages on the card", () => {
   const app = option("Demo Player");
   const unrelated = page("Fern care tips", "https://plants.example/ferns");
   const titled = page("Lease demo notes", "https://notes.example/a");
-  const sited = page("Welcome", "https://lease.demo.example/");
+  const sited = page("Lease portal", "https://demo.example/");
   const half = page("Lease prices", "https://prices.example/");
 
-  it("offers a history page only when its title or its site holds every spoken word", () => {
+  it("offers a history page only when its title and its site hold every spoken word", () => {
     expect(decideOpen([weak("open the lease demo page", [unrelated, titled, half, sited, app])])).toEqual({
       kind: "unsure",
-      choices: ["Page: Lease demo notes", "Page: Welcome", "Demo Player"],
+      choices: ["Page: Lease demo notes", "Page: Lease portal", "Demo Player"],
     });
   });
 
@@ -99,5 +99,32 @@ describe("decideOpen: history pages on the card", () => {
   it("a sure match still opens a history page", () => {
     const d = decideOpen([{ ...weak("plants", [unrelated]), status: "green" }]);
     expect(d.kind).toBe("launch");
+  });
+});
+
+describe("mayList: a site's name alone lists no history page", () => {
+  const entryOf = (o: Option) => o.targets[0]!.entry;
+  const draft = entryOf(page("Lease draft - Google Docs", "https://docs.google.com/document/d/1"));
+
+  it.each([
+    ["in the site only", entryOf(page("Lease draft", "https://docs.example/")), "docs"],
+    ["in the title and the site", draft, "docs"],
+    ["both of the site's names", draft, "google docs"],
+  ])("not listed for a site word %s", (_case, entry, said) => {
+    expect(mayList(entry, said)).toBe(false);
+  });
+
+  it("listed for a title word, alone or with a site word", () => {
+    expect(mayList(draft, "lease")).toBe(true);
+    expect(mayList(draft, "my lease docs")).toBe(true);
+  });
+
+  it("decides by one source at a time", () => {
+    const [both] = pageEntries([
+      { profileDir: "Default", pages: [{ title: "Lease draft", url: "https://docs.example/", score: 3 }] },
+      { profileDir: "Profile 1", pages: [{ title: "Lease draft", url: "https://files.example/", score: 2 }] },
+    ]);
+    expect(mayList(both!, "lease docs files")).toBe(false);
+    expect(mayList(both!, "lease files")).toBe(true);
   });
 });

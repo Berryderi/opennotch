@@ -201,8 +201,10 @@ const MIN_PAGE_WORD = 2;
 
 /**
  * Whether an entry may be listed for what was said. Lists are read out on the phone, which others may see, and can go
- * to the cloud, so a page known from history is listed only when its title or its site holds every word that says
- * which one. Everything else is listed as it is. A sure open does not go through here.
+ * to the cloud, so a page known from history is listed only when its title and one of its sites together hold every
+ * word that says which one, and at least one of those words is in the title and not in that site: a site's name alone
+ * ("docs", "youtube", which titles often end in) lists nothing. Everything else is listed as it is. A sure open does
+ * not go through here.
  */
 export function mayList(entry: Entry, said: string): boolean {
   const { label, launch } = entry;
@@ -211,7 +213,12 @@ export function mayList(entry: Entry, said: string): boolean {
     .toLowerCase()
     .split(/[^\p{L}\p{N}]+/u)
     .filter((w) => w.length >= MIN_PAGE_WORD && !PAGE_FILLER.has(w));
-  return holdsAll(label.slice(PAGE_PREFIX.length), words) || launch.sources.some((s) => holdsAll(siteOf(s.url), words));
+  const title = label.slice(PAGE_PREFIX.length);
+  // One source at a time: words are never pooled over two sites.
+  return launch.sources.some((s) => {
+    const site = siteOf(s.url);
+    return holdsAll(`${title} ${site}`, words) && words.some((w) => holdsAll(title, [w]) && !holdsAll(site, [w]));
+  });
 }
 
 /** One entry per title; a title found in several profiles lists each, best-used first. */
