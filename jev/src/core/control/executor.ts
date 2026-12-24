@@ -9,7 +9,7 @@ import type { Point } from "../screen/point";
 import type { Logger } from "../log";
 import { readingMs } from "../agent/describe";
 import { clickAsk, keyAsk } from "./askText";
-import { fileLabel, fileQueryWords, nameHoldsAll, openablePath } from "./files";
+import { fileLabel, fileQueryWords, holdsAll, nameHoldsAll, openablePath } from "./files";
 import type { GroundResult } from "./ground";
 import type { ControlHelperPort, FocusReply, HitReply, InputReply, UiElement, WindowInfo } from "./helper";
 import { HIDDEN_CHARS, isRiskyName, refusalText, type RefusalCode } from "./safety";
@@ -17,6 +17,8 @@ import type { ScreenInfo } from "./screens";
 import { describeStep, type KeyChord, type MouseButton, type ScrollAmount, type Step } from "./steps";
 import { normalise } from "./text";
 import { isBrowser } from "../agent/sends";
+import { KIND_PREFIX } from "../fuzzy";
+import { PAGE_PREFIX } from "../types";
 import { CLEAR_KEY, escClearsLine, isTerminal, mayPaste, pasteAsk, RUN_KEY, runLineAsk, untypedLineAsk } from "./terminals";
 import { runningWindow } from "./windowMatch";
 
@@ -598,13 +600,17 @@ export class Executor {
     let result = file ? await this.openPath(s, what, file.folder) : await this.call(s, () => this.ports.open(what));
     if (!file && (result.status === "unsure" || result.status === "none")) {
       // Not a sure app. A file or folder whose name holds every spoken word beats the launcher's unsure guesses: one is
-      // opened, several are the card. With none, other found files join the guesses (apps first).
+      // opened, several are the card. A guess that is itself named so (a website with no default profile is "unsure"
+      // though its name is exact) stays in front of them; a browser page does not. With no such file, other found files
+      // join the guesses (apps first).
       const apps = result.status === "unsure" ? result.choices.slice(0, MAX_OPEN_CHOICES) : [];
       const files = await this.findFiles(s, what);
       const asFile = (f: { path: string; folder: boolean }) => ({ label: fileLabel(f.path), app: -1, file: f });
       const named = files.filter((f) => nameHoldsAll(f.path, what));
-      const guesses = [...apps.map((label, i) => ({ label, app: i, file: null })), ...files.map(asFile)];
-      const options = (named.length > 0 ? named.map(asFile) : guesses).slice(0, MAX_OPEN_CHOICES);
+      const guesses = apps.map((label, i) => ({ label, app: i, file: null }));
+      const words = fileQueryWords(what) ?? [];
+      const exact = guesses.filter((g) => !g.label.startsWith(PAGE_PREFIX) && holdsAll(g.label.replace(KIND_PREFIX, ""), words));
+      const options = (named.length > 0 ? [...exact, ...named.map(asFile)] : [...guesses, ...files.map(asFile)]).slice(0, MAX_OPEN_CHOICES);
       if (options.length > 0) {
         // One file and nothing else: it is opened, and the pill says which.
         const chosen = options.length === 1 && options[0]!.file ? options[0]! : options[await this.chooseOpen(s, options.map((o) => o.label))]!;

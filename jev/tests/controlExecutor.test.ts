@@ -505,6 +505,30 @@ describe("open", () => {
     expect(r.said.at(-1)).toEqual({ text: "Opened Lease (demo).txt (a)", tone: "ok" });
   });
 
+  it("an app or website named exactly as said stays in front of the one named file", async () => {
+    const r = rig();
+    r.state.open = { status: "unsure", choices: ["Website: YouTube · School", "Demo Player"] };
+    r.helper.findReply = { ok: true, items: [{ path: String.raw`C:\a\youtube notes.txt`, folder: false }] };
+    const picking = r.start([{ op: "open", what: "youtube" }]);
+    await r.tick(10);
+    expect(r.said.at(-1)?.text).toBe("Which one? 1 Website: YouTube · School, 2 youtube notes.txt (a). Say a number");
+    await r.exec.run([{ op: "clickNumber", n: 1, button: "left" }], { source: "grammar" });
+    await r.tick(OPEN_WINDOW_WAIT_MS + 1000);
+    expect(await picking.promise).toEqual({ ok: true });
+    expect(r.state.picks).toEqual([["youtube", 0]]);
+  });
+
+  it("a browser page named like the words is left out beside a named file, which opens at once", async () => {
+    const r = rig();
+    r.state.launchWindow = true;
+    r.state.open = { status: "unsure", choices: ["Page: Lease demo notes"] };
+    r.helper.findReply = { ok: true, items: [{ path: String.raw`C:\a\Lease (demo).txt`, folder: false }] };
+    const { promise } = r.start([{ op: "open", what: "lease demo" }]);
+    await r.tick(5000);
+    expect(await promise).toEqual({ ok: true });
+    expect(r.state.files).toEqual([String.raw`C:\a\Lease (demo).txt`]);
+  });
+
   it("two files whose names hold every spoken word are the card, with those files only", async () => {
     const r = rig();
     r.state.launchWindow = true;
