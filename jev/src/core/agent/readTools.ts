@@ -2,6 +2,7 @@
 // checks against the tool list, which files may be read, and how what was read is worded for the local model, cut
 // to fit its context. The glue that asks Windows is src/control/agentReadTools.ts. Everything here is text for the
 // model only: none of it is ever logged.
+import { mayList } from "../catalog/chromePages";
 import { fuzzyScore, KIND_PREFIX } from "../fuzzy";
 import { centre } from "../screen/displays";
 import { isRecord } from "../helperClient";
@@ -186,6 +187,7 @@ export const MAX_APP_MATCHES = 10;
 export function matchApps(query: string, entries: readonly Entry[]): Entry[] {
   if (query.trim() === "") return [];
   return entries
+    .filter((entry) => mayList(entry, query))
     .map((entry) => ({ entry, p: fuzzyScore(query, entry.label) }))
     .filter((m) => m.p >= FUZZY_MIN)
     .sort((a, b) => b.p - a.p)

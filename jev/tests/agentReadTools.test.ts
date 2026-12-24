@@ -23,6 +23,7 @@ import {
 import { toolByName, type ToolSpec } from "../src/core/agent/tools";
 import type { ScanReply, UiElement, WindowInfo } from "../src/core/control/helper";
 import type { ScreenInfo } from "../src/core/control/screens";
+import type { Entry } from "../src/core/types";
 import { E } from "./fixtures";
 
 const rect = (x: number, y: number, w = 800, h = 600) => ({ x, y, w, h });
@@ -191,6 +192,20 @@ describe("matchApps", () => {
   it("returns nothing for a name nothing resembles, or an empty name", () => {
     expect(matchApps("zzqxv", entries)).toEqual([]);
     expect(matchApps("  ", entries)).toEqual([]);
+  });
+
+  it("lists a history page only when its title or site holds every word asked for", () => {
+    // Made-up pages: these lines reach the phone and, with a Claude key, the cloud.
+    const page = (title: string, url: string, saved?: true): Entry => ({ id: `page:${title}`, kind: "page", label: `Page: ${title}`, launch: { type: "page", sources: [{ profileDir: "Default", url }], ...(saved ? { saved } : {}) } });
+    const titled = page("Lease demo notes", "https://notes.example/a");
+    const sited = page("Welcome", "https://lease.demo.example/");
+    const half = page("Lease prices", "https://prices.example/");
+    const kept = page("Lease calculator", "https://calc.example/", true);
+    const found = matchApps("the lease demo page", [half, titled, sited, kept]);
+    expect(found).not.toContain(half);
+    expect(matchApps("lease demo", [titled])).toEqual([titled]);
+    expect(matchApps("lease", [half, kept])).toEqual(expect.arrayContaining([half, kept]));
+    expect(matchApps("lease calculater", [kept])).toEqual([kept]);
   });
 
   it("formats each as its kind and name", () => {

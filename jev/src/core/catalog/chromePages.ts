@@ -3,6 +3,7 @@ import { copyFile, readdir, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { holdsAll } from "../control/files";
 import type { Logger } from "../log";
 import { PAGE_PREFIX, type Entry, type PageSource } from "../types";
 
@@ -192,6 +193,25 @@ export function siteOf(url: string): string {
   const { host, pathname } = new URL(url);
   const folder = pathname.split("/").find((s) => s !== "");
   return folder && PLAIN_FOLDER.test(folder) && !/^\d+$/.test(folder) ? `${host}/${folder}` : host;
+}
+
+/** Words in a request that do not say which page is meant. */
+const PAGE_FILLER = new Set(["my", "the", "a", "an", "please", "that", "this", "open", "page", "site", "website", "tab", "of", "for", "to", "in", "on"]);
+const MIN_PAGE_WORD = 2;
+
+/**
+ * Whether an entry may be listed for what was said. Lists are read out on the phone, which others may see, and can go
+ * to the cloud, so a page known from history is listed only when its title or its site holds every word that says
+ * which one. Everything else is listed as it is. A sure open does not go through here.
+ */
+export function mayList(entry: Entry, said: string): boolean {
+  const { label, launch } = entry;
+  if (launch.type !== "page" || launch.saved) return true;
+  const words = said
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((w) => w.length >= MIN_PAGE_WORD && !PAGE_FILLER.has(w));
+  return holdsAll(label.slice(PAGE_PREFIX.length), words) || launch.sources.some((s) => holdsAll(siteOf(s.url), words));
 }
 
 /** One entry per title; a title found in several profiles lists each, best-used first. */

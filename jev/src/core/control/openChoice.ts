@@ -1,26 +1,7 @@
 // What a spoken "open X" launches, given the launcher matcher's answer. Pure, so the rule is tested apart from Electron.
-import { siteOf } from "../catalog/chromePages";
-import { PAGE_PREFIX, type Resolution, type Target } from "../types";
+import { mayList } from "../catalog/chromePages";
+import type { Resolution, Target } from "../types";
 import { MAX_OPEN_CHOICES } from "./executor";
-import { holdsAll } from "./files";
-
-/** Words in a request that do not say which page is meant. */
-const PAGE_FILLER = new Set(["my", "the", "a", "an", "please", "that", "this", "open", "page", "site", "website", "tab", "of", "for", "to", "in", "on"]);
-const MIN_WORD = 2;
-
-/**
- * A card is shown on the phone, which others may see, so a page known from history is listed only when its title or
- * its site holds every spoken word that says which one. Everything else is listed as it is.
- */
-function onCard(target: Target, item: string): boolean {
-  const { label, launch } = target.entry;
-  if (launch.type !== "page" || launch.saved) return true;
-  const words = item
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter((w) => w.length >= MIN_WORD && !PAGE_FILLER.has(w));
-  return holdsAll(label.slice(PAGE_PREFIX.length), words) || launch.sources.some((s) => holdsAll(siteOf(s.url), words));
-}
 
 export type OpenDecision =
   | { kind: "none" }
@@ -37,7 +18,7 @@ export type OpenDecision =
 export function decideOpen(resolutions: Resolution[], pick?: number): OpenDecision {
   if (resolutions.length === 0 || resolutions.every((r) => r.status === "none")) return { kind: "none" };
   // What a card may list, for reading it out and for counting a pick along it.
-  const listed = (r: Resolution) => r.options.filter((o) => o.targets.every((t) => onCard(t, r.item)));
+  const listed = (r: Resolution) => r.options.filter((o) => o.targets.every((t) => mayList(t.entry, r.item)));
   if (pick !== undefined) {
     const only = resolutions.length === 1 ? resolutions[0]! : null;
     const chosen = only && only.status !== "none" && Number.isInteger(pick) && pick >= 0 && pick < MAX_OPEN_CHOICES ? listed(only)[pick] : undefined;

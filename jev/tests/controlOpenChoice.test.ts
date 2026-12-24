@@ -91,6 +91,11 @@ describe("decideOpen: history pages on the card", () => {
     expect(decideOpen([weak("lease demo", [saved])])).toEqual({ kind: "unsure", choices: ["Page: Fern care tips"] });
   });
 
+  it("a sure match by a learned word still opens, though neither title nor site holds the word", () => {
+    const d = decideOpen([{ ...weak("homeroom", [unrelated]), status: "green", learned: [{ word: "homeroom", sites: ["plants.example"] }] }]);
+    expect(d.kind === "launch" && d.targets.map((t) => t.entry.label)).toEqual(["Page: Fern care tips"]);
+  });
+
   it("a sure match still opens a history page", () => {
     const d = decideOpen([{ ...weak("plants", [unrelated]), status: "green" }]);
     expect(d.kind).toBe("launch");
