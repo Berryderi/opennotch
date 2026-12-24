@@ -112,10 +112,10 @@ export function agentActTools(deps: AgentActDeps): AgentActRunner {
   /** The calls this request sent to the executor that put text in a window (typing, a paste): Enter in a browser after them is a send (sends.ts). */
   let typed: ToolCall[] = [];
 
-  /** The paths find_files and list_folder returned in this request, lower case. */
-  const paths = new Set<string>();
+  /** The paths find_files and list_folder returned in this request: lower case to as returned. */
+  const paths = new Map<string, string>();
   const listed = (name: string, result: string): void => {
-    for (const p of listedPaths({ name, result })) paths.add(p.toLowerCase());
+    for (const p of listedPaths({ name, result })) paths.set(p.toLowerCase(), p);
   };
   const pathKind =
     deps.pathKind ??
@@ -129,11 +129,13 @@ export function agentActTools(deps: AgentActDeps): AgentActRunner {
    * open with a full path: only one the agent's own search returned, so words read out of a file or a page, or made up
    * by the model, open nothing. Then it must be openable, there, no link, and reached through no junction.
    */
-  const openByPath = async (path: string, screen: unknown): Promise<ReturnType<typeof actStep>> => {
+  const openByPath = async (asked: string, screen: unknown): Promise<ReturnType<typeof actStep>> => {
     const made = actStep("open", { what: "file", screen });
     if (!made.ok || made.step.op !== "open") return made;
     const refused = { ok: false as const, reason: PATH_NOT_LISTED };
-    if (path.length > MAX_AGENT_PATH || !paths.has(path.toLowerCase())) return refused;
+    // What is checked and opened is the returned spelling, not the model's.
+    const path = paths.get(asked.toLowerCase());
+    if (path === undefined || path.length > MAX_AGENT_PATH) return refused;
     const kind = await pathKind(path);
     if (kind === null || kind === "link" || !openablePath(path, kind === "folder")) return refused;
     // A junction anywhere on the way would send the open somewhere else.

@@ -576,14 +576,21 @@ describe("open by path: only what find_files or list_folder returned", () => {
     return { run, ran };
   }
 
+  it("does not take a path from the line a cut may have halved", async () => {
+    const r = rig();
+    r.run.listed("find_files", `${found(LEASE, "C:\\Users\\a\\Documents\\hal")}\n… (cut; 40 more characters)`);
+    expect(await r.run("open", { what: "C:\\Users\\a\\Documents\\hal" })).toEqual({ ok: false, reason: PATH_NOT_LISTED });
+    expect(await r.run("open", { what: LEASE })).toMatchObject({ ok: true });
+  });
+
   it("opens a returned path, letter case aside, marked as a file", async () => {
     const r = rig();
     r.run.listed("find_files", found(LEASE));
     const result = await r.run("open", { what: LEASE.toLowerCase() });
     expect(result).toMatchObject({ ok: true });
-    expect(r.ran).toEqual([[{ op: "open", what: LEASE.toLowerCase(), file: { folder: false } }]]);
-    expect(result.ok && result.text).toContain("lease (demo).txt (documents)");
-    expect(result.ok && result.text).not.toContain("users");
+    expect(r.ran).toEqual([[{ op: "open", what: LEASE, file: { folder: false } }]]);
+    expect(result.ok && result.text).toContain("Lease (demo).txt (Documents)");
+    expect(result.ok && result.text).not.toContain("Users");
   });
 
   it("opens a returned path longer than a name may be", async () => {
