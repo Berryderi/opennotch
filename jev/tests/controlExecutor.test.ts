@@ -480,7 +480,40 @@ describe("open", () => {
     expect(r.state.files).toEqual([String.raw`C:\Users\a\Documents\English essay.docx`]);
   });
 
-  it("several matches, or apps and files together, are numbered choices (apps first)", async () => {
+  it("a file whose name holds every spoken word is offered before five unsure guesses", async () => {
+    const r = rig();
+    r.state.open = { status: "unsure", choices: ["Lessons", "Leash", "Release Notes", "Least", "Demo Player"] };
+    r.helper.findReply = { ok: true, items: [{ path: String.raw`C:\a\Lease (demo).txt`, folder: false }] };
+    const picking = r.start([{ op: "open", what: "lease demo" }]);
+    await r.tick(10);
+    expect(r.said.at(-1)?.text).toBe("Which one? 1 Lease (demo).txt (a), 2 Lessons, 3 Leash, 4 Release Notes, 5 Least. Say a number");
+    await r.exec.run([{ op: "clickNumber", n: 1, button: "left" }], { source: "grammar" });
+    await r.tick(5000);
+    expect(await picking.promise).toEqual({ ok: true });
+    expect(r.state.files).toEqual([String.raw`C:\a\Lease (demo).txt`]);
+    expect(r.state.picks).toEqual([]);
+  });
+
+  it("a file that only holds some of the words stays after the apps, and a moved app keeps its own number", async () => {
+    const r = rig();
+    r.state.open = { status: "unsure", choices: ["Notepad"] };
+    r.helper.findReply = {
+      ok: true,
+      items: [
+        { path: String.raw`C:\a\Lease.txt`, folder: false },
+        { path: String.raw`C:\demo\lease DEMO.pdf`, folder: false },
+      ],
+    };
+    const picking = r.start([{ op: "open", what: "lease demo" }]);
+    await r.tick(10);
+    expect(r.said.at(-1)?.text).toBe("Which one? 1 lease DEMO.pdf (demo), 2 Notepad, 3 Lease.txt (a). Say a number");
+    await r.exec.run([{ op: "clickNumber", n: 2, button: "left" }], { source: "grammar" });
+    await r.tick(5000);
+    expect(await picking.promise).toEqual({ ok: true });
+    expect(r.state.picks).toEqual([["lease demo", 0]]);
+  });
+
+  it("several matches: files named like the words first, then apps, then the rest", async () => {
     const r = rig();
     r.state.launchWindow = true;
     r.state.open = { status: "unsure", choices: ["Notepad"] };
@@ -493,15 +526,15 @@ describe("open", () => {
     };
     const first = r.start([{ op: "open", what: "notes" }]);
     await r.tick(10);
-    expect(r.said.at(-1)?.text).toBe("Which one? 1 Notepad, 2 notes.txt (a), 3 notes. Say a number");
-    await r.exec.run([{ op: "clickNumber", n: 3, button: "left" }], { source: "grammar" });
+    expect(r.said.at(-1)?.text).toBe("Which one? 1 notes.txt (a), 2 notes, 3 Notepad. Say a number");
+    await r.exec.run([{ op: "clickNumber", n: 2, button: "left" }], { source: "grammar" });
     await r.tick(5000);
     expect(await first.promise).toEqual({ ok: true });
     expect(r.state.files).toEqual([String.raw`D:\notes`]);
 
     const second = r.start([{ op: "open", what: "notes" }]);
     await r.tick(10);
-    await r.exec.run([{ op: "clickNumber", n: 1, button: "left" }], { source: "grammar" });
+    await r.exec.run([{ op: "clickNumber", n: 3, button: "left" }], { source: "grammar" });
     await r.tick(5000);
     expect(await second.promise).toEqual({ ok: true });
     expect(r.state.picks).toEqual([["notes", 0]]);

@@ -9,7 +9,7 @@ import type { Point } from "../screen/point";
 import type { Logger } from "../log";
 import { readingMs } from "../agent/describe";
 import { clickAsk, keyAsk } from "./askText";
-import { fileLabel, fileQueryWords, openablePath } from "./files";
+import { fileLabel, fileQueryWords, nameHoldsAll, openablePath } from "./files";
 import type { GroundResult } from "./ground";
 import type { ControlHelperPort, FocusReply, HitReply, InputReply, UiElement, WindowInfo } from "./helper";
 import { HIDDEN_CHARS, isRiskyName, refusalText, type RefusalCode } from "./safety";
@@ -597,10 +597,14 @@ export class Executor {
     }
     let result = await this.call(s, () => this.ports.open(what));
     if (result.status === "unsure" || result.status === "none") {
-      // Not a sure app: files and folders with that name join the launcher's own readings (apps first).
+      // Not a sure app: files and folders with that name join the launcher's own readings. One whose name holds every
+      // spoken word goes first, so unsure guesses cannot push it off the cut list; other files follow the apps.
       const apps = result.status === "unsure" ? result.choices.slice(0, MAX_OPEN_CHOICES) : [];
       const files = await this.findFiles(s, what);
-      const options = [...apps.map((label, i) => ({ label, app: i, file: null })), ...files.map((f) => ({ label: fileLabel(f.path), app: -1, file: f }))].slice(0, MAX_OPEN_CHOICES);
+      const asFile = (f: { path: string; folder: boolean }) => ({ label: fileLabel(f.path), app: -1, file: f });
+      const named = files.filter((f) => nameHoldsAll(f.path, what));
+      const others = files.filter((f) => !named.includes(f));
+      const options = [...named.map(asFile), ...apps.map((label, i) => ({ label, app: i, file: null })), ...others.map(asFile)].slice(0, MAX_OPEN_CHOICES);
       if (options.length > 0) {
         // One file and nothing else: it is opened, and the pill says which.
         const chosen = options.length === 1 && options[0]!.file ? options[0]! : options[await this.chooseOpen(s, options.map((o) => o.label))]!;
